@@ -1,0 +1,187 @@
+import jwt from 'jsonwebtoken';
+import config from '../config.js';
+import { one } from '../db.js';
+
+export const ROLE_DEFAULT_PERMISSIONS = {
+  super_admin: ['*'],
+  admin: [
+    'properties:read', 'properties:write', 'properties:delete',
+    'projects:read', 'projects:write', 'projects:delete', 'projects:manage_units', 'projects:manage_progress',
+    'leads:read', 'leads:write', 'leads:delete',
+    'clients:read', 'clients:write', 'clients:delete',
+    'deals:read', 'deals:write', 'deals:delete',
+    'transactions:read', 'transactions:write', 'transactions:delete',
+    'tasks:read', 'tasks:write', 'tasks:delete',
+    'appointments:read', 'appointments:write', 'appointments:delete',
+    'maintenance:read', 'maintenance:write', 'maintenance:delete',
+    'reports:read',
+    'team:read', 'team:write', 'team:delete',
+    'roles:read', 'roles:write',
+    'settings:read', 'settings:write',
+    'billing:read', 'billing:write'
+  ],
+  manager: [
+    'properties:read', 'properties:write',
+    'projects:read', 'projects:write', 'projects:manage_units', 'projects:manage_progress',
+    'leads:read', 'leads:write',
+    'clients:read', 'clients:write',
+    'deals:read', 'deals:write',
+    'transactions:read',
+    'tasks:read', 'tasks:write', 'tasks:delete',
+    'appointments:read', 'appointments:write',
+    'maintenance:read', 'maintenance:write',
+    'reports:read',
+    'team:read'
+  ],
+  agent: [
+    'properties:read', 'properties:write',
+    'projects:read', 'projects:manage_units',
+    'leads:read', 'leads:write',
+    'clients:read', 'clients:write',
+    'deals:read', 'deals:write',
+    'tasks:read', 'tasks:write',
+    'appointments:read', 'appointments:write',
+    'maintenance:read'
+  ],
+  accountant: [
+    'transactions:read', 'transactions:write', 'transactions:delete',
+    'deals:read',
+    'reports:read',
+    'billing:read'
+  ],
+  property_manager: [
+    'properties:read', 'properties:write',
+    'maintenance:read', 'maintenance:write', 'maintenance:delete',
+    'tasks:read', 'tasks:write',
+    'clients:read'
+  ],
+  marketing: [
+    'properties:read',
+    'leads:read', 'leads:write',
+    'reports:read'
+  ],
+  receptionist: [
+    'leads:read', 'leads:write',
+    'appointments:read', 'appointments:write',
+    'tasks:read', 'tasks:write'
+  ],
+  custom: []
+};
+
+/** Verify Bearer token, attach req.user, req.tenantId, req.isSuperAdmin and permissions */
+export async function authRequired(req, res, next) {
+  try {
+    const header = req.headers.authorization || '';
+    const token = header.startsWith('Bearer ') ? header.slice(7) : null;
+    if (!token) return res.status(401).json({ error: 'Authentication required' });
+
+    const payload = jwt.verify(token, config.jwtSecret);
+    const user = await one(`
+      SELECT 
+        u.id, u.name, u.email, u.role, u.title, u.phone, u.avatar_url, u.active,
+        u.tenant_id, u.team_id, u.custom_role_id, u.permissions as direct_permissions,
+        o.name as organization_name, o.slug as organization_slug, o.status as organization_status,
+        o.billing_model, o.logo_url as organization_logo,
+        r.name as custom_role_name, r.permissions as custom_role_permissions
+      FROM users u
+      LEFT JOIN organizations o ON o.id = u.tenant_id
+      LEFT JOIN roles r ON r.id = u.custom_role_id
+      WHERE u.id = $1
+    `, [payload.sub]);
+
+    if (!user || !user.active) {
+      return res.status(401).json({ error: 'Invalid or deactivated user account' });
+    }
+
+    const isSuperAdmin = user.role === 'super_admin';
+
+    // Prevent non-super_admins from accessing if their organization is suspended or cancelled
+    if (!isSuperAdmin && user.tenant_id && user.organization_status === 'suspended') {
+      return res.status(403).json({ error: 'Your organization account is suspended. Please contact platform support.' });
+    }
+
+    // Build effective permissions array
+    const defaultPerms = ROLE_DEFAULT_PERMISSIONS[user.role] || [];
+    const directPerms = Array.isArray(user.direct_permissions) ? user.direct_permissions : [];
+    const customRolePerms = Array.isArray(user.custom_role_permissions) ? user.custom_role_permissions : [];
+    
+    const permissionSet = new Set([...defaultPerms, ...directPerms, ...customRolePerms]);
+    user.permissions = Array.from(permissionSet);
+    user.is_super_admin = isSuperAdmin;
+    user.is_admin = isSuperAdmin || user.role === 'admin';
+
+    req.user = user;
+    req.isSuperAdmin = isSuperAdmin;
+
+    // Resolve tenantId: Super admin can optionally simulate / scope to a tenant via header or query
+    if (isSuperAdmin) {
+      const targetTenant = req.headers['x-tenant-id'] || req.query.tenant_id;
+      req.tenantId = targetTenant ? parseInt(targetTenant, 10) : null;
+    } else {
+      req.tenantId = user.tenant_id;
+    }
+
+    next();
+  } catch (err) {
+    return res.status(401).json({ error: 'Invalid or expired session token' });
+  }
+}
+
+/** Require Super Admin platform owner access */
+export function requireSuperAdmin(req, res, next) {
+  if (!req.user) return res.status(401).json({ error: 'Authentication required' });
+  if (req.user.role !== 'super_admin') {
+    return res.status(403).json({ error: 'Access restricted to Platform Super Admin' });
+  }
+  next();
+}
+
+/** Require user to belong to an organization (or Super Admin scoping) */
+export function requireTenant(req, res, next) {
+  if (!req.user) return res.status(401).json({ error: 'Authentication required' });
+  if (!req.tenantId && !req.isSuperAdmin) {
+    return res.status(403).json({ error: 'Tenant organization required for this resource' });
+  }
+  next();
+}
+
+/** Restrict route to specific roles (Super Admin always bypasses) */
+export function requireRole(...roles) {
+  return (req, res, next) => {
+    if (!req.user) return res.status(401).json({ error: 'Authentication required' });
+    if (req.user.role === 'super_admin' || roles.includes(req.user.role)) {
+      return next();
+    }
+    return res.status(403).json({ error: 'You do not have permission to perform this action' });
+  };
+}
+
+/** Restrict route to specific granular permissions (Super Admin and Tenant Admin always bypass) */
+export function requirePermission(...requiredPermissions) {
+  return (req, res, next) => {
+    if (!req.user) return res.status(401).json({ error: 'Authentication required' });
+    if (req.user.role === 'super_admin' || req.user.role === 'admin') {
+      return next();
+    }
+    const hasPerm = requiredPermissions.some(p => req.user.permissions?.includes(p) || req.user.permissions?.includes('*'));
+    if (!hasPerm) {
+      return res.status(403).json({
+        error: `Missing required permission: ${requiredPermissions.join(' or ')}`
+      });
+    }
+    next();
+  };
+}
+
+export function signToken(user) {
+  return jwt.sign(
+    { 
+      sub: user.id, 
+      role: user.role, 
+      tenant_id: user.tenant_id,
+      is_super_admin: user.role === 'super_admin' 
+    }, 
+    config.jwtSecret, 
+    { expiresIn: config.jwtExpiresIn }
+  );
+}

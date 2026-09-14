@@ -1,0 +1,575 @@
+import { Router } from 'express';
+import bcrypt from 'bcryptjs';
+import { one, many, query, pool } from '../db.js';
+import { authRequired, requireSuperAdmin } from '../middleware/auth.js';
+import { asyncHandler, logActivity, buildUpdate } from '../util/helpers.js';
+
+const router = Router();
+router.use(authRequired, requireSuperAdmin);
+
+// ── 1. PLATFORM DASHBOARD METRICS ──────────────────────────────────────────
+router.get(
+  '/dashboard',
+  asyncHandler(async (req, res) => {
+    // Platform-wide counts
+    const counts = await one(`
+      SELECT 
+        (SELECT COUNT(*)::int FROM organizations) AS total_agencies,
+        (SELECT COUNT(*)::int FROM organizations WHERE status = 'active') AS active_agencies,
+        (SELECT COUNT(*)::int FROM organizations WHERE status = 'trial') AS trial_agencies,
+        (SELECT COUNT(*)::int FROM organizations WHERE status = 'suspended') AS suspended_agencies,
+        (SELECT COUNT(*)::int FROM users WHERE role != 'super_admin' AND active = true) AS total_users,
+        (SELECT COUNT(*)::int FROM properties) AS total_properties,
+        (SELECT COUNT(*)::int FROM deals) AS total_deals,
+        (SELECT COALESCE(SUM(value), 0)::numeric FROM deals WHERE stage = 'closed_won') AS total_deal_volume,
+        (SELECT COALESCE(SUM(commission), 0)::numeric FROM deals WHERE stage = 'closed_won') AS total_agency_commission
+    `);
+
+    // MRR & Subscription breakdown
+    const subStats = await one(`
+      SELECT 
+        COALESCE(SUM(
+          CASE 
+            WHEN ts.custom_price IS NOT NULL THEN ts.custom_price
+            WHEN o.custom_price IS NOT NULL THEN o.custom_price
+            WHEN ts.billing_cycle = 'annual' THEN (p.price_annual / 12)
+            ELSE p.price_monthly
+          END
+        ), 0)::numeric AS mrr
+      FROM tenant_subscriptions ts
+      JOIN organizations o ON o.id = ts.tenant_id
+      JOIN plans p ON p.id = ts.plan_id
+      WHERE ts.status IN ('active', 'trial') AND o.status = 'active'
+    `);
+
+    const mrr = Number(subStats?.mrr || 0);
+    const arr = mrr * 12;
+
+    // Subscriptions by plan
+    const planBreakdown = await many(`
+      SELECT p.name AS plan_name, p.code, COUNT(ts.id)::int AS tenant_count,
+             COALESCE(SUM(
+               CASE 
+                 WHEN ts.custom_price IS NOT NULL THEN ts.custom_price
+                 ELSE p.price_monthly 
+               END
+             ), 0)::numeric AS plan_mrr
+      FROM plans p
+      LEFT JOIN tenant_subscriptions ts ON ts.plan_id = p.id AND ts.status = 'active'
+      GROUP BY p.id, p.name, p.code
+      ORDER BY p.price_monthly ASC
+    `);
+
+    // Billing model breakdown
+    const billingBreakdown = await many(`
+      SELECT billing_model, COUNT(*)::int AS count
+      FROM organizations
+      GROUP BY billing_model
+    `);
+
+    // Recent agencies
+    const recentAgencies = await many(`
+      SELECT o.id, o.name, o.slug, o.city, o.status, o.billing_model, o.created_at,
+             p.name AS plan_name,
+             (SELECT COUNT(*)::int FROM users u WHERE u.tenant_id = o.id) AS user_count,
+             (SELECT COUNT(*)::int FROM properties pr WHERE pr.tenant_id = o.id) AS property_count
+      FROM organizations o
+      LEFT JOIN tenant_subscriptions ts ON ts.tenant_id = o.id AND ts.status IN ('active', 'trial')
+      LEFT JOIN plans p ON p.id = ts.plan_id
+      ORDER BY o.created_at DESC
+      LIMIT 6
+    `);
+
+    // Recent platform activities
+    const recentActivities = await many(`
+      SELECT a.*, u.name AS user_name, u.email AS user_email, o.name AS tenant_name
+      FROM activities a
+      LEFT JOIN users u ON u.id = a.user_id
+      LEFT JOIN organizations o ON o.id = a.tenant_id
+      ORDER BY a.created_at DESC
+      LIMIT 10
+    `);
+
+    // Recent SaaS invoices
+    const recentInvoices = await many(`
+      SELECT i.*, o.name AS tenant_name
+      FROM invoices i
+      JOIN organizations o ON o.id = i.tenant_id
+      ORDER BY i.created_at DESC
+      LIMIT 6
+    `);
+
+    res.json({
+      counts: {
+        ...counts,
+        mrr,
+        arr
+      },
+      planBreakdown,
+      billingBreakdown,
+      recentAgencies,
+      recentActivities,
+      recentInvoices
+    });
+  })
+);
+
+// ── 2. ORGANIZATIONS MANAGEMENT ───────────────────────────────────────────
+// GET /api/platform/organizations
+router.get(
+  '/organizations',
+  asyncHandler(async (req, res) => {
+    const { q, status, billing_model, plan_id } = req.query;
+    const conds = [];
+    const vals = [];
+
+    if (q) {
+      vals.push(`%${q}%`);
+      conds.push(`(o.name ILIKE $${vals.length} OR o.slug ILIKE $${vals.length} OR o.email ILIKE $${vals.length} OR o.city ILIKE $${vals.length})`);
+    }
+    if (status) {
+      vals.push(status);
+      conds.push(`o.status = $${vals.length}`);
+    }
+    if (billing_model) {
+      vals.push(billing_model);
+      conds.push(`o.billing_model = $${vals.length}`);
+    }
+    if (plan_id) {
+      vals.push(plan_id);
+      conds.push(`ts.plan_id = $${vals.length}`);
+    }
+
+    const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
+
+    const rows = await many(`
+      SELECT o.*,
+             ts.id AS subscription_id, ts.status AS subscription_status, ts.billing_cycle,
+             ts.current_period_end, ts.custom_price AS sub_custom_price,
+             p.id AS plan_id, p.name AS plan_name, p.code AS plan_code, p.price_monthly AS plan_price,
+             (SELECT COUNT(*)::int FROM users u WHERE u.tenant_id = o.id) AS users_count,
+             (SELECT COUNT(*)::int FROM properties pr WHERE pr.tenant_id = o.id) AS properties_count,
+             (SELECT COUNT(*)::int FROM deals d WHERE d.tenant_id = o.id) AS deals_count,
+             (SELECT COALESCE(SUM(value), 0)::numeric FROM deals d WHERE d.tenant_id = o.id AND d.stage = 'closed_won') AS deals_volume
+      FROM organizations o
+      LEFT JOIN tenant_subscriptions ts ON ts.tenant_id = o.id AND ts.status IN ('active', 'trial', 'past_due')
+      LEFT JOIN plans p ON p.id = ts.plan_id
+      ${where}
+      ORDER BY o.created_at DESC
+    `, vals);
+
+    res.json(rows);
+  })
+);
+
+// POST /api/platform/organizations — Create new tenant agency & initial admin
+router.post(
+  '/organizations',
+  asyncHandler(async (req, res) => {
+    const {
+      name, slug, email, phone, city, address, website,
+      billing_model = 'subscription', plan_id = 2,
+      custom_price = null, custom_commission_rate = null,
+      max_users = null, max_properties = null,
+      admin_name, admin_email, admin_password,
+    } = req.body;
+
+    if (!name || !email) {
+      return res.status(400).json({ error: 'Agency name and contact email are required' });
+    }
+
+    const cleanSlug = slug || name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+
+    const existingSlug = await one('SELECT id FROM organizations WHERE lower(slug) = lower($1)', [cleanSlug]);
+    if (existingSlug) {
+      return res.status(409).json({ error: 'An organization with this slug already exists' });
+    }
+
+    if (admin_email) {
+      const existingEmail = await one('SELECT id FROM users WHERE lower(email) = lower($1)', [admin_email]);
+      if (existingEmail) {
+        return res.status(409).json({ error: 'Admin email is already registered' });
+      }
+    }
+
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      // 1. Insert organization
+      const orgRes = await client.query(`
+        INSERT INTO organizations (
+          name, slug, email, phone, city, address, website,
+          billing_model, status, custom_price, custom_commission_rate,
+          max_users, max_properties
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'active', $9, $10, $11, $12)
+        RETURNING *
+      `, [
+        name, cleanSlug, email, phone || null, city || null, address || null, website || null,
+        billing_model, custom_price, custom_commission_rate, max_users, max_properties
+      ]);
+      const org = orgRes.rows[0];
+
+      // 2. Insert subscription
+      const chosenPlanId = plan_id || 2;
+      const subRes = await client.query(`
+        INSERT INTO tenant_subscriptions (
+          tenant_id, plan_id, status, billing_cycle,
+          current_period_start, current_period_end, custom_price
+        )
+        VALUES ($1, $2, 'active', 'monthly', now(), now() + INTERVAL '30 days', $3)
+        RETURNING *
+      `, [org.id, chosenPlanId, custom_price]);
+
+      // 3. Create initial Agency Admin user if provided
+      let adminUser = null;
+      if (admin_email && admin_password) {
+        const hash = await bcrypt.hash(admin_password, 10);
+        const userRes = await client.query(`
+          INSERT INTO users (
+            name, email, password_hash, role, title, tenant_id, active, permissions
+          )
+          VALUES ($1, $2, $3, 'admin', 'Agency Principal / Admin', $4, true, $5)
+          RETURNING id, name, email, role, title, tenant_id
+        `, [
+          admin_name || `${name} Admin`,
+          admin_email,
+          hash,
+          org.id,
+          ['*']
+        ]);
+        adminUser = userRes.rows[0];
+      }
+
+      await client.query('COMMIT');
+
+      await logActivity(
+        req.user.id,
+        'create',
+        'organization',
+        org.id,
+        `Created new tenant agency "${org.name}" (Plan ID: ${chosenPlanId})`,
+        null,
+        org.id
+      );
+
+      res.status(201).json({
+        organization: org,
+        subscription: subRes.rows[0],
+        adminUser
+      });
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  })
+);
+
+// GET /api/platform/organizations/:id — full details
+router.get(
+  '/organizations/:id',
+  asyncHandler(async (req, res) => {
+    const org = await one(`
+      SELECT o.*,
+             ts.id AS subscription_id, ts.status AS subscription_status, ts.billing_cycle,
+             ts.current_period_start, ts.current_period_end, ts.custom_price AS sub_custom_price,
+             p.id AS plan_id, p.name AS plan_name, p.code AS plan_code, p.price_monthly AS plan_price,
+             p.max_users AS plan_max_users, p.max_properties AS plan_max_properties
+      FROM organizations o
+      LEFT JOIN tenant_subscriptions ts ON ts.tenant_id = o.id AND ts.status IN ('active', 'trial', 'past_due')
+      LEFT JOIN plans p ON p.id = ts.plan_id
+      WHERE o.id = $1
+    `, [req.params.id]);
+
+    if (!org) return res.status(404).json({ error: 'Organization not found' });
+
+    const users = await many(`
+      SELECT id, name, email, phone, role, title, avatar_url, active, created_at
+      FROM users WHERE tenant_id = $1 ORDER BY role, name
+    `, [req.params.id]);
+
+    const properties = await many(`
+      SELECT id, title, ref_code, type, listing_type, price, status, views, inquiries, created_at
+      FROM properties WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT 10
+    `, [req.params.id]);
+
+    const invoices = await many(`
+      SELECT * FROM invoices WHERE tenant_id = $1 ORDER BY created_at DESC
+    `, [req.params.id]);
+
+    const stats = await one(`
+      SELECT 
+        (SELECT COUNT(*)::int FROM properties WHERE tenant_id = $1) AS properties_count,
+        (SELECT COUNT(*)::int FROM leads WHERE tenant_id = $1) AS leads_count,
+        (SELECT COUNT(*)::int FROM deals WHERE tenant_id = $1) AS deals_count,
+        (SELECT COUNT(*)::int FROM clients WHERE tenant_id = $1) AS clients_count,
+        (SELECT COALESCE(SUM(value), 0)::numeric FROM deals WHERE tenant_id = $1 AND stage = 'closed_won') AS closed_volume,
+        (SELECT COALESCE(SUM(commission), 0)::numeric FROM deals WHERE tenant_id = $1 AND stage = 'closed_won') AS closed_commission
+    `, [req.params.id]);
+
+    res.json({
+      organization: org,
+      users,
+      properties,
+      invoices,
+      stats
+    });
+  })
+);
+
+// PUT /api/platform/organizations/:id — update agency config & status
+router.put(
+  '/organizations/:id',
+  asyncHandler(async (req, res) => {
+    const allowed = [
+      'name', 'slug', 'domain', 'logo_url', 'email', 'phone', 'city', 'address', 'website',
+      'billing_model', 'status', 'custom_price', 'custom_commission_rate',
+      'max_users', 'max_properties', 'notes'
+    ];
+    const { clause, values, nextIndex } = buildUpdate(req.body, allowed);
+    if (!clause) return res.status(400).json({ error: 'No update fields provided' });
+
+    values.push(req.params.id);
+    const updated = await one(`
+      UPDATE organizations SET ${clause}, updated_at = now()
+      WHERE id = $${nextIndex}
+      RETURNING *
+    `, values);
+
+    if (!updated) return res.status(404).json({ error: 'Organization not found' });
+
+    // If plan_id was sent, update subscription
+    if (req.body.plan_id) {
+      await query(`
+        UPDATE tenant_subscriptions
+        SET plan_id = $1, custom_price = $2, updated_at = now()
+        WHERE tenant_id = $3 AND status IN ('active', 'trial')
+      `, [req.body.plan_id, req.body.custom_price || null, req.params.id]);
+    }
+
+    await logActivity(
+      req.user.id,
+      'update',
+      'organization',
+      updated.id,
+      `Super Admin updated organization "${updated.name}"`,
+      null,
+      updated.id
+    );
+
+    res.json(updated);
+  })
+);
+
+// ── 3. PLANS MANAGEMENT ───────────────────────────────────────────────────
+// GET /api/platform/plans
+router.get(
+  '/plans',
+  asyncHandler(async (req, res) => {
+    const rows = await many(`
+      SELECT p.*,
+             (SELECT COUNT(*)::int FROM tenant_subscriptions ts WHERE ts.plan_id = p.id AND ts.status = 'active') AS active_subscriptions
+      FROM plans p
+      ORDER BY p.price_monthly ASC
+    `);
+    res.json(rows);
+  })
+);
+
+// POST /api/platform/plans
+router.post(
+  '/plans',
+  asyncHandler(async (req, res) => {
+    const { name, code, description, price_monthly, price_annual, max_users, max_properties, features, is_active } = req.body;
+    if (!name || !code) return res.status(400).json({ error: 'Plan name and code are required' });
+
+    const created = await one(`
+      INSERT INTO plans (name, code, description, price_monthly, price_annual, max_users, max_properties, features, is_active)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, COALESCE($9, true))
+      RETURNING *
+    `, [
+      name, code.toLowerCase(), description || null,
+      price_monthly || 0, price_annual || 0,
+      max_users || 5, max_properties || 50,
+      JSON.stringify(features || []),
+      is_active
+    ]);
+
+    await logActivity(req.user.id, 'create', 'plan', created.id, `Created plan tier: ${created.name}`);
+    res.status(201).json(created);
+  })
+);
+
+// PUT /api/platform/plans/:id
+router.put(
+  '/plans/:id',
+  asyncHandler(async (req, res) => {
+    const allowed = ['name', 'description', 'price_monthly', 'price_annual', 'max_users', 'max_properties', 'features', 'is_active'];
+    const body = { ...req.body };
+    if (body.features && typeof body.features !== 'string') {
+      body.features = JSON.stringify(body.features);
+    }
+    const { clause, values, nextIndex } = buildUpdate(body, allowed);
+    if (!clause) return res.status(400).json({ error: 'No fields to update' });
+
+    values.push(req.params.id);
+    const updated = await one(`
+      UPDATE plans SET ${clause}, updated_at = now()
+      WHERE id = $${nextIndex}
+      RETURNING *
+    `, values);
+
+    if (!updated) return res.status(404).json({ error: 'Plan not found' });
+    await logActivity(req.user.id, 'update', 'plan', updated.id, `Updated plan tier: ${updated.name}`);
+    res.json(updated);
+  })
+);
+
+// ── 4. SUBSCRIPTIONS MANAGEMENT ───────────────────────────────────────────
+// GET /api/platform/subscriptions
+router.get(
+  '/subscriptions',
+  asyncHandler(async (req, res) => {
+    const rows = await many(`
+      SELECT ts.*,
+             o.name AS organization_name, o.slug AS organization_slug, o.status AS organization_status,
+             p.name AS plan_name, p.code AS plan_code, p.price_monthly, p.price_annual
+      FROM tenant_subscriptions ts
+      JOIN organizations o ON o.id = ts.tenant_id
+      JOIN plans p ON p.id = ts.plan_id
+      ORDER BY ts.created_at DESC
+    `);
+    res.json(rows);
+  })
+);
+
+// PUT /api/platform/subscriptions/:id
+router.put(
+  '/subscriptions/:id',
+  asyncHandler(async (req, res) => {
+    const { status, plan_id, billing_cycle, custom_price, current_period_end } = req.body;
+    const updated = await one(`
+      UPDATE tenant_subscriptions
+      SET 
+        status = COALESCE($1, status),
+        plan_id = COALESCE($2, plan_id),
+        billing_cycle = COALESCE($3, billing_cycle),
+        custom_price = $4,
+        current_period_end = COALESCE($5, current_period_end),
+        updated_at = now()
+      WHERE id = $6
+      RETURNING *
+    `, [status, plan_id, billing_cycle, custom_price, current_period_end, req.params.id]);
+
+    if (!updated) return res.status(404).json({ error: 'Subscription not found' });
+    await logActivity(req.user.id, 'update', 'subscription', updated.id, `Updated subscription #${updated.id}`);
+    res.json(updated);
+  })
+);
+
+// ── 5. SAAS INVOICES MANAGEMENT ───────────────────────────────────────────
+// GET /api/platform/invoices
+router.get(
+  '/invoices',
+  asyncHandler(async (req, res) => {
+    const rows = await many(`
+      SELECT i.*, o.name AS organization_name, o.slug AS organization_slug, o.billing_model
+      FROM invoices i
+      JOIN organizations o ON o.id = i.tenant_id
+      ORDER BY i.created_at DESC
+    `);
+    res.json(rows);
+  })
+);
+
+// POST /api/platform/invoices — create new invoice for an agency
+router.post(
+  '/invoices',
+  asyncHandler(async (req, res) => {
+    const { tenant_id, amount, currency = 'USD', period_start, period_end, due_date, line_items, status = 'unpaid' } = req.body;
+    if (!tenant_id || !amount) {
+      return res.status(400).json({ error: 'Tenant ID and amount are required' });
+    }
+
+    const countRes = await one('SELECT COUNT(*)::int AS count FROM invoices');
+    const invoiceNumber = `INV-${new Date().getFullYear()}-${String((countRes?.count || 0) + 1001).padStart(5, '0')}`;
+
+    const invoice = await one(`
+      INSERT INTO invoices (
+        tenant_id, invoice_number, amount, currency, status,
+        period_start, period_end, due_date, line_items
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8, CURRENT_DATE + INTERVAL '14 days'), $9)
+      RETURNING *
+    `, [
+      tenant_id, invoiceNumber, amount, currency, status,
+      period_start || new Date(), period_end || new Date(), due_date || null,
+      JSON.stringify(line_items || [{ description: 'SaaS Platform Service Fee', amount }])
+    ]);
+
+    await logActivity(req.user.id, 'create', 'invoice', invoice.id, `Created invoice ${invoice.invoice_number} for tenant #${tenant_id}`, null, tenant_id);
+    res.status(201).json(invoice);
+  })
+);
+
+// PUT /api/platform/invoices/:id/status
+router.put(
+  '/invoices/:id/status',
+  asyncHandler(async (req, res) => {
+    const { status, payment_method, notes } = req.body;
+    const paidAt = status === 'paid' ? 'now()' : 'paid_at';
+
+    const invoice = await one(`
+      UPDATE invoices
+      SET status = $1, payment_method = COALESCE($2, payment_method), notes = COALESCE($3, notes),
+          paid_at = ${status === 'paid' ? 'now()' : 'paid_at'}, updated_at = now()
+      WHERE id = $4
+      RETURNING *
+    `, [status, payment_method, notes, req.params.id]);
+
+    if (!invoice) return res.status(404).json({ error: 'Invoice not found' });
+    await logActivity(req.user.id, 'update', 'invoice', invoice.id, `Invoice ${invoice.invoice_number} marked as ${status}`, null, invoice.tenant_id);
+    res.json(invoice);
+  })
+);
+
+// ── 6. GLOBAL AUDIT LOGS ──────────────────────────────────────────────────
+// GET /api/platform/audit-logs
+router.get(
+  '/audit-logs',
+  asyncHandler(async (req, res) => {
+    const { tenant_id, action, limit = 100 } = req.query;
+    const conds = [];
+    const vals = [];
+
+    if (tenant_id) {
+      vals.push(tenant_id);
+      conds.push(`a.tenant_id = $${vals.length}`);
+    }
+    if (action) {
+      vals.push(action);
+      conds.push(`a.action = $${vals.length}`);
+    }
+
+    const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
+    vals.push(limit);
+
+    const logs = await many(`
+      SELECT a.*, u.name AS user_name, u.email AS user_email, u.role AS user_role,
+             o.name AS tenant_name, o.slug AS tenant_slug
+      FROM activities a
+      LEFT JOIN users u ON u.id = a.user_id
+      LEFT JOIN organizations o ON o.id = a.tenant_id
+      ${where}
+      ORDER BY a.created_at DESC
+      LIMIT $${vals.length}
+    `, vals);
+
+    res.json(logs);
+  })
+);
+
+export default router;

@@ -1,0 +1,269 @@
+import { Router } from 'express';
+import { one, many, query } from '../db.js';
+import { authRequired, requireRole } from '../middleware/auth.js';
+import { asyncHandler, logActivity, buildUpdate } from '../util/helpers.js';
+
+const router = Router();
+router.use(authRequired);
+
+const UPDATABLE = [
+  'ref_code', 'title', 'type', 'listing_type', 'price', 'location', 'address', 'neighborhood',
+  'bedrooms', 'bathrooms', 'floor', 'size_sqft', 'year_built', 'parking', 'furnished',
+  'description', 'features', 'status', 'featured', 'published', 'listing_expiry',
+  'lead_source', 'latitude', 'longitude', 'agent_id', 'owner_id',
+];
+
+// GET /api/properties  — list with search + filters + pagination
+router.get(
+  '/',
+  asyncHandler(async (req, res) => {
+    const {
+      q, type, status, listing_type, agent_id, owner_id, min_price, max_price,
+      bedrooms, featured, published, sort = 'created_at', order = 'desc',
+      limit = 50, offset = 0,
+    } = req.query;
+
+    const conds = [];
+    const vals = [];
+    // Each ? in the template consumes one value, in order.
+    const add = (sqlTemplate, ...vs) => {
+      let base = vals.length;
+      let k = 0;
+      conds.push(sqlTemplate.replace(/\?/g, () => `$${base + ++k}`));
+      vals.push(...vs);
+    };
+
+    if (req.tenantId) {
+      add('p.tenant_id = ?', req.tenantId);
+    } else if (req.isSuperAdmin && req.query.tenant_id) {
+      add('p.tenant_id = ?', req.query.tenant_id);
+    }
+
+    if (q)
+      add(
+        `(p.title || ' ' || COALESCE(p.location,'') || ' ' || COALESCE(p.address,'') || ' ' || COALESCE(p.ref_code,'')) ILIKE ?`,
+        `%${q}%`
+      );
+    if (type) add('p.type = ?', type);
+    if (status) add('p.status = ?', status);
+    if (listing_type) add('p.listing_type = ?', listing_type);
+    if (agent_id) add('p.agent_id = ?', agent_id);
+    if (owner_id) add('p.owner_id = ?', owner_id);
+    if (min_price) add('p.price >= ?', min_price);
+    if (max_price) add('p.price <= ?', max_price);
+    if (bedrooms) add('p.bedrooms >= ?', bedrooms);
+    if (featured !== undefined) add('p.featured = ?', featured === 'true');
+    if (published !== undefined) add('p.published = ?', published === 'true');
+
+    const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
+    const sortCol = UPDATABLE.includes(sort) || ['created_at', 'price', 'views'].includes(sort) ? sort : 'created_at';
+    const sortDir = order === 'asc' ? 'ASC' : 'DESC';
+
+    vals.push(limit); const limIdx = vals.length;
+    vals.push(offset); const offIdx = vals.length;
+
+    const items = await many(
+      `SELECT p.*, u.name AS agent_name, u.avatar_url AS agent_avatar,
+              c.name AS owner_name, c.phone AS owner_phone, c.email AS owner_email,
+              (SELECT url FROM files f WHERE f.entity_type='property' AND f.entity_id=p.id AND f.category='photo'
+               ORDER BY f.sort_order LIMIT 1) AS cover
+       FROM properties p
+       LEFT JOIN users u ON u.id = p.agent_id
+       LEFT JOIN clients c ON c.id = p.owner_id
+       ${where}
+       ORDER BY p.${sortCol} ${sortDir}
+       LIMIT $${limIdx} OFFSET $${offIdx}`,
+      vals
+    );
+
+    const countVals = vals.slice(0, vals.length - 2);
+    const { rows: cr } = await query(`SELECT COUNT(*)::int AS total FROM properties p ${where}`, countVals);
+    res.json({ items, total: cr[0].total });
+  })
+);
+
+// GET /api/properties/map  — lightweight list for the map view
+router.get(
+  '/map',
+  asyncHandler(async (req, res) => {
+    const conds = ['p.latitude IS NOT NULL', 'p.longitude IS NOT NULL'];
+    const vals = [];
+    if (req.tenantId) {
+      vals.push(req.tenantId);
+      conds.push(`p.tenant_id = $${vals.length}`);
+    }
+    const where = `WHERE ${conds.join(' AND ')}`;
+    const rows = await many(
+      `SELECT p.id, p.title, p.price, p.type, p.status, p.listing_type, p.location,
+              p.latitude, p.longitude, u.name AS agent_name,
+              (SELECT url FROM files f WHERE f.entity_type='property' AND f.entity_id=p.id AND f.category='photo'
+               ORDER BY f.sort_order LIMIT 1) AS cover
+       FROM properties p LEFT JOIN users u ON u.id = p.agent_id
+       ${where}`,
+      vals
+    );
+    res.json(rows);
+  })
+);
+
+// GET /api/properties/:id — full details incl. media & documents
+router.get(
+  '/:id',
+  asyncHandler(async (req, res) => {
+    const conds = ['p.id = $1'];
+    const vals = [req.params.id];
+    if (req.tenantId) {
+      vals.push(req.tenantId);
+      conds.push(`p.tenant_id = $${vals.length}`);
+    }
+
+    const property = await one(
+      `SELECT p.*, u.name AS agent_name, u.avatar_url AS agent_avatar, u.email AS agent_email,
+              c.name AS owner_name, c.phone AS owner_phone, c.email AS owner_email
+       FROM properties p
+       LEFT JOIN users u ON u.id = p.agent_id
+       LEFT JOIN clients c ON c.id = p.owner_id
+       WHERE ${conds.join(' AND ')}`,
+      vals
+    );
+    if (!property) return res.status(404).json({ error: 'Property not found' });
+
+    const files = await many(
+      `SELECT * FROM files WHERE entity_type='property' AND entity_id=$1 ORDER BY category, sort_order, created_at`,
+      [req.params.id]
+    );
+    property.photos = files.filter((f) => f.category === 'photo');
+    property.videos = files.filter((f) => f.category === 'video');
+    property.floorplans = files.filter((f) => f.category === 'floorplan');
+    property.documents = files.filter((f) => f.category === 'document');
+    res.json(property);
+  })
+);
+
+// POST /api/properties
+router.post(
+  '/',
+  asyncHandler(async (req, res) => {
+    const b = req.body;
+    const tenantId = req.tenantId || b.tenant_id;
+    if (!tenantId) return res.status(400).json({ error: 'Tenant organization is required' });
+
+    // Check plan property limits
+    const org = await one(`
+      SELECT o.max_properties, p.max_properties AS plan_max_properties,
+             (SELECT COUNT(*)::int FROM properties WHERE tenant_id = o.id) AS current_properties
+      FROM organizations o
+      LEFT JOIN tenant_subscriptions ts ON ts.tenant_id = o.id AND ts.status IN ('active', 'trial')
+      LEFT JOIN plans p ON p.id = ts.plan_id
+      WHERE o.id = $1
+    `, [tenantId]);
+
+    const maxLimit = org?.max_properties || org?.plan_max_properties || 50;
+    if (org && org.current_properties >= maxLimit) {
+      return res.status(403).json({
+        error: `Property listing limit reached (${maxLimit} properties). Please upgrade your agency plan.`
+      });
+    }
+
+    const agentId = b.agent_id || (req.user.role === 'agent' ? req.user.id : null);
+    const ownerId = b.owner_id || null;
+    const created = await one(
+      `INSERT INTO properties
+        (title,type,listing_type,price,location,address,neighborhood,bedrooms,bathrooms,floor,
+         size_sqft,year_built,parking,furnished,description,features,status,featured,published,
+         listing_expiry,lead_source,latitude,longitude,agent_id,owner_id,tenant_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)
+       RETURNING id`,
+      [
+        b.title, b.type || 'house', b.listing_type || 'sale', b.price || 0, b.location, b.address,
+        b.neighborhood, b.bedrooms || 0, b.bathrooms || 0, b.floor || null, b.size_sqft || null,
+        b.year_built || null, b.parking || 0, b.furnished || false, b.description,
+        Array.isArray(b.features) ? b.features : [], b.status || 'available', b.featured || false,
+        b.published !== undefined ? b.published : true, b.listing_expiry || null, b.lead_source,
+        b.latitude || null, b.longitude || null, agentId, ownerId, tenantId
+      ]
+    );
+    // Auto-generate a reference code if none supplied.
+    if (!b.ref_code) {
+      await query(`UPDATE properties SET ref_code = 'HV-' || (1000 + id) WHERE id = $1`, [created.id]);
+    } else {
+      await query('UPDATE properties SET ref_code = $1 WHERE id = $2', [b.ref_code, created.id]);
+    }
+    const property = await one('SELECT * FROM properties WHERE id = $1', [created.id]);
+    await logActivity(req.user.id, 'create', 'property', property.id, `${req.user.name} added property ${property.title}`, null, tenantId);
+    res.status(201).json(property);
+  })
+);
+
+// PUT /api/properties/:id
+router.put(
+  '/:id',
+  asyncHandler(async (req, res) => {
+    const body = { ...req.body };
+    if (body.features && !Array.isArray(body.features)) delete body.features;
+    const { clause, values, nextIndex } = buildUpdate(body, UPDATABLE);
+    if (!clause) return res.status(400).json({ error: 'No fields to update' });
+    
+    values.push(req.params.id);
+    let tenantScope = '';
+    if (req.tenantId) {
+      values.push(req.tenantId);
+      tenantScope = `AND tenant_id = $${nextIndex + 1}`;
+    }
+
+    const property = await one(
+      `UPDATE properties SET ${clause} WHERE id = $${nextIndex} ${tenantScope} RETURNING *`,
+      values
+    );
+    if (!property) return res.status(404).json({ error: 'Property not found' });
+    await logActivity(req.user.id, 'update', 'property', property.id, `${req.user.name} updated ${property.title}`, null, property.tenant_id);
+    res.json(property);
+  })
+);
+
+// PATCH /api/properties/:id/status
+router.patch(
+  '/:id/status',
+  asyncHandler(async (req, res) => {
+    const { status } = req.body;
+    const vals = [status, req.params.id];
+    let tenantScope = '';
+    if (req.tenantId) {
+      vals.push(req.tenantId);
+      tenantScope = 'AND tenant_id = $3';
+    }
+    const property = await one(`UPDATE properties SET status = $1 WHERE id = $2 ${tenantScope} RETURNING *`, vals);
+    if (!property) return res.status(404).json({ error: 'Property not found' });
+    await logActivity(req.user.id, 'update', 'property', property.id, `${req.user.name} changed ${property.title} status to ${status}`, null, property.tenant_id);
+    res.json(property);
+  })
+);
+
+// POST /api/properties/:id/view — increment view counter
+router.post(
+  '/:id/view',
+  asyncHandler(async (req, res) => {
+    const p = await one('UPDATE properties SET views = views + 1 WHERE id = $1 RETURNING views', [req.params.id]);
+    res.json(p || { views: 0 });
+  })
+);
+
+// DELETE /api/properties/:id
+router.delete(
+  '/:id',
+  requireRole('admin', 'manager'),
+  asyncHandler(async (req, res) => {
+    const vals = [req.params.id];
+    let tenantScope = '';
+    if (req.tenantId) {
+      vals.push(req.tenantId);
+      tenantScope = 'AND tenant_id = $2';
+    }
+    const deleted = await one(`DELETE FROM properties WHERE id = $1 ${tenantScope} RETURNING id, title, tenant_id`, vals);
+    if (!deleted) return res.status(404).json({ error: 'Property not found or unauthorized' });
+    await logActivity(req.user.id, 'delete', 'property', req.params.id, `${req.user.name} deleted a property`, null, deleted.tenant_id);
+    res.json({ ok: true });
+  })
+);
+
+export default router;

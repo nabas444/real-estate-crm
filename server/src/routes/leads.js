@@ -1,0 +1,294 @@
+import { Router } from 'express';
+import { one, many, query } from '../db.js';
+import { authRequired } from '../middleware/auth.js';
+import { asyncHandler, logActivity, notify, buildUpdate } from '../util/helpers.js';
+
+const router = Router();
+router.use(authRequired);
+
+const UPDATABLE = [
+  'name', 'phone', 'email', 'source', 'interested_property_id', 'property_type',
+  'budget_min', 'budget_max', 'preferred_location', 'intent', 'status', 'score',
+  'assigned_agent_id', 'notes', 'last_contact', 'next_followup',
+];
+
+const STAGES = ['new', 'contacted', 'interested', 'viewing', 'negotiation', 'converted', 'lost'];
+
+// GET /api/leads — list with filters
+router.get(
+  '/',
+  asyncHandler(async (req, res) => {
+    const { q, status, source, intent, agent_id, limit = 100, offset = 0 } = req.query;
+    const conds = [];
+    const vals = [];
+    const add = (tpl, v) => { vals.push(v); conds.push(tpl.replace('?', `$${vals.length}`)); };
+
+    if (req.tenantId) {
+      add('l.tenant_id = ?', req.tenantId);
+    } else if (req.isSuperAdmin && req.query.tenant_id) {
+      add('l.tenant_id = ?', req.query.tenant_id);
+    }
+
+    if (q) { vals.push(`%${q}%`); conds.push(`(l.name ILIKE $${vals.length} OR l.phone ILIKE $${vals.length} OR l.email ILIKE $${vals.length})`); }
+    if (status) add('l.status = ?', status);
+    if (source) add('l.source = ?', source);
+    if (intent) add('l.intent = ?', intent);
+    if (agent_id) add('l.assigned_agent_id = ?', agent_id);
+
+    const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
+    vals.push(limit, offset);
+    const items = await many(
+      `SELECT l.*, u.name AS agent_name, p.title AS property_title
+       FROM leads l
+       LEFT JOIN users u ON u.id = l.assigned_agent_id
+       LEFT JOIN properties p ON p.id = l.interested_property_id
+       ${where}
+       ORDER BY l.created_at DESC
+       LIMIT $${vals.length - 1} OFFSET $${vals.length}`,
+      vals
+    );
+    res.json({ items });
+  })
+);
+
+// GET /api/leads/pipeline — grouped by status for kanban
+router.get(
+  '/pipeline',
+  asyncHandler(async (req, res) => {
+    const vals = [];
+    let where = '';
+    if (req.tenantId) {
+      vals.push(req.tenantId);
+      where = 'WHERE l.tenant_id = $1';
+    }
+    const rows = await many(
+      `SELECT l.*, u.name AS agent_name FROM leads l
+       LEFT JOIN users u ON u.id = l.assigned_agent_id
+       ${where}
+       ORDER BY l.updated_at DESC`,
+      vals
+    );
+    const pipeline = {};
+    for (const s of STAGES) pipeline[s] = [];
+    for (const r of rows) (pipeline[r.status] || (pipeline[r.status] = [])).push(r);
+    res.json(pipeline);
+  })
+);
+
+// GET /api/leads/:id
+router.get(
+  '/:id',
+  asyncHandler(async (req, res) => {
+    const conds = ['l.id = $1'];
+    const vals = [req.params.id];
+    if (req.tenantId) {
+      vals.push(req.tenantId);
+      conds.push(`l.tenant_id = $${vals.length}`);
+    }
+    const lead = await one(
+      `SELECT l.*, u.name AS agent_name, p.title AS property_title
+       FROM leads l
+       LEFT JOIN users u ON u.id = l.assigned_agent_id
+       LEFT JOIN properties p ON p.id = l.interested_property_id
+       WHERE ${conds.join(' AND ')}`,
+      vals
+    );
+    if (!lead) return res.status(404).json({ error: 'Lead not found' });
+    lead.communications = await many(
+      `SELECT c.*, u.name AS user_name FROM communications c
+       LEFT JOIN users u ON u.id = c.user_id
+       WHERE c.lead_id = $1 ORDER BY c.occurred_at DESC`,
+      [req.params.id]
+    );
+    res.json(lead);
+  })
+);
+
+// GET /api/leads/:id/matches — smart property matching engine
+router.get(
+  '/:id/matches',
+  asyncHandler(async (req, res) => {
+    const lead = await one('SELECT * FROM leads WHERE id = $1', [req.params.id]);
+    if (!lead) return res.status(404).json({ error: 'Lead not found' });
+
+    const listingType = lead.intent === 'rent' ? 'rent' : 'sale';
+    const propConds = ['p.status = $1', 'p.listing_type = $2'];
+    const propVals = ['available', listingType];
+    if (lead.tenant_id) {
+      propVals.push(lead.tenant_id);
+      propConds.push(`p.tenant_id = $${propVals.length}`);
+    }
+    const properties = await many(
+      `SELECT p.*, u.name AS agent_name,
+              (SELECT url FROM files f WHERE f.entity_type='property' AND f.entity_id=p.id AND f.category='photo'
+               ORDER BY f.sort_order LIMIT 1) AS cover
+       FROM properties p
+       LEFT JOIN users u ON u.id = p.agent_id
+       WHERE ${propConds.join(' AND ')}
+       ORDER BY p.created_at DESC`,
+      propVals
+    );
+
+    const scored = properties.map((p) => {
+      let score = 30; // base listing_type match
+      const reasons = [`Listing type matches (${listingType})`];
+
+      // Budget check
+      if (lead.budget_max && p.price) {
+        if (p.price <= lead.budget_max && (!lead.budget_min || p.price >= lead.budget_min)) {
+          score += 35;
+          reasons.push('Price falls within lead budget range');
+        } else if (p.price <= lead.budget_max * 1.1) {
+          score += 15;
+          reasons.push('Price slightly above lead budget (+10%)');
+        }
+      }
+
+      // Property type match
+      if (lead.property_type && p.type && lead.property_type.toLowerCase() === p.type.toLowerCase()) {
+        score += 20;
+        reasons.push(`Type matches ${p.type}`);
+      }
+
+      // Location match
+      if (lead.preferred_location) {
+        const pref = lead.preferred_location.toLowerCase();
+        const loc = `${p.location || ''} ${p.neighborhood || ''} ${p.address || ''}`.toLowerCase();
+        if (loc.includes(pref) || pref.includes((p.neighborhood || '').toLowerCase())) {
+          score += 15;
+          reasons.push(`Location matches ${p.location || p.neighborhood}`);
+        }
+      }
+
+      return {
+        ...p,
+        match_score: Math.min(score, 100),
+        match_reasons: reasons,
+      };
+    });
+
+    scored.sort((a, b) => b.match_score - a.match_score);
+    res.json({ lead, matches: scored });
+  })
+);
+
+// POST /api/leads
+router.post(
+  '/',
+  asyncHandler(async (req, res) => {
+    const b = req.body;
+    if (!b.name) return res.status(400).json({ error: 'Name is required' });
+    const tenantId = req.tenantId || b.tenant_id;
+    const agentId = b.assigned_agent_id || (req.user.role === 'agent' ? req.user.id : null);
+    const lead = await one(
+      `INSERT INTO leads
+        (name,phone,email,source,interested_property_id,property_type,budget_min,budget_max,
+         preferred_location,intent,status,score,assigned_agent_id,notes,next_followup,tenant_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING *`,
+      [
+        b.name, b.phone, b.email, b.source || 'website', b.interested_property_id || null,
+        b.property_type, b.budget_min || null, b.budget_max || null, b.preferred_location,
+        b.intent || 'buy', b.status || 'new', b.score || 0, agentId, b.notes, b.next_followup || null,
+        tenantId
+      ]
+    );
+    await logActivity(req.user.id, 'create', 'lead', lead.id, `${req.user.name} added lead ${lead.name}`, null, tenantId);
+    if (agentId && agentId !== req.user.id) notify(agentId, 'lead', 'New lead assigned', `${lead.name} was assigned to you`, '/leads');
+    res.status(201).json(lead);
+  })
+);
+
+// PUT /api/leads/:id
+router.put(
+  '/:id',
+  asyncHandler(async (req, res) => {
+    const { clause, values, nextIndex } = buildUpdate(req.body, UPDATABLE);
+    if (!clause) return res.status(400).json({ error: 'No fields to update' });
+    values.push(req.params.id);
+    let tenantScope = '';
+    if (req.tenantId) {
+      values.push(req.tenantId);
+      tenantScope = `AND tenant_id = $${nextIndex + 1}`;
+    }
+    const lead = await one(`UPDATE leads SET ${clause} WHERE id = $${nextIndex} ${tenantScope} RETURNING *`, values);
+    if (!lead) return res.status(404).json({ error: 'Lead not found' });
+    await logActivity(req.user.id, 'update', 'lead', lead.id, `${req.user.name} updated lead ${lead.name}`, null, lead.tenant_id);
+    res.json(lead);
+  })
+);
+
+// PATCH /api/leads/:id/status — pipeline move
+router.patch(
+  '/:id/status',
+  asyncHandler(async (req, res) => {
+    const { status } = req.body;
+    if (!STAGES.includes(status)) return res.status(400).json({ error: 'Invalid status' });
+    const vals = [status, req.params.id];
+    let tenantScope = '';
+    if (req.tenantId) {
+      vals.push(req.tenantId);
+      tenantScope = 'AND tenant_id = $3';
+    }
+    const lead = await one(`UPDATE leads SET status = $1 WHERE id = $2 ${tenantScope} RETURNING *`, vals);
+    if (!lead) return res.status(404).json({ error: 'Lead not found' });
+    await logActivity(req.user.id, 'update', 'lead', lead.id, `${req.user.name} moved ${lead.name} to ${status}`, null, lead.tenant_id);
+    res.json(lead);
+  })
+);
+
+// POST /api/leads/:id/convert — turn a lead into a client
+router.post(
+  '/:id/convert',
+  asyncHandler(async (req, res) => {
+    const leadConds = ['id = $1'];
+    const leadVals = [req.params.id];
+    if (req.tenantId) {
+      leadVals.push(req.tenantId);
+      leadConds.push('tenant_id = $2');
+    }
+    const lead = await one(`SELECT * FROM leads WHERE ${leadConds.join(' AND ')}`, leadVals);
+    if (!lead) return res.status(404).json({ error: 'Lead not found' });
+    const client = await one(
+      `INSERT INTO clients (name, type, phone, email, notes, assigned_agent_id, tenant_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+      [lead.name, lead.intent === 'rent' ? 'tenant' : 'buyer', lead.phone, lead.email, lead.notes, lead.assigned_agent_id, lead.tenant_id]
+    );
+    await query(`UPDATE leads SET status = 'converted' WHERE id = $1`, [lead.id]);
+    await logActivity(req.user.id, 'convert', 'lead', lead.id, `${req.user.name} converted lead ${lead.name} to a client`, null, lead.tenant_id);
+    res.status(201).json({ client });
+  })
+);
+
+// POST /api/leads/:id/communications — log an interaction
+router.post(
+  '/:id/communications',
+  asyncHandler(async (req, res) => {
+    const { type = 'note', direction = 'outbound', subject, body, occurred_at } = req.body;
+    const row = await one(
+      `INSERT INTO communications (lead_id, type, direction, subject, body, occurred_at, user_id, tenant_id)
+       VALUES ($1,$2,$3,$4,$5,COALESCE($6, now()),$7,$8) RETURNING *`,
+      [req.params.id, type, direction, subject, body, occurred_at || null, req.user.id, req.tenantId]
+    );
+    await query('UPDATE leads SET last_contact = now() WHERE id = $1', [req.params.id]);
+    res.status(201).json(row);
+  })
+);
+
+// DELETE /api/leads/:id
+router.delete(
+  '/:id',
+  asyncHandler(async (req, res) => {
+    const vals = [req.params.id];
+    let tenantScope = '';
+    if (req.tenantId) {
+      vals.push(req.tenantId);
+      tenantScope = 'AND tenant_id = $2';
+    }
+    const deleted = await one(`DELETE FROM leads WHERE id = $1 ${tenantScope} RETURNING id, name, tenant_id`, vals);
+    if (!deleted) return res.status(404).json({ error: 'Lead not found or unauthorized' });
+    await logActivity(req.user.id, 'delete', 'lead', req.params.id, `${req.user.name} deleted a lead`, null, deleted.tenant_id);
+    res.json({ ok: true });
+  })
+);
+
+export default router;

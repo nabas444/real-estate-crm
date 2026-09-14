@@ -1,0 +1,2625 @@
+import { useEffect, useState, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
+import Icon from '../components/Icon.jsx';
+import { Badge, Button, Modal, PageLoading, EmptyState } from '../components/ui.jsx';
+import { publicApi, assetUrl } from '../api.js';
+import { useToast } from '../components/Toast.jsx';
+import { useAuth } from '../auth.jsx';
+import { money, num, label as fmtLabel } from '../format.js';
+import AnimatedCounter from '../components/AnimatedCounter.jsx';
+import MarketAnalyticsSection from '../components/MarketAnalyticsSection.jsx';
+import LeafletMap from '../components/LeafletMap.jsx';
+import MultiTenantSection from '../components/MultiTenantSection.jsx';
+import TestimonialsSection from '../components/TestimonialsSection.jsx';
+
+const HERO_BRANDS_LIST = [
+  { id: 'b1', name: 'Pearlfisher.', type: 'text' },
+  { id: 'b2', name: 'umbraco', type: 'text' },
+  { id: 'b3', name: 'Pearlfisher.', type: 'text' },
+  { id: 'b4', name: 'Planday', type: 'icon_text' },
+  { id: 'b5', name: 'Brightpearl', type: 'text' },
+  { id: 'b6', name: 'Pearlfisher.', type: 'text' },
+];
+
+const TYPES = ['house', 'apartment', 'villa', 'land', 'office', 'commercial', 'warehouse'];
+
+export default function Portal() {
+  const navigate = useNavigate();
+  const toast = useToast();
+  const { user } = useAuth() || {};
+
+  const [properties, setProperties] = useState(null);
+  const [featuredList, setFeaturedList] = useState([]);
+  const [agents, setAgents] = useState([]);
+  const [config, setConfig] = useState(null);
+  const [statsData, setStatsData] = useState(null);
+  const [heroView, setHeroView] = useState('search'); // 'search' | 'analytics'
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  // Filters
+  const [listingType, setListingType] = useState('sale'); // 'sale' | 'rent' | 'sell'
+  const [selectedType, setSelectedType] = useState('');
+  const [q, setQ] = useState('');
+  const [priceRange, setPriceRange] = useState('');
+  const [bedrooms, setBedrooms] = useState('');
+  const [minPrice, setMinPrice] = useState('');
+  const [maxPrice, setMaxPrice] = useState('');
+  const [sort, setSort] = useState('created_at');
+
+  // Team carousel pagination & auto-scroll (maximum 3 persons per slide)
+  const [teamPage, setTeamPage] = useState(0);
+  const [isTeamHovered, setIsTeamHovered] = useState(false);
+
+  // Modals & Selected Property
+  const [selectedProp, setSelectedProp] = useState(null);
+  const [activePhotoIdx, setActivePhotoIdx] = useState(0);
+  const [inquiryModalProp, setInquiryModalProp] = useState(null);
+  const [inquiryForm, setInquiryForm] = useState({ name: '', phone: '', email: '', message: '' });
+  const [submittingInquiry, setSubmittingInquiry] = useState(false);
+
+  // Development Projects State
+  const [publicProjects, setPublicProjects] = useState([]);
+  const [projectFilterStatus, setProjectFilterStatus] = useState('all');
+  const [selectedPublicProject, setSelectedPublicProject] = useState(null);
+  const [projectDetailData, setProjectDetailData] = useState(null);
+  const [loadingProjectDetail, setLoadingProjectDetail] = useState(false);
+  const [projectInquiryForm, setProjectInquiryForm] = useState({ name: '', email: '', phone: '', message: '', unit_id: '' });
+  const [submittingProjectInquiry, setSubmittingProjectInquiry] = useState(false);
+  const [projectModalTab, setProjectModalTab] = useState('units');
+
+  // Pagination: maximum 3 properties per page for ultra-fast loading
+  const PAGE_SIZE = 3;
+  const [page, setPage] = useState(1);
+  const [totalProperties, setTotalProperties] = useState(0);
+
+  // Maximum 3 persons displayed per page in Team section
+  const TEAM_PAGE_SIZE = 3;
+  const teamPages = useMemo(() => {
+    if (!agents || agents.length === 0) return [];
+    const chunks = [];
+    for (let i = 0; i < agents.length; i += TEAM_PAGE_SIZE) {
+      chunks.push(agents.slice(i, i + TEAM_PAGE_SIZE));
+    }
+    return chunks;
+  }, [agents]);
+
+  // Auto-scrolling looping effect for team section
+  useEffect(() => {
+    if (teamPages.length <= 1 || isTeamHovered) return;
+    const interval = setInterval(() => {
+      setTeamPage((prev) => (prev + 1) % teamPages.length);
+    }, 4000);
+    return () => clearInterval(interval);
+  }, [teamPages.length, isTeamHovered]);
+
+  // Load properties (paginated)
+  const loadProperties = async (targetPage = page, overrides = {}) => {
+    try {
+      const activeListing = overrides.listingType !== undefined ? overrides.listingType : listingType;
+      const activeType = overrides.selectedType !== undefined ? overrides.selectedType : selectedType;
+      const activeQ = overrides.q !== undefined ? overrides.q : q;
+      const activeRange = overrides.priceRange !== undefined ? overrides.priceRange : priceRange;
+      const activeMin = overrides.minPrice !== undefined ? overrides.minPrice : minPrice;
+      const activeMax = overrides.maxPrice !== undefined ? overrides.maxPrice : maxPrice;
+      const activeBeds = overrides.bedrooms !== undefined ? overrides.bedrooms : bedrooms;
+      const activeSort = overrides.sort !== undefined ? overrides.sort : sort;
+
+      const params = new URLSearchParams();
+      // 'sale' for buy/sell comparables, 'rent' for rent
+      if (activeListing === 'rent') {
+        params.append('listing_type', 'rent');
+      } else if (activeListing === 'sale' || activeListing === 'sell') {
+        params.append('listing_type', 'sale');
+      }
+
+      if (activeType) params.append('type', activeType);
+      if (activeQ && activeQ.trim()) params.append('q', activeQ.trim());
+      if (activeBeds) params.append('bedrooms', activeBeds);
+      if (activeSort) params.append('sort', activeSort);
+
+      // Map selected price range
+      let effMin = activeMin;
+      let effMax = activeMax;
+      if (activeRange === '150-200') {
+        effMin = activeListing === 'rent' ? '150' : '150000';
+        effMax = activeListing === 'rent' ? '200' : '200000';
+      } else if (activeRange === '200-500') {
+        effMin = activeListing === 'rent' ? '200' : '200000';
+        effMax = activeListing === 'rent' ? '500' : '500000';
+      } else if (activeRange === '500-1000') {
+        effMin = activeListing === 'rent' ? '500' : '500000';
+        effMax = activeListing === 'rent' ? '1000' : '1000000';
+      } else if (activeRange === '1000+') {
+        effMin = activeListing === 'rent' ? '1000' : '1000000';
+      }
+
+      if (effMin) params.append('min_price', effMin);
+      if (effMax) params.append('max_price', effMax);
+      params.append('limit', PAGE_SIZE);
+      params.append('offset', (targetPage - 1) * PAGE_SIZE);
+
+      const res = await publicApi.get(`/properties?${params.toString()}`);
+      setProperties(res.items || []);
+      setTotalProperties(res.total ?? (res.items?.length || 0));
+    } catch {
+      setProperties([]);
+      setTotalProperties(0);
+    }
+  };
+
+  // When search filters change, reset back to page 1
+  useEffect(() => {
+    setPage(1);
+    loadProperties(1);
+  }, [listingType, selectedType, priceRange, bedrooms, minPrice, maxPrice, sort]);
+
+  const totalPages = Math.max(1, Math.ceil(totalProperties / PAGE_SIZE));
+
+  const handlePageChange = (newPage) => {
+    if (newPage < 1 || newPage > totalPages || newPage === page) return;
+    setPage(newPage);
+    loadProperties(newPage);
+    const el = document.getElementById('properties');
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
+  const getVisiblePages = () => {
+    if (totalPages <= 7) {
+      return Array.from({ length: totalPages }, (_, i) => i + 1);
+    }
+    if (page <= 4) {
+      return [1, 2, 3, 4, 5, '...', totalPages];
+    }
+    if (page >= totalPages - 3) {
+      return [1, '...', totalPages - 4, totalPages - 3, totalPages - 2, totalPages - 1, totalPages];
+    }
+    return [1, '...', page - 1, page, page + 1, '...', totalPages];
+  };
+
+  useEffect(() => {
+    publicApi.get('/config').then(setConfig).catch(() => {});
+    publicApi.get('/featured').then((r) => setFeaturedList(r.items || [])).catch(() => {});
+    publicApi.get('/agents').then((r) => setAgents(r.items || [])).catch(() => {});
+    publicApi.get('/stats').then(setStatsData).catch(() => {});
+    publicApi.get('/projects').then((r) => setPublicProjects(r.items || [])).catch(() => {});
+  }, []);
+
+  const openPublicProjectDetails = async (proj) => {
+    try {
+      setSelectedPublicProject(proj);
+      setLoadingProjectDetail(true);
+      const res = await publicApi.get(`/projects/${proj.slug || proj.id}`);
+      setProjectDetailData(res);
+      setProjectInquiryForm({ name: '', email: '', phone: '', message: '', unit_id: '' });
+    } catch (err) {
+      console.error('Failed to load project details:', err);
+    } finally {
+      setLoadingProjectDetail(false);
+    }
+  };
+
+  const handleProjectInquirySubmit = async (e) => {
+    e.preventDefault();
+    try {
+      setSubmittingProjectInquiry(true);
+      await publicApi.post(`/projects/${selectedPublicProject.id}/inquire`, {
+        ...projectInquiryForm,
+        interested_unit_id: projectInquiryForm.unit_id || null
+      });
+      toast.success('Inquiry submitted successfully! Our development advisor will contact you.');
+      setProjectInquiryForm({ name: '', email: '', phone: '', message: '', unit_id: '' });
+    } catch (err) {
+      toast.error(err.message || 'Failed to submit inquiry');
+    } finally {
+      setSubmittingProjectInquiry(false);
+    }
+  };
+
+  const agencyLocation = useMemo(() => {
+    return (
+      config?.agency_location ||
+      config?.agencyLocation || {
+        name: 'NATSTONE HOMES Agency Location',
+        address: '1 Market Street, Downtown',
+        latitude: 38.9072,
+        longitude: -77.0369,
+        phone: '+1 (202) 555-0100',
+        email: 'contact@natstonehomes.com',
+        hours: 'Mon – Sat: 8:30 AM – 6:00 PM',
+        show_map: true,
+      }
+    );
+  }, [config]);
+
+  const socialLinks = useMemo(() => {
+    if (!config?.social) {
+      return [
+        { platform: 'facebook', name: 'Facebook', url: 'https://facebook.com/natstonehomes' },
+        { platform: 'linkedin', name: 'LinkedIn', url: 'https://linkedin.com/company/natstonehomes' },
+        { platform: 'tiktok', name: 'TikTok', url: 'https://tiktok.com/@natstonehomes' },
+        { platform: 'instagram', name: 'Instagram', url: 'https://instagram.com/natstonehomes' },
+        { platform: 'telegram', name: 'Telegram', url: 'https://t.me/natstonehomes' },
+        { platform: 'youtube', name: 'YouTube', url: 'https://youtube.com/@natstonehomes' },
+      ];
+    }
+    if (Array.isArray(config.social)) {
+      return config.social.filter((s) => s.visible !== false && s.url);
+    }
+    return Object.entries(config.social)
+      .map(([platform, url]) => ({
+        platform,
+        name: platform.charAt(0).toUpperCase() + platform.slice(1),
+        url,
+      }))
+      .filter((s) => s.url);
+  }, [config?.social]);
+
+
+  const openPropertyDetails = async (p) => {
+    try {
+      const full = await publicApi.get(`/properties/${p.id}`);
+      setSelectedProp(full);
+      setActivePhotoIdx(0);
+    } catch {
+      setSelectedProp(p);
+      setActivePhotoIdx(0);
+    }
+  };
+
+  const handleInquirySubmit = async (e) => {
+    e.preventDefault();
+    if (!inquiryForm.name.trim() || (!inquiryForm.phone && !inquiryForm.email)) {
+      return toast.error('Please provide your name and a phone number or email address');
+    }
+
+    setSubmittingInquiry(true);
+    try {
+      const res = await publicApi.post('/inquiries', {
+        name: inquiryForm.name,
+        phone: inquiryForm.phone,
+        email: inquiryForm.email,
+        message: inquiryForm.message,
+        property_id: inquiryModalProp?.id || null,
+        intent: inquiryModalProp?.listing_type || listingType || 'buy',
+      });
+
+      toast.success(res.message || 'Inquiry submitted successfully!');
+      setInquiryModalProp(null);
+      setInquiryForm({ name: '', phone: '', email: '', message: '' });
+    } catch (err) {
+      toast.error(err.message || 'Could not submit inquiry');
+    } finally {
+      setSubmittingInquiry(false);
+    }
+  };
+
+  const handleHeroSearch = (e) => {
+    if (e) e.preventDefault();
+    if (listingType === 'sell') {
+      setInquiryModalProp({
+        title: 'Sell Your Property — Request Valuation',
+        ref_code: 'SELL_VALUATION',
+        listing_type: 'sale',
+      });
+      setInquiryForm((prev) => ({
+        ...prev,
+        message: `I would like to sell my property${q ? ` located at ${q}` : ''}${selectedType ? ` (${selectedType})` : ''}. Please contact me regarding market valuation.`,
+      }));
+      toast.info('Enter your contact info below for a complimentary property valuation!');
+      return;
+    }
+    setPage(1);
+    loadProperties(1);
+    const el = document.getElementById('properties');
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
+  const heroReviews = statsData?.hero_stats?.reviews ?? 356;
+  const heroProjects = statsData?.hero_stats?.projects ?? 43;
+  const heroRating = statsData?.hero_stats?.positive_rating ?? 97;
+  const heroBrands = statsData?.hero_stats?.brands ?? 15000;
+
+  return (
+    <div style={{ background: '#f8f7fc', minHeight: '100vh', color: 'var(--ink)', fontFamily: "'Manrope', system-ui, sans-serif" }}>
+      {/* ── Public Navbar ────────────────────────────────────────── */}
+      <header className="portal-header">
+        <div className="portal-header-inner">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+            <a href="/" style={{ display: 'flex', alignItems: 'center', gap: 11, textDecoration: 'none' }}>
+              <img src="/logo.png" alt="NATSTONE HOMES" style={{ height: 38, width: 38, objectFit: 'contain' }} />
+              <span style={{ fontWeight: 800, fontSize: 18.5, color: '#1e1b2e', letterSpacing: '-0.02em' }}>
+                NATSTONE HOMES
+              </span>
+            </a>
+          </div>
+
+          {/* Desktop Navigation Links */}
+          <nav className="portal-desktop-nav">
+            <a
+              href="/"
+              className="portal-nav-link"
+              style={{
+                borderBottom: '2px solid #5c6b8c',
+                color: '#5c6b8c',
+                fontWeight: 800,
+                paddingBottom: 4
+              }}
+            >
+              Home
+            </a>
+            <a href="#about" className="portal-nav-link">
+              About
+            </a>
+            <a href="#services" className="portal-nav-link">
+              Services
+            </a>
+            <a href="#properties" className="portal-nav-link">
+              Properties
+            </a>
+            <a href="#developments" className="portal-nav-link">
+              Developments
+            </a>
+            <a href="#testimonials" className="portal-nav-link">
+              Testimonials
+            </a>
+            <a href="#contact" className="portal-nav-link">
+              Contact
+            </a>
+          </nav>
+
+          {/* Desktop Action Buttons */}
+          <div className="portal-desktop-actions">
+            <button
+              type="button"
+              onClick={() => {
+                setInquiryModalProp({ title: 'General Inquiries', ref_code: 'GENERAL' });
+              }}
+              style={{
+                background: '#5c6b8c',
+                color: '#ffffff',
+                border: 'none',
+                padding: '10px 22px',
+                borderRadius: 4,
+                fontSize: 13,
+                fontWeight: 700,
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                transition: 'background 0.2s ease',
+              }}
+            >
+              Contact Us
+            </button>
+            {user ? (
+              <a
+                href={user.role === 'super_admin' ? '/admin' : '/dashboard'}
+                style={{
+                  background: 'var(--purple)',
+                  color: '#ffffff',
+                  fontSize: 13,
+                  fontWeight: 700,
+                  textDecoration: 'none',
+                  padding: '9px 18px',
+                  borderRadius: 4,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  transition: 'background 0.2s ease',
+                  marginLeft: 4,
+                }}
+              >
+                <Icon name="home" size={14} /> CRM Dashboard →
+              </a>
+            ) : (
+              <a
+                href="/login"
+                style={{
+                  color: '#64748b',
+                  fontSize: 13,
+                  fontWeight: 700,
+                  textDecoration: 'none',
+                  marginLeft: 4,
+                }}
+              >
+                Staff Login
+              </a>
+            )}
+          </div>
+
+          {/* Mobile Hamburger Toggle Button */}
+          <button
+            type="button"
+            className="portal-mobile-hamburger"
+            onClick={() => setMobileMenuOpen((prev) => !prev)}
+            aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+            aria-expanded={mobileMenuOpen}
+            title="Toggle navigation"
+          >
+            <Icon name={mobileMenuOpen ? 'x' : 'menu'} size={24} />
+          </button>
+        </div>
+
+        {/* Mobile Collapsible Navigation Drawer */}
+        <div
+          className={`portal-mobile-backdrop ${mobileMenuOpen ? 'open' : ''}`}
+          onClick={() => setMobileMenuOpen(false)}
+          aria-hidden="true"
+        />
+        <div className={`portal-mobile-drawer ${mobileMenuOpen ? 'open' : ''}`}>
+          <div className="portal-mobile-drawer-header">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <img src="/logo.png" alt="NATSTONE HOMES" style={{ height: 32, width: 32, objectFit: 'contain' }} />
+              <span style={{ fontWeight: 800, fontSize: 16.5, color: '#1e1b2e', letterSpacing: '-0.02em' }}>
+                NATSTONE HOMES
+              </span>
+            </div>
+            <button
+              type="button"
+              className="portal-mobile-close-btn"
+              onClick={() => setMobileMenuOpen(false)}
+              aria-label="Close navigation"
+            >
+              <Icon name="x" size={20} />
+            </button>
+          </div>
+
+          <nav className="portal-mobile-nav-links">
+            <a
+              href="/"
+              onClick={() => setMobileMenuOpen(false)}
+              className="portal-mobile-nav-item active"
+            >
+              <Icon name="home" size={18} />
+              <span>Home</span>
+            </a>
+            <a
+              href="#about"
+              onClick={() => setMobileMenuOpen(false)}
+              className="portal-mobile-nav-item"
+            >
+              <Icon name="info" size={18} />
+              <span>About Us</span>
+            </a>
+            <a
+              href="#services"
+              onClick={() => setMobileMenuOpen(false)}
+              className="portal-mobile-nav-item"
+            >
+              <Icon name="briefcase" size={18} />
+              <span>Services</span>
+            </a>
+            <a
+              href="#properties"
+              onClick={() => setMobileMenuOpen(false)}
+              className="portal-mobile-nav-item"
+            >
+              <Icon name="building" size={18} />
+              <span>Properties</span>
+            </a>
+            <a
+              href="#developments"
+              onClick={() => setMobileMenuOpen(false)}
+              className="portal-mobile-nav-item"
+            >
+              <Icon name="layers" size={18} />
+              <span>Developments &amp; Off-Plan</span>
+            </a>
+            <a
+              href="#testimonials"
+              onClick={() => setMobileMenuOpen(false)}
+              className="portal-mobile-nav-item"
+            >
+              <Icon name="star" size={18} />
+              <span>Testimonials</span>
+            </a>
+            <a
+              href="#contact"
+              onClick={() => setMobileMenuOpen(false)}
+              className="portal-mobile-nav-item"
+            >
+              <Icon name="mail" size={18} />
+              <span>Contact</span>
+            </a>
+          </nav>
+
+          <div className="portal-mobile-drawer-actions">
+            <button
+              type="button"
+              className="btn btn-primary"
+              style={{
+                width: '100%',
+                justifyContent: 'center',
+                background: '#5c6b8c',
+                color: '#ffffff',
+                fontWeight: 700,
+                padding: '12px 18px',
+                borderRadius: 8,
+                fontSize: 14,
+                marginBottom: 10,
+              }}
+              onClick={() => {
+                setMobileMenuOpen(false);
+                setInquiryModalProp({ title: 'General Inquiries', ref_code: 'GENERAL' });
+              }}
+            >
+              <Icon name="messageCircle" size={16} /> Contact Us
+            </button>
+            {user ? (
+              <a
+                href={user.role === 'super_admin' ? '/admin' : '/dashboard'}
+                className="btn"
+                style={{
+                  width: '100%',
+                  justifyContent: 'center',
+                  background: 'var(--purple)',
+                  color: '#ffffff',
+                  textDecoration: 'none',
+                  padding: '12px 18px',
+                  borderRadius: 8,
+                  fontSize: 14,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  boxSizing: 'border-box'
+                }}
+                onClick={() => setMobileMenuOpen(false)}
+              >
+                <Icon name="home" size={16} /> CRM Dashboard →
+              </a>
+            ) : (
+              <a
+                href="/login"
+                className="btn btn-outline"
+                style={{
+                  width: '100%',
+                  justifyContent: 'center',
+                  textDecoration: 'none',
+                  padding: '12px 18px',
+                  borderRadius: 8,
+                  fontSize: 14,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  boxSizing: 'border-box'
+                }}
+                onClick={() => setMobileMenuOpen(false)}
+              >
+                <Icon name="user" size={16} /> Staff Login
+              </a>
+            )}
+          </div>
+
+          <div className="portal-mobile-drawer-contact">
+            <div style={{ fontSize: 12, fontWeight: 800, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 8 }}>
+              Direct Agency Support
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13, color: '#475569' }}>
+              <div>📞 {agencyLocation.phone || '+1 (202) 555-0100'}</div>
+              <div>✉️ {agencyLocation.email || 'contact@natstonehomes.com'}</div>
+              <div>📍 {agencyLocation.address || '1 Market Street, Downtown'}</div>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      {/* ── Hero Section with Background Building Image ───── */}
+      <section
+        style={{
+          backgroundImage: "url('/hero-building-bg.png'), url('/her section background building image.png')",
+          backgroundPosition: 'center bottom',
+          backgroundSize: 'cover',
+          backgroundRepeat: 'no-repeat',
+          padding: '80px 20px 85px',
+          position: 'relative',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          minHeight: 560,
+        }}
+      >
+        <div
+          style={{
+            position: 'relative',
+            zIndex: 2,
+            width: '100%',
+            maxWidth: 920,
+            margin: '0 auto',
+          }}
+        >
+          {/* Glassmorphic Central Box */}
+          <div className="hero-glass-box">
+            <h1 className="hero-heading">
+              The Best Home<br />for You &amp; Your Family
+            </h1>
+
+            <p className="hero-subtext">
+              Discover verified premium residences, luxury apartments, and prime investment properties with transparent pricing and dedicated real estate advisors.
+            </p>
+
+            {/* Clean White Floating Search Bar */}
+            <div className="hero-filter-bar">
+              {/* Left 3-tier vertical tabs: Rent / Buy / Sell */}
+              <div className="hero-filter-tabs">
+                {[
+                  { key: 'rent', label: 'Rent' },
+                  { key: 'sale', label: 'Buy' },
+                  { key: 'sell', label: 'Sell' },
+                ].map((tab) => {
+                  const isActive = listingType === tab.key;
+                  return (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      onClick={() => {
+                        setListingType(tab.key);
+                        if (tab.key === 'sell') {
+                          toast.info('Selected Sell. Click Get Valuation or enter details to list your property.');
+                        }
+                      }}
+                      className={`hero-tab-btn ${isActive ? 'active' : ''}`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Location Section */}
+              <div className="hero-filter-field hero-field-location">
+                <div className="hero-field-label">LOCATION</div>
+                <div className="hero-field-input-wrap">
+                  <span className="hero-field-icon">📍</span>
+                  <input
+                    type="text"
+                    list="hero-locations-list"
+                    placeholder="Mirpur Dohs, Dhaka"
+                    value={q}
+                    onChange={(e) => setQ(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') handleHeroSearch(e);
+                    }}
+                    className="hero-field-input"
+                  />
+                  <datalist id="hero-locations-list">
+                    <option value="Mirpur Dohs, Dhaka" />
+                    <option value="Downtown" />
+                    <option value="Midtown" />
+                    <option value="Westend" />
+                    <option value="Lakeside" />
+                    <option value="Hillcrest" />
+                    <option value="Century City, CA" />
+                  </datalist>
+                </div>
+              </div>
+
+              {/* Property Type Section */}
+              <div className="hero-filter-field hero-field-type">
+                <div className="hero-field-label">PROPERTY TYPE</div>
+                <div className="hero-field-input-wrap">
+                  <span className="hero-field-icon">🏠</span>
+                  <select
+                    value={selectedType}
+                    onChange={(e) => setSelectedType(e.target.value)}
+                    className="hero-field-select"
+                  >
+                    <option value="">All Types</option>
+                    <option value="apartment">Apartment</option>
+                    <option value="house">Residential House</option>
+                    <option value="villa">Luxury Villa</option>
+                    <option value="commercial">Commercial Space</option>
+                    <option value="land">Land &amp; Plot</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Price Range Section with $ and 150.00 - 200.00 */}
+              <div className="hero-filter-field hero-field-price">
+                <div className="hero-field-label">PRICE RANGE</div>
+                <div className="hero-field-input-wrap">
+                  <span className="hero-field-icon font-bold">$</span>
+                  <select
+                    value={priceRange}
+                    onChange={(e) => setPriceRange(e.target.value)}
+                    className="hero-field-select"
+                  >
+                    <option value="">All Prices</option>
+                    <option value="150-200">150.00 - 200.00</option>
+                    <option value="200-500">200.00 - 500.00</option>
+                    <option value="500-1000">500.00 - 1,000.00</option>
+                    <option value="1000+">1,000.00+</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Search / Action Button */}
+              <button
+                type="button"
+                onClick={handleHeroSearch}
+                className="hero-search-btn"
+              >
+                {listingType === 'sell' ? 'Get Valuation' : 'Search'}
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* ── Stats & Trust Proof Bar ─────────────────────────────── */}
+      <section className="portal-stats-section">
+        <div className="portal-stats-grid">
+          {/* Stat 1 */}
+          <div className="portal-stat-item">
+            <div className="portal-stat-num">
+              <AnimatedCounter value={heroReviews} suffix="k+" duration={1800} />
+            </div>
+            <div className="portal-stat-lbl">Reviews</div>
+          </div>
+
+          {/* Stat 2 */}
+          <div className="portal-stat-item">
+            <div className="portal-stat-num">
+              <AnimatedCounter value={heroProjects} suffix="k" duration={1800} />
+            </div>
+            <div className="portal-stat-lbl">Projects</div>
+          </div>
+
+          {/* Stat 3 */}
+          <div className="portal-stat-item">
+            <div className="portal-stat-num">
+              <AnimatedCounter value={heroRating} suffix="%" duration={1800} />
+            </div>
+            <div className="portal-stat-lbl">Positive Rating</div>
+          </div>
+
+          {/* Trusted By */}
+          <div className="portal-trusted-stat">
+            <div className="portal-trusted-title">Trusted By</div>
+            <div className="portal-trusted-sub">
+              <AnimatedCounter value={heroBrands} suffix="+" duration={1800} /> Famous brands
+            </div>
+          </div>
+        </div>
+
+        {/* Brand Logos Bar: Continuous Infinite Marquee Loop (Exiting Left, Entering Right) */}
+        <div style={{ background: '#ffffff', borderTop: '1px solid #e2e8f0', padding: '18px 0', overflow: 'hidden' }}>
+          <div className="hero-marquee-container">
+            <div className="hero-marquee-track">
+              {[...HERO_BRANDS_LIST, ...HERO_BRANDS_LIST, ...HERO_BRANDS_LIST, ...HERO_BRANDS_LIST].map((brand, idx) => (
+                <div key={`${brand.id}-${idx}`} className="hero-brand-item">
+                  {brand.type === 'icon_text' ? (
+                    <span style={{ fontSize: 17.5, fontWeight: 700, color: '#475569', display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M12 2L2 19.5h20L12 2zm0 3.8L18.5 17H5.5L12 5.8z"/>
+                      </svg>
+                      {brand.name}
+                    </span>
+                  ) : brand.name === 'umbraco' ? (
+                    <span style={{ fontSize: 18.5, fontWeight: 800, color: '#475569', letterSpacing: '-0.01em' }}>
+                      {brand.name}
+                    </span>
+                  ) : brand.name === 'Brightpearl' ? (
+                    <span style={{ fontSize: 17.5, fontWeight: 800, color: '#475569' }}>
+                      {brand.name}
+                    </span>
+                  ) : (
+                    <span style={{ fontSize: 18.5, fontWeight: 800, color: '#475569', letterSpacing: '-0.02em' }}>
+                      {brand.name}
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* ── Dedicated Market Analytics & Telemetry Section ───────── */}
+      {config?.analytics?.enabled !== false && heroView !== 'analytics' && (
+        <section id="analytics" style={{ maxWidth: 1240, margin: '85px auto 70px', padding: '0 24px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: 20 }}>
+            <div>
+              <div style={{ color: 'var(--purple)', fontWeight: 800, fontSize: 12, letterSpacing: '0.06em', textTransform: 'uppercase' }}>
+                Market Telemetry &amp; Geographic Distribution
+              </div>
+              <h2 style={{ fontSize: 28, fontWeight: 800, margin: '4px 0 0' }}>Real Estate Market Activity</h2>
+            </div>
+            <div style={{ fontSize: 13, color: 'var(--muted)', fontWeight: 600 }}>
+              Live real-time intelligence from CRM database
+            </div>
+          </div>
+          <MarketAnalyticsSection
+            analyticsConfig={config?.analytics || {}}
+            onSelectProperty={openPropertyDetails}
+            isHeroLayer={false}
+          />
+        </section>
+      )}
+
+      {/* ── Featured Listings ──────────────────────────────────── */}
+      {featuredList.length > 0 && (
+        <section id="featured" style={{ maxWidth: 1240, margin: '90px auto 70px', padding: '0 24px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: 24 }}>
+            <div>
+              <div style={{ color: 'var(--purple)', fontWeight: 800, fontSize: 12, letterSpacing: '0.06em', textTransform: 'uppercase' }}>
+                Exclusive Selections
+              </div>
+              <h2 style={{ fontSize: 28, fontWeight: 800, margin: '4px 0 0' }}>Featured Properties</h2>
+            </div>
+            <a href="#properties" className="portal-nav-link" style={{ fontSize: 13, padding: '4px 8px' }}>
+              View all properties →
+            </a>
+          </div>
+
+          <div className="portal-card-grid">
+            {featuredList.map((p) => (
+              <div
+                key={p.id}
+                onClick={() => openPropertyDetails(p)}
+                className="portal-prop-card"
+              >
+                <div className="card-img-wrap" style={{ height: 220, position: 'relative', overflow: 'hidden', backgroundColor: '#eeeafc' }}>
+                  <img
+                    src={assetUrl(p.cover) || ''}
+                    alt={p.title}
+                    className="card-img"
+                    onError={(e) => {
+                      e.target.style.display = 'none';
+                    }}
+                  />
+                  <div style={{ position: 'absolute', top: 14, left: 14, display: 'flex', gap: 8, zIndex: 2 }}>
+                    <span className="badge new" style={{ background: 'var(--purple)', color: '#fff' }}>
+                      ★ Featured
+                    </span>
+                    <span className="badge available" style={{ background: '#fff', color: '#16a34a', fontWeight: 800 }}>
+                      {p.listing_type === 'rent' ? 'For Rent' : 'For Sale'}
+                    </span>
+                  </div>
+                  <div
+                    className="card-price-badge"
+                    style={{
+                      position: 'absolute',
+                      bottom: 14,
+                      left: 14,
+                      background: 'rgba(0,0,0,0.68)',
+                      backdropFilter: 'blur(6px)',
+                      color: '#fff',
+                      padding: '6px 12px',
+                      borderRadius: 10,
+                      fontWeight: 800,
+                      fontSize: 17,
+                      zIndex: 2,
+                    }}
+                  >
+                    {money(p.price)}
+                    {p.listing_type === 'rent' ? '/mo' : ''}
+                  </div>
+                </div>
+
+                <div style={{ padding: 18 }}>
+                  <div style={{ fontWeight: 800, fontSize: 16, marginBottom: 4 }}>{p.title}</div>
+                  <div style={{ color: 'var(--muted)', fontSize: 12.5, display: 'flex', alignItems: 'center', gap: 5, marginBottom: 14 }}>
+                    <Icon name="pin" size={13} /> {p.location || 'Prime Location'}
+                  </div>
+
+                  <div style={{ display: 'flex', gap: 14, fontSize: 12, color: '#555', borderTop: '1px solid #f1f0f7', paddingTop: 12 }}>
+                    <span>🛏 {num(p.bedrooms)} Beds</span>
+                    <span>🚿 {num(p.bathrooms)} Baths</span>
+                    <span>📐 {num(p.size_sqft)} sqft</span>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* ── Main Properties Directory ───────────────────────────── */}
+      <section id="properties" style={{ maxWidth: 1240, margin: '0 auto 80px', padding: '0 24px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20, flexWrap: 'wrap', gap: 14 }}>
+          <div>
+            <div style={{ color: 'var(--purple)', fontWeight: 800, fontSize: 12, letterSpacing: '0.06em', textTransform: 'uppercase' }}>
+              Portfolio Catalog
+            </div>
+            <h2 style={{ fontSize: 28, fontWeight: 800, margin: '4px 0 0' }}>Available Properties</h2>
+          </div>
+
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+            <select
+              value={sort}
+              onChange={(e) => setSort(e.target.value)}
+              style={{ padding: '8px 14px', borderRadius: 10, border: '1px solid #e0dced', background: '#fff', fontSize: 13 }}
+            >
+              <option value="created_at">Sort: Newest First</option>
+              <option value="price">Sort: Price</option>
+              <option value="views">Sort: Most Popular</option>
+            </select>
+          </div>
+        </div>
+
+        {!properties ? (
+          <PageLoading />
+        ) : properties.length === 0 ? (
+          <div style={{ background: '#fff', padding: 40, borderRadius: 20, textAlign: 'center', border: '1px solid var(--line)' }}>
+            <EmptyState
+              icon="building"
+              title="No properties match your filter"
+              sub="Try resetting filters or adjusting your budget and location"
+              action={
+                <Button
+                  variant="primary"
+                  onClick={() => {
+                    setListingType('');
+                    setSelectedType('');
+                    setQ('');
+                    setMaxPrice('');
+                    setBedrooms('');
+                    setPage(1);
+                  }}
+                >
+                  Reset Filters
+                </Button>
+              }
+            />
+          </div>
+        ) : (
+          <>
+            <div className="portal-card-grid">
+            {properties.map((p) => (
+              <div
+                key={p.id}
+                onClick={() => openPropertyDetails(p)}
+                className="portal-prop-card"
+              >
+                <div
+                  className="card-img-wrap"
+                  style={{
+                    height: 200,
+                    position: 'relative',
+                    overflow: 'hidden',
+                    backgroundColor: '#eeeafc',
+                  }}
+                >
+                  <img
+                    src={assetUrl(p.cover) || ''}
+                    alt={p.title}
+                    className="card-img"
+                    onError={(e) => {
+                      e.target.style.display = 'none';
+                    }}
+                  />
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: 12,
+                      left: 12,
+                      right: 12,
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      zIndex: 2,
+                    }}
+                  >
+                    <span className="badge available" style={{ background: '#ffffff', color: 'var(--purple)', fontWeight: 800 }}>
+                      {p.listing_type === 'rent' ? 'For Rent' : 'For Sale'}
+                    </span>
+                    <span className="badge" style={{ background: 'rgba(0,0,0,0.65)', color: '#fff', fontWeight: 700 }}>
+                      {fmtLabel(p.type)}
+                    </span>
+                  </div>
+                </div>
+
+                <div style={{ padding: 18, display: 'flex', flexDirection: 'column', flex: 1 }}>
+                  <div style={{ fontSize: 20, fontWeight: 800, color: 'var(--purple)', marginBottom: 4 }}>
+                    {money(p.price)}
+                    {p.listing_type === 'rent' ? '/mo' : ''}
+                  </div>
+                  <div style={{ fontWeight: 800, fontSize: 16, marginBottom: 4 }}>{p.title}</div>
+                  <div style={{ color: 'var(--muted)', fontSize: 12.5, display: 'flex', alignItems: 'center', gap: 4, marginBottom: 12 }}>
+                    <Icon name="pin" size={13} /> {p.location || p.address || 'Central'}
+                  </div>
+
+                  <div
+                    style={{
+                      display: 'flex',
+                      gap: 12,
+                      fontSize: 12,
+                      color: '#555',
+                      borderTop: '1px solid #f1f0f7',
+                      paddingTop: 12,
+                      marginTop: 'auto',
+                    }}
+                  >
+                    <span>🛏 {num(p.bedrooms)} Beds</span>
+                    <span>🚿 {num(p.bathrooms)} Baths</span>
+                    <span>📐 {num(p.size_sqft)} sqft</span>
+                  </div>
+
+                  <div style={{ display: 'flex', gap: 8, marginTop: 14 }}>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      style={{ flex: 1 }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openPropertyDetails(p);
+                      }}
+                    >
+                      View Details
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      style={{ flex: 1 }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setInquiryModalProp(p);
+                      }}
+                    >
+                      Inquire
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* ── Pagination Controls (Max 3 properties per page) ── */}
+          {totalProperties > PAGE_SIZE && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: 16,
+                marginTop: 36,
+                paddingTop: 24,
+                borderTop: '1px solid #e2e8f0',
+              }}
+            >
+              <div style={{ fontSize: 13, color: '#64748b', fontWeight: 600 }}>
+                Showing <strong style={{ color: '#1e293b' }}>{(page - 1) * PAGE_SIZE + 1}</strong>–
+                <strong style={{ color: '#1e293b' }}>{Math.min(page * PAGE_SIZE, totalProperties)}</strong> of{' '}
+                <strong style={{ color: '#1e293b' }}>{totalProperties}</strong> properties
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <button
+                  type="button"
+                  onClick={() => handlePageChange(page - 1)}
+                  disabled={page <= 1}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    padding: '8px 16px',
+                    borderRadius: 8,
+                    border: '1px solid #cbd5e1',
+                    background: page <= 1 ? '#f1f5f9' : '#ffffff',
+                    color: page <= 1 ? '#94a3b8' : '#334155',
+                    fontSize: 13,
+                    fontWeight: 700,
+                    cursor: page <= 1 ? 'not-allowed' : 'pointer',
+                    transition: 'all 0.15s ease',
+                    boxShadow: page <= 1 ? 'none' : '0 1px 3px rgba(0,0,0,0.05)',
+                  }}
+                >
+                  ← Previous
+                </button>
+
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  {getVisiblePages().map((pNum, idx) => {
+                    if (pNum === '...') {
+                      return (
+                        <span key={`ellipsis-${idx}`} style={{ padding: '0 6px', color: '#94a3b8', fontWeight: 700 }}>
+                          …
+                        </span>
+                      );
+                    }
+                    const isActive = pNum === page;
+                    return (
+                      <button
+                        key={pNum}
+                        type="button"
+                        onClick={() => handlePageChange(pNum)}
+                        style={{
+                          width: 36,
+                          height: 36,
+                          borderRadius: 8,
+                          border: isActive ? 'none' : '1px solid #e2e8f0',
+                          background: isActive ? 'var(--purple)' : '#ffffff',
+                          color: isActive ? '#ffffff' : '#475569',
+                          fontSize: 13,
+                          fontWeight: 800,
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          transition: 'all 0.15s ease',
+                          boxShadow: isActive ? '0 4px 10px rgba(109, 40, 217, 0.25)' : '0 1px 3px rgba(0,0,0,0.03)',
+                        }}
+                      >
+                        {pNum}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => handlePageChange(page + 1)}
+                  disabled={page >= totalPages}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    padding: '8px 16px',
+                    borderRadius: 8,
+                    border: '1px solid #cbd5e1',
+                    background: page >= totalPages ? '#f1f5f9' : '#ffffff',
+                    color: page >= totalPages ? '#94a3b8' : '#334155',
+                    fontSize: 13,
+                    fontWeight: 700,
+                    cursor: page >= totalPages ? 'not-allowed' : 'pointer',
+                    transition: 'all 0.15s ease',
+                    boxShadow: page >= totalPages ? 'none' : '0 1px 3px rgba(0,0,0,0.05)',
+                  }}
+                >
+                  Next →
+                </button>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+      </section>
+
+      {/* ── Off-Plan & New Developments Section ────────────────── */}
+      <section id="developments" style={{ maxWidth: 1240, margin: '0 auto 80px', padding: '0 24px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: 16, marginBottom: 24 }}>
+          <div>
+            <div style={{ color: 'var(--purple)', fontWeight: 800, fontSize: 12, letterSpacing: '0.06em', textTransform: 'uppercase' }}>
+              OFF-PLAN &amp; UNDER CONSTRUCTION
+            </div>
+            <h2 style={{ fontSize: 28, fontWeight: 800, margin: '4px 0 0' }}>Featured Development Projects</h2>
+          </div>
+
+          {/* Status Filter Tabs */}
+          <div style={{ display: 'flex', gap: 6, background: '#edeaf6', padding: 3, borderRadius: 8 }}>
+            {[
+              { id: 'all', label: 'All' },
+              { id: 'under_development', label: 'Under Construction' },
+              { id: 'pre_launch', label: 'Pre-Launch' },
+              { id: 'completed', label: 'Completed' },
+            ].map((tab) => {
+              const isActive = projectFilterStatus === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setProjectFilterStatus(tab.id)}
+                  style={{
+                    border: 'none',
+                    background: isActive ? '#ffffff' : 'transparent',
+                    color: isActive ? '#1e1b2e' : '#64748b',
+                    fontWeight: isActive ? 800 : 600,
+                    padding: '5px 12px',
+                    borderRadius: 6,
+                    fontSize: 12,
+                    cursor: 'pointer',
+                    boxShadow: isActive ? '0 1px 4px rgba(0,0,0,0.08)' : 'none',
+                    transition: 'all 0.15s ease',
+                  }}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Developments Grid - matching featuredList grid: minmax(320px, 1fr) with gap 24 */}
+        {(!publicProjects || publicProjects.length === 0) ? (
+          <div style={{ textAlign: 'center', padding: '50px 20px', background: '#fff', borderRadius: 16, border: '1px solid var(--line)' }}>
+            <Icon name="layers" size={32} style={{ color: 'var(--muted)', marginBottom: 10 }} />
+            <div style={{ fontSize: 15, fontWeight: 700, color: '#1e1b2e' }}>No development projects currently listed</div>
+            <div style={{ fontSize: 12.5, color: 'var(--muted)', marginTop: 4 }}>Check back soon for upcoming pre-launch and master-planned projects.</div>
+          </div>
+        ) : (
+          <div className="portal-card-grid">
+            {publicProjects
+              .filter(p => projectFilterStatus === 'all' || p.status === projectFilterStatus)
+              .map((proj) => {
+                const progress = Number(proj.construction_progress) || 0;
+                const availableUnits = proj.available_units_count ?? 0;
+                const totalUnits = proj.total_units || proj.total_units_recorded || 0;
+                const statusColors = {
+                  planning: { bg: '#f1f5f9', text: '#475569', label: 'Planning' },
+                  pre_launch: { bg: '#fef3c7', text: '#92400e', label: 'Pre-Launch' },
+                  under_development: { bg: '#e0e7ff', text: '#3730a3', label: 'Under Construction' },
+                  near_completion: { bg: '#dcfce7', text: '#15803d', label: 'Near Completion' },
+                  completed: { bg: '#d1fae5', text: '#065f46', label: 'Completed' },
+                };
+                const badge = statusColors[proj.status] || { bg: '#e2e8f0', text: '#334155', label: fmtLabel(proj.status) };
+
+                return (
+                  <div
+                    key={proj.id}
+                    className="portal-prop-card"
+                    onClick={() => openPublicProjectDetails(proj)}
+                  >
+                    {/* Card Image Banner with exact height 210px matching portal-prop-card */}
+                    <div className="card-img-wrap" style={{ height: 210, position: 'relative', overflow: 'hidden', backgroundColor: '#eeeafc' }}>
+                      {proj.cover_image ? (
+                        <img
+                          src={assetUrl(proj.cover_image)}
+                          alt={proj.name}
+                          className="card-img"
+                          onError={(e) => { e.target.style.display = 'none'; }}
+                        />
+                      ) : (
+                        <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'rgba(255,255,255,0.5)', flexDirection: 'column', gap: 6, background: 'linear-gradient(135deg, #1e1b2e 0%, #312e81 100%)' }}>
+                          <Icon name="layers" size={36} />
+                          <span style={{ fontSize: 11.5, fontWeight: 700, letterSpacing: '0.05em' }}>NATSTONE ARCHITECTURE</span>
+                        </div>
+                      )}
+                      <div style={{ position: 'absolute', top: 12, left: 12, display: 'flex', gap: 6, zIndex: 2 }}>
+                        <span style={{ background: badge.bg, color: badge.text, fontSize: 10.5, fontWeight: 800, padding: '4px 10px', borderRadius: 14, textTransform: 'uppercase', letterSpacing: '0.03em', boxShadow: '0 2px 5px rgba(0,0,0,0.1)' }}>
+                          {badge.label}
+                        </span>
+                        {proj.featured && (
+                          <span style={{ background: '#f59e0b', color: '#fff', fontSize: 10.5, fontWeight: 800, padding: '4px 10px', borderRadius: 14, textTransform: 'uppercase' }}>
+                            ★ Featured
+                          </span>
+                        )}
+                      </div>
+                      {proj.project_type && (
+                        <div style={{ position: 'absolute', top: 12, right: 12, background: 'rgba(15, 23, 42, 0.72)', backdropFilter: 'blur(6px)', color: '#fff', fontSize: 10.5, fontWeight: 700, padding: '3px 8px', borderRadius: 6, zIndex: 2 }}>
+                          {fmtLabel(proj.project_type)}
+                        </div>
+                      )}
+                      {proj.starting_price && (
+                        <div
+                          className="card-price-badge"
+                          style={{
+                            position: 'absolute',
+                            bottom: 12,
+                            left: 12,
+                            background: 'rgba(0,0,0,0.72)',
+                            backdropFilter: 'blur(6px)',
+                            color: '#fff',
+                            padding: '5px 12px',
+                            borderRadius: 8,
+                            fontWeight: 800,
+                            fontSize: 15,
+                            zIndex: 2,
+                          }}
+                        >
+                          From {money(proj.starting_price)}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Compact Content matching portal-prop-card */}
+                    <div style={{ padding: '16px 18px 18px', flex: 1, display: 'flex', flexDirection: 'column' }}>
+                      <div style={{ fontWeight: 800, fontSize: 16, marginBottom: 4, color: '#1e1b2e', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {proj.name}
+                      </div>
+                      <div style={{ color: 'var(--muted)', fontSize: 12, display: 'flex', alignItems: 'center', gap: 4, marginBottom: 12 }}>
+                        <Icon name="pin" size={13} /> {proj.location || proj.address || 'Prime District'}
+                      </div>
+
+                      {/* Sleek, Compact Construction Progress Bar */}
+                      <div style={{ marginBottom: 12, background: '#f8f7fd', padding: '8px 10px', borderRadius: 8, border: '1px solid #eeebf8' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11, fontWeight: 700, marginBottom: 4 }}>
+                          <span style={{ color: '#475569', display: 'flex', alignItems: 'center', gap: 4 }}>
+                            <Icon name="activity" size={12} style={{ color: 'var(--purple)' }} />
+                            Progress
+                          </span>
+                          <span style={{ color: 'var(--purple)', fontWeight: 800 }}>{progress}%</span>
+                        </div>
+                        <div style={{ height: 6, background: '#e2e8f0', borderRadius: 3, overflow: 'hidden' }}>
+                          <div
+                            style={{
+                              width: `${Math.min(100, Math.max(0, progress))}%`,
+                              height: '100%',
+                              background: 'linear-gradient(90deg, #6366f1 0%, #8b5cf6 50%, #a855f7 100%)',
+                              borderRadius: 3,
+                            }}
+                          />
+                        </div>
+                      </div>
+
+                      {/* Compact Specs Row matching featured properties */}
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 11.5, color: '#555', borderTop: '1px solid #f1f0f7', paddingTop: 10, marginTop: 'auto' }}>
+                        <span>🔑 {availableUnits}/{totalUnits} Units</span>
+                        <span>🏢 {proj.buildings_count || 1} Block{proj.buildings_count > 1 ? 's' : ''}</span>
+                        <span>📅 {proj.expected_completion_date ? new Date(proj.expected_completion_date).toLocaleDateString(undefined, { year: 'numeric', month: 'short' }) : 'TBA'}</span>
+                      </div>
+
+                      <div style={{ paddingTop: 12 }}>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openPublicProjectDetails(proj);
+                          }}
+                          style={{
+                            width: '100%',
+                            padding: '8px 14px',
+                            background: '#1e1b2e',
+                            color: '#ffffff',
+                            border: 'none',
+                            borderRadius: 8,
+                            fontWeight: 700,
+                            fontSize: 12.5,
+                            cursor: 'pointer',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            gap: 6,
+                            transition: 'background 0.2s ease',
+                          }}
+                          onMouseOver={(e) => (e.currentTarget.style.background = 'var(--purple)')}
+                          onMouseOut={(e) => (e.currentTarget.style.background = '#1e1b2e')}
+                        >
+                          <Icon name="layers" size={14} />
+                          Explore 360°
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+          </div>
+        )}
+      </section>
+
+      {/* ── Services Section ────────────────────────────────────── */}
+      <section id="services" style={{ background: '#ffffff', padding: '70px 24px', borderTop: '1px solid var(--line)', borderBottom: '1px solid var(--line)' }}>
+        <div style={{ maxWidth: 1240, margin: '0 auto' }}>
+          <div style={{ textAlign: 'center', marginBottom: 40 }}>
+            <div style={{ color: 'var(--purple)', fontWeight: 800, fontSize: 12, letterSpacing: '0.06em', textTransform: 'uppercase' }}>
+              Our Capabilities
+            </div>
+            <h2 style={{ fontSize: 32, fontWeight: 800, margin: '6px 0 10px' }}>Comprehensive Real Estate Services</h2>
+            <p style={{ maxWidth: 580, margin: '0 auto', color: 'var(--muted)', fontSize: 14.5 }}>
+              NATSTONE HOMES delivers high-touch representation across residential sales, commercial leasing, and portfolio management.
+            </p>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 24 }}>
+            {[
+              {
+                icon: 'home',
+                title: 'Property Sales',
+                desc: 'Strategic marketing, realistic valuation, and skilled negotiation to secure maximum value for sellers and buyers.',
+              },
+              {
+                icon: 'key',
+                title: 'Residential Rentals',
+                desc: 'Matching vetted tenants with quality homes, complete with lease compliance and security deposit management.',
+              },
+              {
+                icon: 'building',
+                title: 'Commercial Leasing',
+                desc: 'Prime corporate offices, retail spaces, and warehouses tailored for growing enterprises and investors.',
+              },
+              {
+                icon: 'briefcase',
+                title: 'Property Management',
+                desc: 'End-to-end landlord representation: rent collection, maintenance dispatch, inspections, and tenant relations.',
+              },
+            ].map((s) => (
+              <div
+                key={s.title}
+                style={{
+                  background: '#f9f8fd',
+                  borderRadius: 18,
+                  padding: 24,
+                  border: '1px solid #eeebf8',
+                }}
+              >
+                <div
+                  style={{
+                    width: 44,
+                    height: 44,
+                    borderRadius: 12,
+                    background: 'var(--purple)',
+                    color: '#fff',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    marginBottom: 16,
+                  }}
+                >
+                  <Icon name={s.icon} size={22} />
+                </div>
+                <h3 style={{ margin: '0 0 8px', fontSize: 18, fontWeight: 800 }}>{s.title}</h3>
+                <p style={{ margin: 0, color: '#5a556d', fontSize: 13.5, lineHeight: 1.6 }}>{s.desc}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* ── Meet Our Agents ─────────────────────────────────────── */}
+      <section id="agents" style={{ maxWidth: 1240, margin: '80px auto', padding: '0 24px' }}>
+        <div style={{ textAlign: 'center', marginBottom: 40 }}>
+          <div style={{ color: 'var(--purple)', fontWeight: 800, fontSize: 12, letterSpacing: '0.06em', textTransform: 'uppercase' }}>
+            Trusted Professionals
+          </div>
+          <h2 style={{ fontSize: 32, fontWeight: 800, margin: '6px 0 10px' }}>Meet Our Real Estate Team</h2>
+          <p style={{ maxWidth: 580, margin: '0 auto', color: 'var(--muted)', fontSize: 14.5 }}>
+            Our licensed advisors bring deep neighborhood knowledge, unmatched integrity, and dedicated client service.
+          </p>
+        </div>
+
+        {/* Paginated Auto-Scrolling Looping Carousel (Max 3 persons per page) */}
+        <div
+          onMouseEnter={() => setIsTeamHovered(true)}
+          onMouseLeave={() => setIsTeamHovered(false)}
+          style={{ position: 'relative', overflow: 'hidden' }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              transition: 'transform 0.65s cubic-bezier(0.25, 1, 0.5, 1)',
+              transform: `translateX(-${teamPage * 100}%)`,
+              width: '100%',
+            }}
+          >
+            {teamPages.map((pageAgents, pageIdx) => (
+              <div
+                key={pageIdx}
+                className="team-carousel-grid"
+                style={{
+                  minWidth: '100%',
+                  width: '100%',
+                  boxSizing: 'border-box',
+                  padding: '12px 6px',
+                }}
+              >
+                {pageAgents.map((a) => (
+                  <div
+                    key={a.id}
+                    className="portal-agent-card"
+                  >
+                    <div className="portal-agent-avatar-wrap">
+                      {a.avatar_url ? (
+                        <img src={assetUrl(a.avatar_url)} alt={a.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                      ) : (
+                        <Icon name="user" size={36} style={{ color: 'var(--purple)' }} />
+                      )}
+                    </div>
+
+                    <div style={{ fontWeight: 800, fontSize: 17, marginBottom: 2 }}>{a.name}</div>
+                    <div style={{ color: 'var(--purple)', fontSize: 12.5, fontWeight: 700, marginBottom: 12 }}>
+                      {a.title || 'Senior Real Estate Advisor'}
+                    </div>
+
+                    <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 16 }}>
+                      {a.active_listings || 0} active listings
+                    </div>
+
+                    <div style={{ display: 'flex', gap: 8, marginTop: 'auto', width: '100%' }}>
+                      {a.phone && (
+                        <a
+                          href={`https://wa.me/${a.phone.replace(/[^0-9]/g, '')}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="btn btn-ghost btn-sm"
+                          style={{ flex: 1, color: '#16a34a', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 4 }}
+                        >
+                          <Icon name="messageCircle" size={14} /> WhatsApp
+                        </a>
+                      )}
+                      {a.email && (
+                        <a
+                          href={`mailto:${a.email}`}
+                          className="btn btn-ghost btn-sm"
+                          style={{ flex: 1, textDecoration: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 4 }}
+                        >
+                          <Icon name="mail" size={14} /> Email
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ))}
+          </div>
+
+          {/* Pagination Controls & Auto-Scroll Loop Indicators */}
+          {teamPages.length > 1 && (
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'center',
+                alignItems: 'center',
+                gap: 14,
+                marginTop: 34,
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => setTeamPage((prev) => (prev - 1 + teamPages.length) % teamPages.length)}
+                aria-label="Previous team slide"
+                style={{
+                  background: '#ffffff',
+                  border: '1px solid #e2e8f0',
+                  width: 38,
+                  height: 38,
+                  borderRadius: '50%',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                  color: '#475569',
+                  boxShadow: '0 2px 8px rgba(0,0,0,0.04)',
+                  transition: 'all 0.2s ease',
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.background = '#5c6b8c';
+                  e.currentTarget.style.color = '#ffffff';
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.background = '#ffffff';
+                  e.currentTarget.style.color = '#475569';
+                }}
+              >
+                <Icon name="chevronLeft" size={16} />
+              </button>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                {teamPages.map((_, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => setTeamPage(idx)}
+                    aria-label={`Slide ${idx + 1}`}
+                    style={{
+                      width: teamPage === idx ? 28 : 10,
+                      height: 10,
+                      borderRadius: 5,
+                      background: teamPage === idx ? '#5c6b8c' : '#cbd5e1',
+                      border: 'none',
+                      cursor: 'pointer',
+                      transition: 'all 0.3s cubic-bezier(0.16, 1, 0.3, 1)',
+                      padding: 0,
+                    }}
+                  />
+                ))}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setTeamPage((prev) => (prev + 1) % teamPages.length)}
+                aria-label="Next team slide"
+                style={{
+                  background: '#ffffff',
+                  border: '1px solid #e2e8f0',
+                  width: 38,
+                  height: 38,
+                  borderRadius: '50%',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                  color: '#475569',
+                  boxShadow: '0 2px 8px rgba(0,0,0,0.04)',
+                  transition: 'all 0.2s ease',
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.background = '#5c6b8c';
+                  e.currentTarget.style.color = '#ffffff';
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.background = '#ffffff';
+                  e.currentTarget.style.color = '#475569';
+                }}
+              >
+                <Icon name="chevronRight" size={16} />
+              </button>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* ── About NATSTONE HOMES ─────────────────────────────────── */}
+      <section id="about" className="portal-about-section">
+        <div className="portal-about-grid">
+          <div>
+            <div style={{ color: 'var(--purple)', fontWeight: 800, fontSize: 12, letterSpacing: '0.06em', textTransform: 'uppercase' }}>
+              About NATSTONE HOMES
+            </div>
+            <h2 style={{ fontSize: 34, fontWeight: 800, margin: '8px 0 16px', lineHeight: 1.25 }}>
+              Dedicated to Building Long-Term Real Estate Value
+            </h2>
+            <p style={{ color: '#555', fontSize: 15, lineHeight: 1.7, marginBottom: 18 }}>
+              At <strong>NATSTONE HOMES</strong>, we believe every property decision is an important milestone. Our
+              firm combines local neighborhood expertise, cutting-edge market analytics, and customer-first advisory
+              services to help you find, purchase, lease, or manage real estate smoothly.
+            </p>
+            <div className="portal-about-badges-grid">
+              <div style={{ background: '#f9f8fd', padding: 16, borderRadius: 14 }}>
+                <div style={{ fontWeight: 800, fontSize: 15, color: 'var(--ink)' }}>✓ 100% Vetted Listings</div>
+                <div style={{ fontSize: 12.5, color: 'var(--muted)', marginTop: 4 }}>
+                  Every property title and amenity is verified prior to marketing.
+                </div>
+              </div>
+              <div style={{ background: '#f9f8fd', padding: 16, borderRadius: 14 }}>
+                <div style={{ fontWeight: 800, fontSize: 15, color: 'var(--ink)' }}>✓ Seamless Closings</div>
+                <div style={{ fontSize: 12.5, color: 'var(--muted)', marginTop: 4 }}>
+                  In-house contract generation, negotiation, and handover support.
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div style={{ position: 'relative' }}>
+            <div
+              style={{
+                borderRadius: 24,
+                overflow: 'hidden',
+                boxShadow: 'var(--shadow-lg)',
+                border: '4px solid #fff',
+              }}
+            >
+              <img
+                src="https://images.unsplash.com/photo-1600585154340-be6161a56a0c?auto=format&fit=crop&w=900&q=80"
+                alt="NATSTONE HOMES Architecture"
+                style={{ width: '100%', height: 380, objectFit: 'cover' }}
+              />
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* ── Section 1: Multi-Tenant Real Estate Agency Solution ──── */}
+      <MultiTenantSection
+        config={config}
+        onContactClick={() => {
+          setInquiryForm((prev) => ({
+            ...prev,
+            message:
+              'Hello NATSTONE HOMES team, I would like to request information and onboarding setup for our real estate agency instance.',
+          }));
+          const el = document.getElementById('contact');
+          if (el) el.scrollIntoView({ behavior: 'smooth' });
+        }}
+      />
+
+      {/* ── Testimonials & Verified Reviews (Reference Design) ── */}
+      <TestimonialsSection config={config} />
+
+      {/* ── Contact & Inquiry Form ───────────────────────────────── */}
+      <section id="contact" style={{ maxWidth: 1000, margin: '80px auto', padding: '0 24px' }}>
+        <div
+          style={{
+            background: '#ffffff',
+            borderRadius: 24,
+            padding: 40,
+            border: '1px solid var(--line)',
+            boxShadow: 'var(--shadow-lg)',
+          }}
+        >
+          <div style={{ textAlign: 'center', marginBottom: 30 }}>
+            <div style={{ color: 'var(--purple)', fontWeight: 800, fontSize: 12, letterSpacing: '0.06em', textTransform: 'uppercase' }}>
+              Connect with Our Advisors
+            </div>
+            <h2 style={{ fontSize: 30, fontWeight: 800, margin: '6px 0 8px' }}>Send Us a Message</h2>
+            <p style={{ color: 'var(--muted)', fontSize: 14 }}>
+              Looking to buy, rent, or list your property? Complete the form below and an agent will follow up today.
+            </p>
+          </div>
+
+          <form onSubmit={handleInquirySubmit} className="portal-contact-form-grid">
+            <div>
+              <label style={{ display: 'block', fontSize: 12.5, fontWeight: 700, marginBottom: 6 }}>Full Name *</label>
+              <input
+                required
+                placeholder="e.g. Alexander Stone"
+                value={inquiryForm.name}
+                onChange={(e) => setInquiryForm({ ...inquiryForm, name: e.target.value })}
+                style={{ width: '100%', padding: '12px', borderRadius: 10, border: '1px solid #e2dfec', fontSize: 13.5, boxSizing: 'border-box' }}
+              />
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: 12.5, fontWeight: 700, marginBottom: 6 }}>Phone Number</label>
+              <input
+                placeholder="+1 (555) 000-0000"
+                value={inquiryForm.phone}
+                onChange={(e) => setInquiryForm({ ...inquiryForm, phone: e.target.value })}
+                style={{ width: '100%', padding: '12px', borderRadius: 10, border: '1px solid #e2dfec', fontSize: 13.5, boxSizing: 'border-box' }}
+              />
+            </div>
+
+            <div style={{ gridColumn: '1 / -1' }}>
+              <label style={{ display: 'block', fontSize: 12.5, fontWeight: 700, marginBottom: 6 }}>Email Address</label>
+              <input
+                type="email"
+                placeholder="alexander@example.com"
+                value={inquiryForm.email}
+                onChange={(e) => setInquiryForm({ ...inquiryForm, email: e.target.value })}
+                style={{ width: '100%', padding: '12px', borderRadius: 10, border: '1px solid #e2dfec', fontSize: 13.5, boxSizing: 'border-box' }}
+              />
+            </div>
+
+            <div style={{ gridColumn: '1 / -1' }}>
+              <label style={{ display: 'block', fontSize: 12.5, fontWeight: 700, marginBottom: 6 }}>How can we help you?</label>
+              <textarea
+                rows={4}
+                placeholder="Tell us about the property type, budget, or timeframe you have in mind…"
+                value={inquiryForm.message}
+                onChange={(e) => setInquiryForm({ ...inquiryForm, message: e.target.value })}
+                style={{ width: '100%', padding: '12px', borderRadius: 10, border: '1px solid #e2dfec', fontSize: 13.5, boxSizing: 'border-box' }}
+              />
+            </div>
+
+            <div style={{ gridColumn: '1 / -1', textAlign: 'center', marginTop: 8 }}>
+              <Button variant="primary" type="submit" disabled={submittingInquiry} style={{ padding: '12px 36px', fontSize: 14 }}>
+                {submittingInquiry ? 'Sending…' : 'Submit Inquiry'}
+              </Button>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      {/* ── Public Property Details Modal ──────────────────────── */}
+      {selectedProp && (
+        <Modal
+          title={selectedProp.title}
+          onClose={() => setSelectedProp(null)}
+          size="lg"
+          footer={
+            <>
+              <Button variant="ghost" onClick={() => setSelectedProp(null)}>
+                Close
+              </Button>
+              <Button
+                variant="primary"
+                icon="mail"
+                onClick={() => {
+                  setInquiryModalProp(selectedProp);
+                }}
+              >
+                Schedule Viewing / Inquire
+              </Button>
+            </>
+          }
+        >
+          <div>
+            {/* Main Gallery Viewer */}
+            {selectedProp.photos?.length > 0 ? (
+              <div style={{ marginBottom: 20 }}>
+                <div style={{ borderRadius: 14, overflow: 'hidden', height: 320, background: '#eeeafc', marginBottom: 10 }}>
+                  <img
+                    src={assetUrl(selectedProp.photos[activePhotoIdx]?.url || selectedProp.cover)}
+                    alt={selectedProp.title}
+                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                  />
+                </div>
+                <div style={{ display: 'flex', gap: 8, overflowX: 'auto', paddingBottom: 4 }}>
+                  {selectedProp.photos.map((ph, idx) => (
+                    <img
+                      key={ph.id}
+                      src={assetUrl(ph.url)}
+                      alt=""
+                      onClick={() => setActivePhotoIdx(idx)}
+                      style={{
+                        width: 70,
+                        height: 50,
+                        borderRadius: 8,
+                        objectFit: 'cover',
+                        cursor: 'pointer',
+                        border: activePhotoIdx === idx ? '2px solid var(--purple)' : '2px solid transparent',
+                      }}
+                    />
+                  ))}
+                </div>
+              </div>
+            ) : selectedProp.cover ? (
+              <div style={{ borderRadius: 14, overflow: 'hidden', height: 280, background: '#eeeafc', marginBottom: 20 }}>
+                <img src={assetUrl(selectedProp.cover)} alt={selectedProp.title} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+              </div>
+            ) : null}
+
+            {/* Price & Badges */}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 14 }}>
+              <div>
+                <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+                  <Badge status={selectedProp.status} />
+                  <Badge status={selectedProp.listing_type === 'rent' ? 'rented' : 'available'}>
+                    {selectedProp.listing_type === 'rent' ? 'For Rent' : 'For Sale'}
+                  </Badge>
+                  <span className="badge">{fmtLabel(selectedProp.type)}</span>
+                </div>
+                <div style={{ color: 'var(--muted)', fontSize: 13, display: 'flex', alignItems: 'center', gap: 5 }}>
+                  <Icon name="pin" size={14} /> {selectedProp.location || selectedProp.address}
+                </div>
+              </div>
+              <div style={{ textAlign: 'right' }}>
+                <div style={{ fontSize: 26, fontWeight: 800, color: 'var(--purple)' }}>
+                  {money(selectedProp.price)}
+                  {selectedProp.listing_type === 'rent' ? '/mo' : ''}
+                </div>
+                <div style={{ fontSize: 11, color: 'var(--muted)', fontWeight: 700 }}>REF: {selectedProp.ref_code}</div>
+              </div>
+            </div>
+
+            {/* Specs Grid */}
+            <div className="portal-modal-specs-grid">
+              <div><span className="muted">Bedrooms:</span> <strong>{num(selectedProp.bedrooms)}</strong></div>
+              <div><span className="muted">Bathrooms:</span> <strong>{num(selectedProp.bathrooms)}</strong></div>
+              <div><span className="muted">Size:</span> <strong>{selectedProp.size_sqft ? `${num(selectedProp.size_sqft)} sqft` : '—'}</strong></div>
+              <div><span className="muted">Year Built:</span> <strong>{selectedProp.year_built ?? '—'}</strong></div>
+              <div><span className="muted">Floor:</span> <strong>{selectedProp.floor ?? '—'}</strong></div>
+              <div><span className="muted">Parking:</span> <strong>{num(selectedProp.parking)} spaces</strong></div>
+              <div><span className="muted">Furnished:</span> <strong>{selectedProp.furnished ? 'Yes' : 'No'}</strong></div>
+              <div><span className="muted">Property ID:</span> <strong>#{selectedProp.id}</strong></div>
+            </div>
+
+            {/* Description */}
+            {selectedProp.description && (
+              <div style={{ marginBottom: 20 }}>
+                <div style={{ fontWeight: 800, fontSize: 14, marginBottom: 6 }}>Description</div>
+                <p style={{ fontSize: 13.5, color: '#444', lineHeight: 1.7, margin: 0 }}>{selectedProp.description}</p>
+              </div>
+            )}
+
+            {/* Features */}
+            {selectedProp.features?.length > 0 && (
+              <div style={{ marginBottom: 20 }}>
+                <div style={{ fontWeight: 800, fontSize: 14, marginBottom: 8 }}>Features &amp; Amenities</div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  {selectedProp.features.map((f) => (
+                    <span key={f} className="tag">
+                      ✓ {f}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Assigned Agent Contact Card */}
+            {selectedProp.agent_name && (
+              <div className="portal-modal-agent-row">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                  <div
+                    style={{
+                      width: 44,
+                      height: 44,
+                      borderRadius: 14,
+                      background: 'var(--purple)',
+                      color: '#fff',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      fontWeight: 800,
+                    }}
+                  >
+                    {selectedProp.agent_name.charAt(0)}
+                  </div>
+                  <div>
+                    <div style={{ fontWeight: 800, fontSize: 14 }}>{selectedProp.agent_name}</div>
+                    <div className="muted" style={{ fontSize: 12 }}>NATSTONE HOMES Property Representative</div>
+                  </div>
+                </div>
+
+                {selectedProp.agent_phone && (
+                  <a
+                    href={`https://wa.me/${selectedProp.agent_phone.replace(/[^0-9]/g, '')}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="btn btn-ghost btn-sm"
+                    style={{ color: '#16a34a', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                  >
+                    <Icon name="messageCircle" size={15} /> Chat on WhatsApp
+                  </a>
+                )}
+              </div>
+            )}
+          </div>
+        </Modal>
+      )}
+
+      {/* ── Direct Inquiry Modal ───────────────────────────────── */}
+      {inquiryModalProp && (
+        <Modal
+          title={`Inquire: ${inquiryModalProp.title}`}
+          onClose={() => setInquiryModalProp(null)}
+          footer={
+            <>
+              <Button variant="ghost" onClick={() => setInquiryModalProp(null)}>
+                Cancel
+              </Button>
+              <Button variant="primary" icon="send" onClick={handleInquirySubmit} disabled={submittingInquiry}>
+                {submittingInquiry ? 'Submitting…' : 'Submit Inquiry'}
+              </Button>
+            </>
+          }
+        >
+          <div style={{ background: '#f8f7fd', padding: 12, borderRadius: 12, marginBottom: 16, fontSize: 13 }}>
+            <div>
+              <strong>Property:</strong> {inquiryModalProp.title} ({inquiryModalProp.ref_code})
+            </div>
+            {inquiryModalProp.price && (
+              <div style={{ color: 'var(--purple)', fontWeight: 800, marginTop: 2 }}>
+                {money(inquiryModalProp.price)}
+                {inquiryModalProp.listing_type === 'rent' ? '/mo' : ''}
+              </div>
+            )}
+          </div>
+
+          <div className="form-grid">
+            <div className="field full">
+              <label>Your Name *</label>
+              <input
+                required
+                value={inquiryForm.name}
+                onChange={(e) => setInquiryForm({ ...inquiryForm, name: e.target.value })}
+                placeholder="Full Name"
+              />
+            </div>
+            <div className="field">
+              <label>Phone Number</label>
+              <input
+                value={inquiryForm.phone}
+                onChange={(e) => setInquiryForm({ ...inquiryForm, phone: e.target.value })}
+                placeholder="+1 (555) 000-0000"
+              />
+            </div>
+            <div className="field">
+              <label>Email Address</label>
+              <input
+                type="email"
+                value={inquiryForm.email}
+                onChange={(e) => setInquiryForm({ ...inquiryForm, email: e.target.value })}
+                placeholder="you@example.com"
+              />
+            </div>
+            <div className="field full">
+              <label>Message or Viewing Date Request</label>
+              <textarea
+                rows={3}
+                value={inquiryForm.message}
+                onChange={(e) => setInquiryForm({ ...inquiryForm, message: e.target.value })}
+                placeholder="I would like to arrange a viewing or receive additional details on this property…"
+              />
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* ── Public Development 360° Project Modal ──────────────────────── */}
+      {selectedPublicProject && (
+        <Modal
+          title={selectedPublicProject.name}
+          onClose={() => {
+            setSelectedPublicProject(null);
+            setProjectDetailData(null);
+          }}
+          size="xl"
+          footer={
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setSelectedPublicProject(null);
+                setProjectDetailData(null);
+              }}
+            >
+              Close Presentation
+            </Button>
+          }
+        >
+          {loadingProjectDetail || !projectDetailData ? (
+            <PageLoading message="Loading development project master plan, units, and updates…" />
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+              {/* Project Hero Header Banner */}
+              <div
+                style={{
+                  position: 'relative',
+                  borderRadius: 16,
+                  overflow: 'hidden',
+                  minHeight: 220,
+                  background: 'linear-gradient(135deg, #181528 0%, #2e1065 100%)',
+                  padding: 24,
+                  color: '#fff',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  justifyContent: 'space-between',
+                }}
+              >
+                {selectedPublicProject.cover_image && (
+                  <img
+                    src={assetUrl(selectedPublicProject.cover_image)}
+                    alt={selectedPublicProject.name}
+                    style={{
+                      position: 'absolute',
+                      top: 0,
+                      left: 0,
+                      width: '100%',
+                      height: '100%',
+                      objectFit: 'cover',
+                      opacity: 0.25,
+                    }}
+                  />
+                )}
+                <div style={{ position: 'relative', zIndex: 2, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
+                  <div>
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
+                      <span
+                        style={{
+                          background: 'rgba(255,255,255,0.18)',
+                          backdropFilter: 'blur(8px)',
+                          padding: '4px 10px',
+                          borderRadius: 20,
+                          fontSize: 11,
+                          fontWeight: 800,
+                          textTransform: 'uppercase',
+                        }}
+                      >
+                        {fmtLabel(projectDetailData.project?.status || selectedPublicProject.status)}
+                      </span>
+                      {selectedPublicProject.project_type && (
+                        <span
+                          style={{
+                            background: 'rgba(255,255,255,0.18)',
+                            backdropFilter: 'blur(8px)',
+                            padding: '4px 10px',
+                            borderRadius: 20,
+                            fontSize: 11,
+                            fontWeight: 700,
+                          }}
+                        >
+                          {fmtLabel(selectedPublicProject.project_type)}
+                        </span>
+                      )}
+                    </div>
+                    <h2 style={{ fontSize: 26, fontWeight: 800, margin: '0 0 6px', color: '#fff' }}>
+                      {projectDetailData.project?.name || selectedPublicProject.name}
+                    </h2>
+                    <div style={{ fontSize: 13.5, color: 'rgba(255,255,255,0.85)', display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <Icon name="mapPin" size={15} />
+                      {projectDetailData.project?.address || projectDetailData.project?.location || 'Premium Development District'}
+                    </div>
+                  </div>
+
+                  <div style={{ textAlign: 'right' }}>
+                    <div style={{ fontSize: 11, textTransform: 'uppercase', color: 'rgba(255,255,255,0.7)', fontWeight: 700 }}>Starting Price</div>
+                    <div style={{ fontSize: 24, fontWeight: 800, color: '#38bdf8' }}>
+                      {projectDetailData.project?.starting_price ? money(projectDetailData.project.starting_price) : 'Price on Application'}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Construction Progress Bar */}
+                <div
+                  style={{
+                    position: 'relative',
+                    zIndex: 2,
+                    background: 'rgba(0,0,0,0.45)',
+                    backdropFilter: 'blur(8px)',
+                    padding: '14px 18px',
+                    borderRadius: 12,
+                    marginTop: 20,
+                    border: '1px solid rgba(255,255,255,0.15)',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 700 }}>
+                      <Icon name="activity" size={15} style={{ color: '#38bdf8' }} />
+                      Verified Construction Progress
+                    </div>
+                    <div style={{ fontSize: 15, fontWeight: 800, color: '#38bdf8' }}>
+                      {projectDetailData.project?.construction_progress || selectedPublicProject.construction_progress || 0}% Complete
+                    </div>
+                  </div>
+                  <div style={{ height: 10, background: 'rgba(255,255,255,0.2)', borderRadius: 5, overflow: 'hidden' }}>
+                    <div
+                      style={{
+                        width: `${Math.min(100, Math.max(0, Number(projectDetailData.project?.construction_progress || selectedPublicProject.construction_progress || 0)))}%`,
+                        height: '100%',
+                        background: 'linear-gradient(90deg, #38bdf8 0%, #818cf8 50%, #c084fc 100%)',
+                        borderRadius: 5,
+                        transition: 'width 0.5s ease',
+                      }}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Modal Tabs Navigation */}
+              <div style={{ display: 'flex', gap: 8, borderBottom: '1px solid var(--line)', paddingBottom: 10, overflowX: 'auto' }}>
+                {[
+                  { id: 'units', label: `Units & Floor Plans (${projectDetailData.units?.length || 0})`, icon: 'grid' },
+                  { id: 'updates', label: `Construction Log (${projectDetailData.updates?.length || 0})`, icon: 'clock' },
+                  { id: 'plans', label: `Payment Schedules (${projectDetailData.paymentPlans?.length || 0})`, icon: 'dollarSign' },
+                  { id: 'overview', label: 'Master Plan & Amenities', icon: 'info' },
+                ].map((t) => {
+                  const active = projectModalTab === t.id;
+                  return (
+                    <button
+                      key={t.id}
+                      onClick={() => setProjectModalTab(t.id)}
+                      style={{
+                        border: 'none',
+                        background: active ? 'var(--purple)' : '#f1f5f9',
+                        color: active ? '#fff' : '#475569',
+                        fontWeight: 700,
+                        fontSize: 13,
+                        padding: '8px 16px',
+                        borderRadius: 8,
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        whiteSpace: 'nowrap',
+                        transition: 'all 0.15s ease',
+                      }}
+                    >
+                      <Icon name={t.icon} size={14} />
+                      {t.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Tab 1: Units Inventory */}
+              {projectModalTab === 'units' && (
+                <div>
+                  {(!projectDetailData.units || projectDetailData.units.length === 0) ? (
+                    <div style={{ textAlign: 'center', padding: '40px 20px', color: 'var(--muted)', background: '#f8f7fd', borderRadius: 12 }}>
+                      No units currently published for this development.
+                    </div>
+                  ) : (
+                    <div style={{ overflowX: 'auto', border: '1px solid var(--line)', borderRadius: 12 }}>
+                      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                        <thead>
+                          <tr style={{ background: '#f8f7fd', borderBottom: '1px solid var(--line)', textAlign: 'left', color: 'var(--muted)' }}>
+                            <th style={{ padding: '10px 14px' }}>Unit / Code</th>
+                            <th style={{ padding: '10px 14px' }}>Building &amp; Floor</th>
+                            <th style={{ padding: '10px 14px' }}>Type &amp; Specs</th>
+                            <th style={{ padding: '10px 14px' }}>Size (sqft)</th>
+                            <th style={{ padding: '10px 14px' }}>Price</th>
+                            <th style={{ padding: '10px 14px' }}>Status</th>
+                            <th style={{ padding: '10px 14px', textAlign: 'right' }}>Action</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {projectDetailData.units.map((u) => {
+                            const unitStatusColors = {
+                              available: { bg: '#dcfce7', text: '#15803d' },
+                              under_construction: { bg: '#e0e7ff', text: '#3730a3' },
+                              reserved: { bg: '#fef3c7', text: '#92400e' },
+                              sold: { bg: '#f1f5f9', text: '#64748b' },
+                            };
+                            const st = unitStatusColors[u.status] || { bg: '#f1f5f9', text: '#64748b' };
+                            return (
+                              <tr key={u.id} style={{ borderBottom: '1px solid #f1f0f7' }}>
+                                <td style={{ padding: '12px 14px', fontWeight: 800, color: '#1e1b2e' }}>
+                                  {u.unit_number ? `Unit ${u.unit_number}` : u.title}
+                                  {u.ref_code && <span style={{ display: 'block', fontSize: 11, color: 'var(--muted)', fontWeight: 500 }}>{u.ref_code}</span>}
+                                </td>
+                                <td style={{ padding: '12px 14px', color: '#475569' }}>
+                                  {u.building_name || 'Main Tower'}
+                                  {u.floor !== null && u.floor !== undefined && <span style={{ display: 'block', fontSize: 11, color: 'var(--muted)' }}>Floor {u.floor}</span>}
+                                </td>
+                                <td style={{ padding: '12px 14px', color: '#475569' }}>
+                                  <div style={{ fontWeight: 700 }}>{fmtLabel(u.unit_type || 'Apartment')}</div>
+                                  <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
+                                    {u.bedrooms ? `${u.bedrooms} Bed` : ''} {u.bathrooms ? `• ${u.bathrooms} Bath` : ''}
+                                  </div>
+                                </td>
+                                <td style={{ padding: '12px 14px', color: '#475569' }}>
+                                  {u.size_sqft ? `${num(u.size_sqft)} sqft` : '—'}
+                                </td>
+                                <td style={{ padding: '12px 14px', fontWeight: 800, color: 'var(--purple)' }}>
+                                  {u.price ? money(u.price) : 'On Request'}
+                                </td>
+                                <td style={{ padding: '12px 14px' }}>
+                                  <span style={{ background: st.bg, color: st.text, fontSize: 11, fontWeight: 800, padding: '3px 8px', borderRadius: 12, textTransform: 'uppercase' }}>
+                                    {fmtLabel(u.status)}
+                                  </span>
+                                </td>
+                                <td style={{ padding: '12px 14px', textAlign: 'right' }}>
+                                  {u.status === 'available' ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setProjectInquiryForm((prev) => ({
+                                          ...prev,
+                                          unit_id: String(u.id),
+                                          message: `Inquiring about Unit ${u.unit_number || u.ref_code} (${fmtLabel(u.unit_type || '')}, ${money(u.price)})`,
+                                        }));
+                                        const formEl = document.getElementById('project-inquiry-box');
+                                        if (formEl) formEl.scrollIntoView({ behavior: 'smooth' });
+                                      }}
+                                      style={{
+                                        border: '1px solid var(--purple)',
+                                        background: '#fff',
+                                        color: 'var(--purple)',
+                                        padding: '5px 12px',
+                                        borderRadius: 6,
+                                        fontSize: 12,
+                                        fontWeight: 700,
+                                        cursor: 'pointer',
+                                      }}
+                                    >
+                                      Inquire / Reserve
+                                    </button>
+                                  ) : (
+                                    <span style={{ fontSize: 12, color: 'var(--muted)' }}>Unavailable</span>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Tab 2: Construction Updates */}
+              {projectModalTab === 'updates' && (
+                <div>
+                  {(!projectDetailData.updates || projectDetailData.updates.length === 0) ? (
+                    <div style={{ textAlign: 'center', padding: '40px 20px', color: 'var(--muted)', background: '#f8f7fd', borderRadius: 12 }}>
+                      No construction updates logged yet for this project.
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                      {projectDetailData.updates.map((up) => (
+                        <div key={up.id} style={{ background: '#f8f7fd', borderRadius: 12, padding: 18, border: '1px solid #eeebf8' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 6 }}>
+                            <div style={{ fontWeight: 800, fontSize: 15, color: '#1e1b2e' }}>{up.title}</div>
+                            <span style={{ background: '#e0e7ff', color: '#3730a3', fontSize: 12, fontWeight: 800, padding: '3px 10px', borderRadius: 12 }}>
+                              {up.progress_percentage}% Reached
+                            </span>
+                          </div>
+                          <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 10 }}>
+                            {up.update_date ? new Date(up.update_date).toLocaleDateString(undefined, { dateStyle: 'medium' }) : ''}
+                          </div>
+                          <p style={{ margin: 0, fontSize: 13.5, color: '#334155', lineHeight: 1.6 }}>{up.description}</p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Tab 3: Payment Plans */}
+              {projectModalTab === 'plans' && (
+                <div>
+                  {(!projectDetailData.paymentPlans || projectDetailData.paymentPlans.length === 0) ? (
+                    <div style={{ textAlign: 'center', padding: '40px 20px', color: 'var(--muted)', background: '#f8f7fd', borderRadius: 12 }}>
+                      Flexible custom installment plans available upon inquiry with our sales advisor.
+                    </div>
+                  ) : (
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 18 }}>
+                      {projectDetailData.paymentPlans.map((plan) => (
+                        <div key={plan.id} style={{ background: '#f8f7fd', border: '1px solid #e0def0', borderRadius: 14, padding: 20 }}>
+                          <div style={{ fontWeight: 800, fontSize: 16, color: '#1e1b2e', marginBottom: 6 }}>{plan.name}</div>
+                          {plan.description && <p style={{ fontSize: 12.5, color: 'var(--muted)', margin: '0 0 14px' }}>{plan.description}</p>}
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13 }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                              <span style={{ color: '#64748b' }}>Down Payment:</span>
+                              <strong style={{ color: '#1e1b2e' }}>{plan.deposit_percentage}%</strong>
+                            </div>
+                            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                              <span style={{ color: '#64748b' }}>During Construction:</span>
+                              <strong style={{ color: '#1e1b2e' }}>{plan.construction_percentage}%</strong>
+                            </div>
+                            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                              <span style={{ color: '#64748b' }}>On Handover:</span>
+                              <strong style={{ color: '#1e1b2e' }}>{plan.handover_percentage}%</strong>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Tab 4: Overview & Amenities */}
+              {projectModalTab === 'overview' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+                  {projectDetailData.project?.description && (
+                    <div>
+                      <div style={{ fontWeight: 800, fontSize: 14, marginBottom: 8, color: '#1e1b2e' }}>Project Narrative</div>
+                      <p style={{ fontSize: 13.5, color: '#334155', lineHeight: 1.7, margin: 0 }}>
+                        {projectDetailData.project.description}
+                      </p>
+                    </div>
+                  )}
+
+                  {projectDetailData.project?.amenities && projectDetailData.project.amenities.length > 0 && (
+                    <div>
+                      <div style={{ fontWeight: 800, fontSize: 14, marginBottom: 10, color: '#1e1b2e' }}>Amenities &amp; Features</div>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                        {projectDetailData.project.amenities.map((am, i) => (
+                          <span
+                            key={i}
+                            style={{
+                              background: '#f1f0fa',
+                              color: '#3730a3',
+                              fontSize: 12,
+                              fontWeight: 700,
+                              padding: '6px 12px',
+                              borderRadius: 8,
+                            }}
+                          >
+                            ✓ {am}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Lead Agent Card */}
+                  {projectDetailData.project?.lead_agent_name && (
+                    <div style={{ borderTop: '1px solid var(--line)', paddingTop: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                        <div style={{ width: 44, height: 44, borderRadius: 12, background: 'var(--purple)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800 }}>
+                          {projectDetailData.project.lead_agent_name.charAt(0)}
+                        </div>
+                        <div>
+                          <div style={{ fontWeight: 800, fontSize: 14 }}>{projectDetailData.project.lead_agent_name}</div>
+                          <div style={{ fontSize: 12, color: 'var(--muted)' }}>Official Project Development Lead</div>
+                        </div>
+                      </div>
+                      {projectDetailData.project.lead_agent_phone && (
+                        <a
+                          href={`https://wa.me/${projectDetailData.project.lead_agent_phone.replace(/[^0-9]/g, '')}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 6,
+                            background: '#16a34a',
+                            color: '#fff',
+                            padding: '8px 14px',
+                            borderRadius: 8,
+                            textDecoration: 'none',
+                            fontSize: 12,
+                            fontWeight: 700,
+                          }}
+                        >
+                          <Icon name="messageCircle" size={14} /> WhatsApp Advisor
+                        </a>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Direct Project Inquiry & Reservation Form */}
+              <div
+                id="project-inquiry-box"
+                style={{
+                  marginTop: 10,
+                  background: '#f8f7fd',
+                  border: '1px solid #e0def0',
+                  borderRadius: 14,
+                  padding: 22,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                  <Icon name="send" size={18} style={{ color: 'var(--purple)' }} />
+                  <h3 style={{ fontSize: 16, fontWeight: 800, margin: 0, color: '#1e1b2e' }}>
+                    Request Information or Private Presentation
+                  </h3>
+                </div>
+                <p style={{ fontSize: 12.5, color: 'var(--muted)', margin: '0 0 16px' }}>
+                  Submit your details to receive full brochures, updated floor plans, and priority reservation terms from our sales advisory team.
+                </p>
+
+                <form onSubmit={handleProjectInquirySubmit}>
+                  <div className="form-grid">
+                    <div className="field">
+                      <label>Selected / Interested Unit</label>
+                      <select
+                        value={projectInquiryForm.unit_id}
+                        onChange={(e) => setProjectInquiryForm({ ...projectInquiryForm, unit_id: e.target.value })}
+                      >
+                        <option value="">General Project Interest (All Units)</option>
+                        {projectDetailData.units
+                          ?.filter((u) => u.status === 'available')
+                          .map((u) => (
+                            <option key={u.id} value={u.id}>
+                              Unit {u.unit_number || u.ref_code} — {fmtLabel(u.unit_type || 'Apartment')} ({money(u.price)})
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label>Your Full Name *</label>
+                      <input
+                        required
+                        value={projectInquiryForm.name}
+                        onChange={(e) => setProjectInquiryForm({ ...projectInquiryForm, name: e.target.value })}
+                        placeholder="e.g. Alexander Vance"
+                      />
+                    </div>
+                    <div className="field">
+                      <label>Email Address</label>
+                      <input
+                        type="email"
+                        value={projectInquiryForm.email}
+                        onChange={(e) => setProjectInquiryForm({ ...projectInquiryForm, email: e.target.value })}
+                        placeholder="alexander@example.com"
+                      />
+                    </div>
+                    <div className="field">
+                      <label>Phone Number *</label>
+                      <input
+                        required
+                        value={projectInquiryForm.phone}
+                        onChange={(e) => setProjectInquiryForm({ ...projectInquiryForm, phone: e.target.value })}
+                        placeholder="+1 (555) 234-5678"
+                      />
+                    </div>
+                    <div className="field full">
+                      <label>Message / Specific Questions</label>
+                      <textarea
+                        rows={2}
+                        value={projectInquiryForm.message}
+                        onChange={(e) => setProjectInquiryForm({ ...projectInquiryForm, message: e.target.value })}
+                        placeholder="I would like to receive the investment packet and payment milestone options…"
+                      />
+                    </div>
+                  </div>
+                  <div style={{ marginTop: 14, display: 'flex', justifyContent: 'flex-end' }}>
+                    <Button
+                      type="submit"
+                      variant="primary"
+                      icon="send"
+                      disabled={submittingProjectInquiry}
+                    >
+                      {submittingProjectInquiry ? 'Sending Inquiry…' : 'Submit Development Inquiry'}
+                    </Button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
+        </Modal>
+      )}
+
+      {/* ── Professional Footer ─────────────────────────────────── */}
+      <footer style={{ background: '#181528', color: '#fff', padding: '60px 24px 30px' }}>
+        <div
+          className="portal-footer-grid"
+          style={{
+            maxWidth: 1240,
+            margin: '0 auto',
+            paddingBottom: 40,
+            borderBottom: '1px solid rgba(255,255,255,0.1)',
+          }}
+        >
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14 }}>
+              <img src="/logo.png" alt="NATSTONE HOMES" style={{ height: 38, width: 38, objectFit: 'contain' }} />
+              <div style={{ fontWeight: 800, fontSize: 18, letterSpacing: '-0.02em' }}>NATSTONE HOMES</div>
+            </div>
+            <p style={{ color: 'rgba(255,255,255,0.7)', fontSize: 13.5, lineHeight: 1.7, maxWidth: 340, marginBottom: 18 }}>
+              NATSTONE HOMES is a premier real estate advisory and property management agency committed to transparent
+              representation and long-term asset value.
+            </p>
+
+            {/* Social Media Channels with Brand-Aware Hover Interactions */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              {socialLinks.map((s) => {
+                const platformKey = (s.platform || '').toLowerCase();
+                return (
+                  <a
+                    key={s.platform || s.url}
+                    href={s.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className={`portal-social-btn ${platformKey}`}
+                    aria-label={`Visit our ${s.name || platformKey} page`}
+                    title={`Follow NATSTONE HOMES on ${s.name || platformKey}`}
+                  >
+                    <Icon name={platformKey} size={16} />
+                  </a>
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <div style={{ fontWeight: 800, fontSize: 14, marginBottom: 16, color: '#fff' }}>Quick Links</div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: 13 }}>
+              <a href="#properties" className="portal-nav-link" style={{ color: 'rgba(255,255,255,0.75)', textDecoration: 'none', width: 'fit-content' }}>All Properties</a>
+              <a href="#developments" className="portal-nav-link" style={{ color: 'rgba(255,255,255,0.75)', textDecoration: 'none', width: 'fit-content' }}>New Developments</a>
+              <a href="#featured" className="portal-nav-link" style={{ color: 'rgba(255,255,255,0.75)', textDecoration: 'none', width: 'fit-content' }}>Featured Listings</a>
+              <a href="#services" className="portal-nav-link" style={{ color: 'rgba(255,255,255,0.75)', textDecoration: 'none', width: 'fit-content' }}>Our Services</a>
+              <a href="#agents" className="portal-nav-link" style={{ color: 'rgba(255,255,255,0.75)', textDecoration: 'none', width: 'fit-content' }}>Meet the Team</a>
+              <a href="#about" className="portal-nav-link" style={{ color: 'rgba(255,255,255,0.75)', textDecoration: 'none', width: 'fit-content' }}>About Us</a>
+              <a href="#multi-tenant" className="portal-nav-link" style={{ color: 'rgba(255,255,255,0.75)', textDecoration: 'none', width: 'fit-content' }}>Agency Solutions</a>
+              <a href="#partners" className="portal-nav-link" style={{ color: 'rgba(255,255,255,0.75)', textDecoration: 'none', width: 'fit-content' }}>Our Partners</a>
+              <a href="#testimonials" className="portal-nav-link" style={{ color: 'rgba(255,255,255,0.75)', textDecoration: 'none', width: 'fit-content' }}>Client Reviews</a>
+            </div>
+          </div>
+
+
+          <div>
+            <div style={{ fontWeight: 800, fontSize: 14, marginBottom: 16, color: '#fff' }}>Property Types</div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: 13 }}>
+              <span onClick={() => { setSelectedType('house'); window.location.href='#properties'; }} className="portal-nav-link" style={{ cursor: 'pointer', width: 'fit-content', color: 'rgba(255,255,255,0.85)' }}>Houses &amp; Estates</span>
+              <span onClick={() => { setSelectedType('apartment'); window.location.href='#properties'; }} className="portal-nav-link" style={{ cursor: 'pointer', width: 'fit-content', color: 'rgba(255,255,255,0.85)' }}>Luxury Apartments</span>
+              <span onClick={() => { setSelectedType('villa'); window.location.href='#properties'; }} className="portal-nav-link" style={{ cursor: 'pointer', width: 'fit-content', color: 'rgba(255,255,255,0.85)' }}>Villas</span>
+              <span onClick={() => { setSelectedType('commercial'); window.location.href='#properties'; }} className="portal-nav-link" style={{ cursor: 'pointer', width: 'fit-content', color: 'rgba(255,255,255,0.85)' }}>Commercial Spaces</span>
+              <span onClick={() => { setSelectedType('land'); window.location.href='#properties'; }} className="portal-nav-link" style={{ cursor: 'pointer', width: 'fit-content', color: 'rgba(255,255,255,0.85)' }}>Land &amp; Plots</span>
+            </div>
+          </div>
+
+          <div>
+            <div style={{ fontWeight: 800, fontSize: 14, marginBottom: 16, color: '#fff' }}>Contact &amp; Headquarters</div>
+            <div style={{ fontSize: 13, color: 'rgba(255,255,255,0.75)', lineHeight: 1.8, marginBottom: 12 }}>
+              <div>📍 {agencyLocation.address || '1 Market Street, Downtown'}</div>
+              <div>📞 {agencyLocation.phone || '+1 (202) 555-0100'}</div>
+              <div>✉️ {agencyLocation.email || 'contact@natstonehomes.com'}</div>
+              <div>🕒 {agencyLocation.hours || 'Mon – Sat: 8:30 AM – 6:00 PM'}</div>
+            </div>
+
+            {agencyLocation.show_map !== false && (
+              <div style={{ borderRadius: 12, overflow: 'hidden', border: '1px solid rgba(255,255,255,0.15)', height: 140, marginTop: 10 }}>
+                <LeafletMap
+                  markers={[
+                    {
+                      lat: Number(agencyLocation.latitude) || 38.9072,
+                      lng: Number(agencyLocation.longitude) || -77.0369,
+                      title: agencyLocation.name || 'NATSTONE HOMES HQ',
+                      sub: agencyLocation.address || '1 Market Street, Downtown',
+                    },
+                  ]}
+                  center={[
+                    Number(agencyLocation.latitude) || 38.9072,
+                    Number(agencyLocation.longitude) || -77.0369,
+                  ]}
+                  zoom={14}
+                  height={140}
+                />
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div
+          style={{
+            maxWidth: 1240,
+            margin: '24px auto 0',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            fontSize: 12,
+            color: 'rgba(255,255,255,0.5)',
+          }}
+        >
+          <div>© {new Date().getFullYear()} NATSTONE HOMES. All rights reserved.</div>
+          <div style={{ display: 'flex', gap: 16 }}>
+            <a
+              href={user ? (user.role === 'super_admin' ? '/admin' : '/dashboard') : '/login'}
+              style={{ color: 'rgba(255,255,255,0.7)', textDecoration: 'none' }}
+            >
+              {user ? 'Go to CRM Dashboard' : 'CRM Staff Access'}
+            </a>
+          </div>
+        </div>
+      </footer>
+    </div>
+  );
+}

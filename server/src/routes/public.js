@@ -1,0 +1,904 @@
+import { Router } from 'express';
+import { one, many, query } from '../db.js';
+import { asyncHandler, logActivity } from '../util/helpers.js';
+
+const router = Router();
+
+// GET /api/public/properties — list published properties with public filters
+router.get(
+  '/properties',
+  asyncHandler(async (req, res) => {
+    const {
+      q, type, listing_type, min_price, max_price, bedrooms, featured,
+      sort = 'created_at', order = 'desc', limit = 50, offset = 0,
+    } = req.query;
+
+    const conds = ['p.published = true'];
+    const vals = [];
+
+    const add = (sqlTemplate, ...vs) => {
+      let base = vals.length;
+      let k = 0;
+      conds.push(sqlTemplate.replace(/\?/g, () => `$${base + ++k}`));
+      vals.push(...vs);
+    };
+
+    if (q) {
+      add(
+        `(p.title || ' ' || COALESCE(p.location,'') || ' ' || COALESCE(p.address,'') || ' ' || COALESCE(p.ref_code,'') || ' ' || COALESCE(p.neighborhood,'')) ILIKE ?`,
+        `%${q}%`
+      );
+    }
+    if (type) add('p.type = ?', type);
+    if (listing_type) add('p.listing_type = ?', listing_type);
+    if (min_price) add('p.price >= ?', Number(min_price));
+    if (max_price) add('p.price <= ?', Number(max_price));
+    if (bedrooms) add('p.bedrooms >= ?', Number(bedrooms));
+    if (featured !== undefined) add('p.featured = ?', featured === 'true');
+
+    const where = `WHERE ${conds.join(' AND ')}`;
+    const sortCol = ['created_at', 'price', 'views'].includes(sort) ? sort : 'created_at';
+    const sortDir = order === 'asc' ? 'ASC' : 'DESC';
+
+    vals.push(Number(limit) || 50); const limIdx = vals.length;
+    vals.push(Number(offset) || 0); const offIdx = vals.length;
+
+    const items = await many(
+      `SELECT p.id, p.ref_code, p.title, p.type, p.listing_type, p.price, p.location,
+              p.address, p.neighborhood, p.bedrooms, p.bathrooms, p.floor, p.size_sqft,
+              p.year_built, p.parking, p.furnished, p.description, p.features, p.status,
+              p.featured, p.views, p.inquiries, p.created_at,
+              u.name AS agent_name, u.avatar_url AS agent_avatar, u.phone AS agent_phone, u.email AS agent_email,
+              (SELECT url FROM files f WHERE f.entity_type='property' AND f.entity_id=p.id AND f.category='photo'
+               ORDER BY f.sort_order LIMIT 1) AS cover
+       FROM properties p
+       LEFT JOIN users u ON u.id = p.agent_id
+       ${where}
+       ORDER BY p.featured DESC, p.${sortCol} ${sortDir}
+       LIMIT $${limIdx} OFFSET $${offIdx}`,
+      vals
+    );
+
+    const countVals = vals.slice(0, vals.length - 2);
+    const { rows: cr } = await query(`SELECT COUNT(*)::int AS total FROM properties p ${where}`, countVals);
+    res.json({ items, total: cr[0].total });
+  })
+);
+
+// GET /api/public/featured — top featured listings for marketing
+router.get(
+  '/featured',
+  asyncHandler(async (req, res) => {
+    const items = await many(
+      `SELECT p.id, p.ref_code, p.title, p.type, p.listing_type, p.price, p.location,
+              p.bedrooms, p.bathrooms, p.size_sqft, p.status, p.featured,
+              u.name AS agent_name, u.avatar_url AS agent_avatar,
+              (SELECT url FROM files f WHERE f.entity_type='property' AND f.entity_id=p.id AND f.category='photo'
+               ORDER BY f.sort_order LIMIT 1) AS cover
+       FROM properties p
+       LEFT JOIN users u ON u.id = p.agent_id
+       WHERE p.published = true AND p.featured = true
+       ORDER BY p.created_at DESC
+       LIMIT 6`
+    );
+    res.json({ items });
+  })
+);
+
+// GET /api/public/properties/:id — single property public view
+router.get(
+  '/properties/:id',
+  asyncHandler(async (req, res) => {
+    const property = await one(
+      `SELECT p.id, p.ref_code, p.title, p.type, p.listing_type, p.price, p.location,
+              p.address, p.neighborhood, p.bedrooms, p.bathrooms, p.floor, p.size_sqft,
+              p.year_built, p.parking, p.furnished, p.description, p.features, p.status,
+              p.featured, p.views, p.inquiries, p.latitude, p.longitude, p.created_at,
+              u.name AS agent_name, u.avatar_url AS agent_avatar, u.phone AS agent_phone, u.email AS agent_email
+       FROM properties p
+       LEFT JOIN users u ON u.id = p.agent_id
+       WHERE p.id = $1 AND p.published = true`,
+      [req.params.id]
+    );
+
+    if (!property) {
+      return res.status(404).json({ error: 'Property not found or is currently not publicly listed' });
+    }
+
+    // Increment public view count silently
+    await query('UPDATE properties SET views = views + 1 WHERE id = $1', [req.params.id]).catch(() => {});
+
+    // Only load public media files (photos, floorplans, videos). Exclude private contracts/documents.
+    const files = await many(
+      `SELECT id, category, url, original_name, mime_type, size_bytes, sort_order
+       FROM files
+       WHERE entity_type='property' AND entity_id=$1 AND category IN ('photo', 'floorplan', 'video')
+       ORDER BY category, sort_order, created_at`,
+      [req.params.id]
+    );
+
+    property.photos = files.filter((f) => f.category === 'photo');
+    property.videos = files.filter((f) => f.category === 'video');
+    property.floorplans = files.filter((f) => f.category === 'floorplan');
+
+    res.json(property);
+  })
+);
+
+// GET /api/public/agents — public agent directory
+router.get(
+  '/agents',
+  asyncHandler(async (req, res) => {
+    const agents = await many(
+      `SELECT u.id, u.name, u.title, u.avatar_url, u.phone, u.email,
+              (SELECT COUNT(*)::int FROM properties p WHERE p.agent_id = u.id AND p.published = true) AS active_listings
+       FROM users u
+       WHERE u.role IN ('agent', 'manager') AND u.active = true
+       ORDER BY u.role = 'manager' DESC, u.name ASC`
+    );
+    res.json({ items: agents });
+  })
+);
+
+// POST /api/public/inquiries — public inquiry creates lead in CRM
+router.post(
+  '/inquiries',
+  asyncHandler(async (req, res) => {
+    const { name, phone, email, message, property_id, intent = 'buy' } = req.body;
+
+    if (!name || !name.trim()) {
+      return res.status(400).json({ error: 'Name is required' });
+    }
+    if ((!phone || !phone.trim()) && (!email || !email.trim())) {
+      return res.status(400).json({ error: 'Please provide either a phone number or an email address' });
+    }
+
+    let property = null;
+    let agentId = null;
+
+    if (property_id) {
+      property = await one(
+        'SELECT id, title, ref_code, type, listing_type, location, price, agent_id FROM properties WHERE id = $1',
+        [property_id]
+      );
+      if (property) {
+        agentId = property.agent_id;
+        // Increment inquiry counter on property
+        await query('UPDATE properties SET inquiries = inquiries + 1 WHERE id = $1', [property.id]).catch(() => {});
+      }
+    }
+
+    // Default to first active agent if unassigned
+    if (!agentId) {
+      const defaultAgent = await one("SELECT id FROM users WHERE role IN ('agent', 'manager') AND active = true LIMIT 1");
+      agentId = defaultAgent?.id || null;
+    }
+
+    const leadNotes = property
+      ? `Public Portal Inquiry for "${property.title}" (${property.ref_code}):\n${message || 'Interested in scheduling a viewing.'}`
+      : `General Website Inquiry:\n${message || 'Requesting more information.'}`;
+
+    // Create lead in CRM
+    const lead = await one(
+      `INSERT INTO leads
+        (name, phone, email, source, intent, property_type, preferred_location, budget_max, status, score, assigned_agent_id, notes)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+       RETURNING *`,
+      [
+        name.trim(),
+        phone ? phone.trim() : null,
+        email ? email.trim() : null,
+        'portal',
+        property?.listing_type || intent || 'buy',
+        property?.type || null,
+        property?.location || null,
+        property?.price || null,
+        'new',
+        70, // Higher score for property-specific website leads
+        agentId,
+        leadNotes,
+      ]
+    );
+
+    // Create notification for assigned agent
+    if (agentId) {
+      await query(
+        `INSERT INTO notifications (user_id, title, body, link)
+         VALUES ($1, $2, $3, $4)`,
+        [
+          agentId,
+          `New Portal Lead: ${name}`,
+          property ? `Inquiry on ${property.title}` : 'General inquiry received via NATSTONE HOMES portal',
+          '/leads',
+        ]
+      ).catch(() => {});
+    }
+
+    // Log in CRM activity history
+    await logActivity(
+      agentId || 1,
+      'create',
+      'lead',
+      lead.id,
+      `New public website inquiry from ${name}${property ? ` regarding ${property.title}` : ''}`
+    ).catch(() => {});
+
+    res.status(201).json({
+      ok: true,
+      message: 'Thank you! Your inquiry has been received. Our NATSTONE HOMES agent will contact you shortly.',
+      lead_id: lead.id,
+    });
+  })
+);
+
+const DEFAULT_LANDING_CONFIG = {
+  hero: {
+    badge: '★ Verified Residential & Commercial Properties',
+    heading: "Find a Place You'll Love with NATSTONE HOMES",
+    description:
+      'Browse vetted homes, luxury apartments, commercial developments, and investment properties with full transparency and expert advisor guidance.',
+    cta_text: 'Explore Properties',
+    cta_link: '#properties',
+    show_analytics: true,
+  },
+  stats: [
+    { id: 'curated_listings', title: 'Curated Listings', source: 'active_listings', prefix: '', suffix: '+', custom_val: null, visible: true, animate: true },
+    { id: 'client_satisfaction', title: 'Client Satisfaction', source: 'client_satisfaction', prefix: '', suffix: '%', custom_val: 98, visible: true, animate: true },
+    { id: 'specialist_agents', title: 'Specialist Agents', source: 'active_agents', prefix: '', suffix: '', custom_val: null, visible: true, animate: true },
+    { id: 'transactions_closed', title: 'Transactions Closed', source: 'transacted_value', prefix: '$', suffix: '+', custom_val: null, visible: true, animate: true },
+  ],
+  analytics: {
+    enabled: true,
+    show_map: true,
+    show_chart: true,
+    default_range: '30d',
+    default_metric: 'inquiries',
+    show_density: true,
+  },
+  social: [
+    { platform: 'facebook', name: 'Facebook', url: 'https://facebook.com/natstonehomes', visible: true, order: 1 },
+    { platform: 'linkedin', name: 'LinkedIn', url: 'https://linkedin.com/company/natstonehomes', visible: true, order: 2 },
+    { platform: 'tiktok', name: 'TikTok', url: 'https://tiktok.com/@natstonehomes', visible: true, order: 3 },
+    { platform: 'instagram', name: 'Instagram', url: 'https://instagram.com/natstonehomes', visible: true, order: 4 },
+    { platform: 'telegram', name: 'Telegram', url: 'https://t.me/natstonehomes', visible: true, order: 5 },
+    { platform: 'youtube', name: 'YouTube', url: 'https://youtube.com/@natstonehomes', visible: true, order: 6 },
+  ],
+  agency_location: {
+    name: 'NATSTONE HOMES Agency Location',
+    address: '100 Downtown Plaza, Suite 400',
+    latitude: 38.9072,
+    longitude: -77.0369,
+    show_map: true,
+  },
+  multi_tenant: {
+    enabled: true,
+    label: 'MULTI-TENANT SOLUTION',
+    heading: 'Manage Your Own Real Estate Agency',
+    description:
+      'Run your properties, manage your agents and staff, track your clients, and control your entire real-estate operation from one powerful platform. NATSTONE HOMES provides a dedicated multi-tenant environment designed around your agency.',
+    cta_text: 'Contact Us for Agency Setup',
+    cta_link: '#contact',
+    show_illustration: true,
+  },
+  partners_section: {
+    enabled: true,
+    label: 'OUR PARTNERS',
+    heading: 'Trusted Partners & Agencies',
+    auto_scroll: true,
+    speed_seconds: 35,
+  },
+  testimonials_section: {
+    enabled: true,
+    label: 'TESTIMONIALS',
+    heading: 'What Our Clients Say',
+    auto_rotate: true,
+    rotation_interval_ms: 6000,
+    allow_public_submission: true,
+  },
+};
+
+// GET /api/public/config — landing page configuration
+router.get(
+  '/config',
+  asyncHandler(async (req, res) => {
+    const landingRow = await one("SELECT value FROM settings WHERE key = 'landing_page'");
+    const companyRow = await one("SELECT value FROM settings WHERE key = 'company'");
+
+    let config = { ...DEFAULT_LANDING_CONFIG };
+    if (landingRow?.value && typeof landingRow.value === 'object') {
+      config = {
+        ...config,
+        ...landingRow.value,
+        hero: { ...config.hero, ...(landingRow.value.hero || {}) },
+        analytics: { ...config.analytics, ...(landingRow.value.analytics || {}) },
+        agency_location: { ...config.agency_location, ...(landingRow.value.agency_location || {}) },
+        multi_tenant: { ...config.multi_tenant, ...(landingRow.value.multi_tenant || {}) },
+        partners_section: { ...config.partners_section, ...(landingRow.value.partners_section || {}) },
+        testimonials_section: { ...config.testimonials_section, ...(landingRow.value.testimonials_section || {}) },
+        stats: landingRow.value.stats || config.stats,
+        social: landingRow.value.social || config.social,
+      };
+    }
+
+
+    if (companyRow?.value && typeof companyRow.value === 'object') {
+      if (companyRow.value.address && !landingRow?.value?.agency_location?.address) {
+        config.agency_location.address = companyRow.value.address;
+      }
+    }
+
+    res.json(config);
+  })
+);
+
+// GET /api/public/stats — public company marketing statistics (real database counts)
+router.get(
+  '/stats',
+  asyncHandler(async (req, res) => {
+    const raw = await one(`
+      SELECT
+        (SELECT COUNT(*)::int FROM properties WHERE published = true AND status = 'available') AS active_listings,
+        (SELECT COUNT(*)::int FROM properties WHERE published = true) AS total_listings,
+        (SELECT COUNT(*)::int FROM users WHERE role IN ('agent', 'manager', 'admin') AND active = true) AS active_agents,
+        (SELECT COUNT(*)::int FROM properties WHERE status IN ('sold', 'rented')) AS properties_transacted,
+        (SELECT COUNT(*)::int FROM deals WHERE stage = 'closed_won') AS deals_closed,
+        (SELECT COALESCE(SUM(value), 0)::numeric FROM deals WHERE stage = 'closed_won') AS closed_deals_value,
+        (SELECT COALESCE(SUM(price), 0)::numeric FROM properties WHERE status IN ('sold', 'rented')) AS sold_properties_value,
+        (SELECT COALESCE(SUM(amount), 0)::numeric FROM transactions WHERE kind = 'income') AS total_income,
+        (SELECT COUNT(*)::int FROM clients) AS happy_clients,
+        (SELECT COUNT(*)::int FROM leads) AS total_leads,
+        (SELECT COUNT(*)::int FROM leads WHERE status = 'converted') AS converted_leads,
+        (SELECT COUNT(*)::int FROM reviews WHERE status = 'approved') AS total_reviews,
+        (SELECT COALESCE(ROUND(AVG(rating)::numeric * 20), 97)::int FROM reviews WHERE status = 'approved') AS positive_rating_pct
+    `);
+
+    const transactedValue =
+      Number(raw.closed_deals_value || 0) + Number(raw.sold_properties_value || 0) || Number(raw.total_income || 0);
+
+    const landingRow = await one("SELECT value FROM settings WHERE key = 'landing_page'");
+    const configuredStats = landingRow?.value?.stats || DEFAULT_LANDING_CONFIG.stats;
+
+    const resolvedStats = configuredStats.map((item) => {
+      let val = 0;
+      switch (item.source) {
+        case 'active_listings':
+          val = raw.active_listings ?? 0;
+          break;
+        case 'total_listings':
+          val = raw.total_listings ?? 0;
+          break;
+        case 'active_agents':
+          val = raw.active_agents ?? 0;
+          break;
+        case 'properties_transacted':
+          val = raw.properties_transacted ?? 0;
+          break;
+        case 'deals_closed':
+          val = raw.deals_closed ?? 0;
+          break;
+        case 'transacted_value':
+          val = transactedValue > 0 ? transactedValue : (Number(item.custom_val) || 84000000);
+          break;
+        case 'happy_clients':
+          val = raw.happy_clients ?? 0;
+          break;
+        case 'client_satisfaction':
+          val = item.custom_val != null ? Number(item.custom_val) : (raw.total_leads > 0 ? Math.round((raw.converted_leads / raw.total_leads) * 100) : 98);
+          break;
+        case 'custom':
+          val = Number(item.custom_val) || 0;
+          break;
+        default:
+          val = raw[item.source] != null ? Number(raw[item.source]) : (Number(item.custom_val) || 0);
+      }
+      return {
+        ...item,
+        value: val,
+      };
+    });
+
+    const reviewsBase = 356;
+    const reviewsExtra = Math.floor((raw.total_reviews ?? 0) / 10);
+    const heroReviews = reviewsBase + reviewsExtra;
+
+    const projectsBase = 43;
+    const projectsExtra = Math.floor((raw.total_listings ?? 0) / 10);
+    const heroProjects = projectsBase + projectsExtra;
+
+    const heroRating = raw.positive_rating_pct ? Math.min(100, Math.max(90, raw.positive_rating_pct)) : 97;
+    const heroBrands = 15000 + (raw.happy_clients ?? 0);
+
+    res.json({
+      raw: {
+        total_listings: raw.total_listings ?? 0,
+        active_listings: raw.active_listings ?? 0,
+        active_agents: raw.active_agents ?? 0,
+        properties_transacted: raw.properties_transacted ?? 0,
+        deals_closed: raw.deals_closed ?? 0,
+        transacted_value: transactedValue,
+        happy_clients: raw.happy_clients ?? 0,
+        total_reviews: raw.total_reviews ?? 0,
+        positive_rating_pct: heroRating,
+      },
+      hero_stats: {
+        reviews: heroReviews,
+        projects: heroProjects,
+        positive_rating: heroRating,
+        brands: heroBrands,
+      },
+      stats: resolvedStats,
+    });
+  })
+);
+
+// GET /api/public/market-analytics — geolocated points, areas, density and activity timeline
+router.get(
+  '/market-analytics',
+  asyncHandler(async (req, res) => {
+    const { range = '30d', area = '', metric = 'inquiries' } = req.query;
+
+    // Filter by area if selected
+    const areaWhere = area ? 'AND (COALESCE(p.neighborhood, p.location) ILIKE $1)' : '';
+    const areaVals = area ? [`%${area}%`] : [];
+
+    // Geolocated listings
+    const locations = await many(
+      `SELECT p.id, p.ref_code, p.title, p.type, p.listing_type, p.price, p.location,
+              p.neighborhood, p.address, p.latitude, p.longitude, p.status, p.featured,
+              p.views, p.inquiries, p.size_sqft, p.bedrooms, p.bathrooms,
+              (SELECT url FROM files f WHERE f.entity_type='property' AND f.entity_id=p.id AND f.category='photo'
+               ORDER BY f.sort_order LIMIT 1) AS cover
+       FROM properties p
+       WHERE p.published = true AND p.latitude IS NOT NULL AND p.longitude IS NOT NULL
+       ${areaWhere}
+       ORDER BY p.featured DESC, p.created_at DESC`,
+      areaVals
+    );
+
+    // Available areas with counts
+    const areas = await many(
+      `SELECT COALESCE(neighborhood, location) AS name,
+              COUNT(*)::int AS count,
+              AVG(price)::numeric(12,0) AS avg_price,
+              MIN(latitude) AS sample_lat,
+              MIN(longitude) AS sample_lng
+       FROM properties
+       WHERE published = true AND COALESCE(neighborhood, location) IS NOT NULL
+       GROUP BY 1
+       ORDER BY count DESC`
+    );
+
+    // Property type distribution
+    const typeDistribution = await many(
+      `SELECT type, COUNT(*)::int AS count, AVG(price)::numeric(12,0) AS avg_price
+       FROM properties
+       WHERE published = true
+       GROUP BY type
+       ORDER BY count DESC`
+    );
+
+    // Dynamic timeline chart generation based on range
+    let daysInterval = "29 days";
+    let groupStep = "1 day";
+    let dateFormat = "Mon DD";
+
+    if (range === '7d') {
+      daysInterval = "6 days";
+      groupStep = "1 day";
+      dateFormat = "Dy";
+    } else if (range === '90d') {
+      daysInterval = "89 days";
+      groupStep = "3 days";
+      dateFormat = "Mon DD";
+    } else if (range === '1y' || range === 'all') {
+      daysInterval = "364 days";
+      groupStep = "1 month";
+      dateFormat = "Mon YY";
+    }
+
+    const timeline = await many(
+      `SELECT to_char(d.step, '${dateFormat}') AS label,
+              d.step::date AS date,
+              (SELECT COUNT(*)::int FROM leads l
+               WHERE l.created_at::date >= d.step::date AND l.created_at::date < (d.step + INTERVAL '${groupStep}')::date) AS inquiries,
+              (SELECT COUNT(*)::int FROM properties p
+               WHERE p.created_at::date >= d.step::date AND p.created_at::date < (d.step + INTERVAL '${groupStep}')::date) AS new_listings,
+              (SELECT COUNT(*)::int FROM deals dl
+               WHERE dl.created_at::date >= d.step::date AND dl.created_at::date < (d.step + INTERVAL '${groupStep}')::date) AS transactions
+       FROM generate_series(CURRENT_DATE - INTERVAL '${daysInterval}', CURRENT_DATE, INTERVAL '${groupStep}') AS d(step)
+       ORDER BY d.step ASC`
+    );
+
+    // Market density level based on listing volume & inquiries
+    const totalCount = locations.length;
+    let densityLevel = 'Medium';
+    if (totalCount >= 10) densityLevel = 'High';
+    else if (totalCount <= 3) densityLevel = 'Emerging';
+
+    res.json({
+      locations,
+      areas,
+      type_distribution: typeDistribution,
+      timeline,
+      summary: {
+        total_geolocated: locations.length,
+        density_level: densityLevel,
+        selected_area: area || 'All Areas',
+        selected_range: range,
+        selected_metric: metric,
+      },
+    });
+  })
+);
+
+// GET /api/public/partners — list visible partners for carousel
+router.get(
+  '/partners',
+  asyncHandler(async (req, res) => {
+    const items = await many(
+      `SELECT id, name, logo_url, website_url, category, display_order
+       FROM partners
+       WHERE visible = true
+       ORDER BY display_order ASC, id ASC`
+    );
+    res.json({ items });
+  })
+);
+
+// GET /api/public/reviews — approved reviews with summary statistics
+router.get(
+  '/reviews',
+  asyncHandler(async (req, res) => {
+    const { featured, target_type, limit = 20, offset = 0 } = req.query;
+    const conds = ["status = 'approved'"];
+    const vals = [];
+
+    if (featured === 'true') {
+      conds.push('featured = true');
+    }
+    if (target_type) {
+      vals.push(target_type);
+      conds.push(`target_type = $${vals.length}`);
+    }
+
+    const where = `WHERE ${conds.join(' AND ')}`;
+    vals.push(Number(limit) || 20);
+    const limIdx = vals.length;
+    vals.push(Number(offset) || 0);
+    const offIdx = vals.length;
+
+    const items = await many(
+      `SELECT id, reviewer_name, reviewer_type, rating, comment,
+              target_type, target_id, target_title, featured, avatar_url,
+              verified, created_at
+       FROM reviews
+       ${where}
+       ORDER BY featured DESC, created_at DESC
+       LIMIT $${limIdx} OFFSET $${offIdx}`,
+      vals
+    );
+
+    // Calculate rating statistics from approved reviews
+    const statsRow = await one(
+      `SELECT COUNT(*)::int AS total,
+              COALESCE(ROUND(AVG(rating)::numeric, 1), 5.0)::float AS average_rating
+       FROM reviews
+       WHERE status = 'approved'`
+    );
+
+    const breakdownRows = await many(
+      `SELECT rating, COUNT(*)::int AS count
+       FROM reviews
+       WHERE status = 'approved'
+       GROUP BY rating
+       ORDER BY rating DESC`
+    );
+
+    const breakdown = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+    breakdownRows.forEach((r) => {
+      breakdown[r.rating] = r.count;
+    });
+
+    res.json({
+      items,
+      summary: {
+        total_reviews: statsRow?.total || 0,
+        average_rating: statsRow?.average_rating || 5.0,
+        breakdown,
+      },
+    });
+  })
+);
+
+// POST /api/public/reviews — submit public customer/client review for moderation
+router.post(
+  '/reviews',
+  asyncHandler(async (req, res) => {
+    const {
+      reviewer_name,
+      reviewer_email,
+      reviewer_phone,
+      reviewer_type = 'buyer',
+      rating,
+      comment,
+      target_type = 'agency',
+      target_id = null,
+      target_title = 'NATSTONE HOMES Agency',
+    } = req.body;
+
+    if (!reviewer_name || !reviewer_name.trim()) {
+      return res.status(400).json({ error: 'Please enter your name.' });
+    }
+    const numRating = Number(rating);
+    if (!numRating || numRating < 1 || numRating > 5) {
+      return res.status(400).json({ error: 'Please provide a star rating between 1 and 5.' });
+    }
+    if (!comment || comment.trim().length < 8) {
+      return res.status(400).json({ error: 'Please provide a review comment (minimum 8 characters).' });
+    }
+
+    const validTypes = ['buyer', 'seller', 'tenant', 'landlord', 'owner', 'investor', 'agent', 'partner', 'client', 'other'];
+    const safeReviewerType = validTypes.includes(reviewer_type) ? reviewer_type : 'buyer';
+    const validTargets = ['property', 'agent', 'service', 'agency', 'project', 'unit'];
+    const safeTargetType = validTargets.includes(target_type) ? target_type : 'agency';
+
+    const row = await one(
+      `INSERT INTO reviews (
+        reviewer_name, reviewer_email, reviewer_phone, reviewer_type,
+        rating, comment, target_type, target_id, target_title,
+        status, featured, verified
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending', false, false)
+      RETURNING id, reviewer_name, rating, status, created_at`,
+      [
+        reviewer_name.trim(),
+        reviewer_email ? reviewer_email.trim() : null,
+        reviewer_phone ? reviewer_phone.trim() : null,
+        safeReviewerType,
+        numRating,
+        comment.trim(),
+        safeTargetType,
+        target_id ? Number(target_id) : null,
+        target_title ? target_title.trim() : 'NATSTONE HOMES Agency',
+      ]
+    );
+
+    await logActivity({
+      action: 'review.submitted',
+      entityType: 'review',
+      entityId: row.id,
+      description: `New review submitted by ${reviewer_name} (${numRating}★, pending approval)`,
+    });
+
+    res.json({
+      ok: true,
+      message: 'Thank you! Your review has been submitted and is pending verification by our moderation team.',
+      review: row,
+    });
+  })
+);
+
+// ----------------------------------------------------------------------------
+// GET /api/public/projects — list published development projects
+// ----------------------------------------------------------------------------
+router.get(
+  '/projects',
+  asyncHandler(async (req, res) => {
+    const {
+      q, location, project_type, status, min_price, max_price, sort = 'featured', limit = 20, offset = 0
+    } = req.query;
+
+    const conds = ['p.published = true'];
+    const vals = [];
+
+    const add = (sqlTemplate, ...vs) => {
+      let base = vals.length;
+      let k = 0;
+      conds.push(sqlTemplate.replace(/\?/g, () => `$${base + ++k}`));
+      vals.push(...vs);
+    };
+
+    if (q) {
+      add(
+        `(p.name || ' ' || COALESCE(p.location,'') || ' ' || COALESCE(p.developer,'') || ' ' || COALESCE(p.description,'')) ILIKE ?`,
+        `%${q}%`
+      );
+    }
+    if (location) add(`(p.location ILIKE ? OR p.address ILIKE ?)`, `%${location}%`, `%${location}%`);
+    if (project_type && project_type !== 'all') add('p.project_type = ?', project_type);
+    if (status && status !== 'all') add('p.status = ?', status);
+    if (min_price) add('p.starting_price >= ?', Number(min_price));
+    if (max_price) add('p.starting_price <= ?', Number(max_price));
+
+    const where = `WHERE ${conds.join(' AND ')}`;
+    const sortClause = sort === 'price_asc' ? 'p.starting_price ASC'
+      : sort === 'price_desc' ? 'p.starting_price DESC'
+      : sort === 'progress' ? 'p.construction_progress DESC'
+      : 'p.featured DESC, p.created_at DESC';
+
+    vals.push(Number(limit) || 20); const limIdx = vals.length;
+    vals.push(Number(offset) || 0); const offIdx = vals.length;
+
+    const items = await many(
+      `SELECT 
+        p.id, p.name, p.slug, p.description, p.project_type, p.status, p.developer,
+        p.location, p.address, p.latitude, p.longitude, p.total_units, p.construction_progress,
+        p.start_date, p.expected_completion_date, p.starting_price, p.currency, p.featured,
+        p.amenities, p.cover_image, p.created_at,
+        u.name AS lead_agent_name, u.avatar_url AS lead_agent_avatar, u.phone AS lead_agent_phone,
+        COUNT(u_prop.id) FILTER (WHERE u_prop.status = 'available')::int AS available_units_count,
+        COUNT(u_prop.id)::int AS total_units_recorded,
+        (SELECT COUNT(*)::int FROM development_buildings b WHERE b.project_id = p.id) AS buildings_count
+       FROM development_projects p
+       LEFT JOIN users u ON u.id = p.lead_agent_id
+       LEFT JOIN properties u_prop ON u_prop.project_id = p.id
+       ${where}
+       GROUP BY p.id, u.name, u.avatar_url, u.phone
+       ORDER BY ${sortClause}
+       LIMIT $${limIdx} OFFSET $${offIdx}`,
+      vals
+    );
+
+    const countVals = vals.slice(0, vals.length - 2);
+    const { rows: cr } = await query(`SELECT COUNT(*)::int AS total FROM development_projects p ${where}`, countVals);
+
+    res.json({ items, total: cr[0]?.total || 0 });
+  })
+);
+
+// ----------------------------------------------------------------------------
+// GET /api/public/projects/:slug — public project details
+// ----------------------------------------------------------------------------
+router.get(
+  '/projects/:slug',
+  asyncHandler(async (req, res) => {
+    const { slug } = req.params;
+
+    const project = await one(
+      `SELECT 
+        p.*,
+        u.name AS lead_agent_name, u.avatar_url AS lead_agent_avatar,
+        u.phone AS lead_agent_phone, u.email AS lead_agent_email, u.title AS lead_agent_title,
+        o.name AS organization_name, o.logo_url AS organization_logo,
+        COUNT(u_prop.id) FILTER (WHERE u_prop.status = 'available')::int AS available_units_count,
+        COUNT(u_prop.id)::int AS total_units_recorded
+       FROM development_projects p
+       LEFT JOIN organizations o ON o.id = p.tenant_id
+       LEFT JOIN users u ON u.id = p.lead_agent_id
+       LEFT JOIN properties u_prop ON u_prop.project_id = p.id
+       WHERE (p.slug = $1 OR p.id::text = $1) AND p.published = true
+       GROUP BY p.id, u.name, u.avatar_url, u.phone, u.email, u.title, o.name, o.logo_url`,
+      [slug]
+    );
+
+    if (!project) {
+      return res.status(404).json({ error: 'Development project not found' });
+    }
+
+    const [buildings, units, updates, paymentPlans, reviews, assignedAgents] = await Promise.all([
+      many(
+        `SELECT b.*, COUNT(p.id) FILTER (WHERE p.status = 'available')::int AS available_units
+         FROM development_buildings b
+         LEFT JOIN properties p ON p.building_id = b.id
+         WHERE b.project_id = $1
+         GROUP BY b.id
+         ORDER BY b.id ASC`,
+        [project.id]
+      ),
+      many(
+        `SELECT p.id, p.ref_code, p.title, p.price, p.status, p.unit_number, p.unit_type,
+                p.floor, p.bedrooms, p.bathrooms, p.size_sqft, p.description, p.features,
+                b.name AS building_name, b.building_code
+         FROM properties p
+         LEFT JOIN development_buildings b ON b.id = p.building_id
+         WHERE p.project_id = $1 AND p.published = true
+         ORDER BY p.floor ASC, p.unit_number ASC`,
+        [project.id]
+      ),
+      many(
+        `SELECT id, title, description, progress_percentage, update_date, images
+         FROM construction_updates
+         WHERE project_id = $1
+         ORDER BY update_date DESC LIMIT 10`,
+        [project.id]
+      ),
+      many(
+        `SELECT id, name, description, deposit_percentage, construction_percentage, handover_percentage, milestones
+         FROM payment_plans
+         WHERE project_id = $1
+         ORDER BY is_default DESC, id ASC`,
+        [project.id]
+      ),
+      many(
+        `SELECT id, reviewer_name, reviewer_type, rating, comment, created_at, verified
+         FROM reviews
+         WHERE target_type = 'project' AND target_id = $1 AND status = 'approved'
+         ORDER BY created_at DESC LIMIT 10`,
+        [project.id]
+      ),
+      many(
+        `SELECT u.id, u.name, u.title, u.avatar_url, u.phone, u.email, pa.role AS assignment_role
+         FROM project_agents pa
+         JOIN users u ON u.id = pa.user_id
+         WHERE pa.project_id = $1`,
+        [project.id]
+      )
+    ]);
+
+    res.json({
+      project,
+      buildings,
+      units,
+      updates,
+      paymentPlans,
+      reviews,
+      assignedAgents
+    });
+  })
+);
+
+// ----------------------------------------------------------------------------
+// POST /api/public/projects/:id/inquire — visitor project inquiry -> CRM Lead
+// ----------------------------------------------------------------------------
+router.post(
+  '/projects/:id/inquire',
+  asyncHandler(async (req, res) => {
+    const { id } = req.params;
+    const { name, email, phone, message, interested_unit_id, budget } = req.body;
+
+    if (!name || !name.trim()) {
+      return res.status(400).json({ error: 'Please provide your full name.' });
+    }
+    if (!phone && !email) {
+      return res.status(400).json({ error: 'Please provide either a phone number or email address.' });
+    }
+
+    const project = await one('SELECT * FROM development_projects WHERE id = $1', [id]);
+    if (!project) return res.status(404).json({ error: 'Project not found' });
+
+    // Create lead in CRM
+    const lead = await one(
+      `INSERT INTO leads (
+        tenant_id, name, email, phone, source, intent, status, score,
+        interested_project_id, interested_property_id, preferred_location,
+        budget_max, assigned_agent_id, notes
+      ) VALUES ($1, $2, $3, $4, 'project_portal', 'buy', 'new', 40, $5, $6, $7, $8, $9, $10)
+      RETURNING id`,
+      [
+        project.tenant_id,
+        name.trim(),
+        email ? email.trim() : null,
+        phone ? phone.trim() : null,
+        project.id,
+        interested_unit_id ? parseInt(interested_unit_id, 10) : null,
+        project.location,
+        budget ? parseFloat(budget) : project.starting_price,
+        project.lead_agent_id,
+        message ? `Project Inquiry for "${project.name}": ${message}` : `Inquired about ${project.name}`
+      ]
+    );
+
+    // Create notification for assigned agent
+    if (project.lead_agent_id) {
+      await query(
+        `INSERT INTO notifications (user_id, type, title, body, link)
+         VALUES ($1, 'lead', $2, $3, $4)`,
+        [
+          project.lead_agent_id,
+          `New Project Lead: ${name}`,
+          `${name} inquired about ${project.name}`,
+          `/leads?id=${lead.id}`
+        ]
+      ).catch(() => {});
+    }
+
+    res.status(201).json({
+      ok: true,
+      message: 'Thank you! Your project inquiry has been received. Our sales advisory team will contact you shortly.'
+    });
+  })
+);
+
+export default router;
+
+
+

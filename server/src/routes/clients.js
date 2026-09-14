@@ -1,0 +1,178 @@
+import { Router } from 'express';
+import { one, many, query } from '../db.js';
+import { authRequired } from '../middleware/auth.js';
+import { asyncHandler, logActivity, buildUpdate } from '../util/helpers.js';
+
+const router = Router();
+router.use(authRequired);
+
+const UPDATABLE = ['name', 'type', 'phone', 'email', 'address', 'company', 'notes', 'assigned_agent_id'];
+
+// GET /api/clients
+router.get(
+  '/',
+  asyncHandler(async (req, res) => {
+    const { q, type, agent_id, limit = 100, offset = 0 } = req.query;
+    const conds = [];
+    const vals = [];
+    if (req.tenantId) {
+      vals.push(req.tenantId);
+      conds.push(`c.tenant_id = $${vals.length}`);
+    } else if (req.isSuperAdmin && req.query.tenant_id) {
+      vals.push(req.query.tenant_id);
+      conds.push(`c.tenant_id = $${vals.length}`);
+    }
+    if (q) { vals.push(`%${q}%`); conds.push(`(c.name ILIKE $${vals.length} OR c.phone ILIKE $${vals.length} OR c.email ILIKE $${vals.length})`); }
+    if (type) { vals.push(type); conds.push(`c.type = $${vals.length}`); }
+    if (agent_id) { vals.push(agent_id); conds.push(`c.assigned_agent_id = $${vals.length}`); }
+    const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
+    vals.push(limit, offset);
+    const items = await many(
+      `SELECT c.*, u.name AS agent_name,
+              (SELECT COUNT(*) FROM deals d WHERE d.client_id = c.id)::int AS deal_count
+       FROM clients c LEFT JOIN users u ON u.id = c.assigned_agent_id
+       ${where} ORDER BY c.created_at DESC
+       LIMIT $${vals.length - 1} OFFSET $${vals.length}`,
+      vals
+    );
+    res.json({ items });
+  })
+);
+
+// GET /api/clients/:id — full 360° view
+router.get(
+  '/:id',
+  asyncHandler(async (req, res) => {
+    const id = req.params.id;
+    const conds = ['c.id = $1'];
+    const vals = [id];
+    if (req.tenantId) {
+      vals.push(req.tenantId);
+      conds.push(`c.tenant_id = $${vals.length}`);
+    }
+    const client = await one(
+      `SELECT c.*, u.name AS agent_name FROM clients c
+       LEFT JOIN users u ON u.id = c.assigned_agent_id WHERE ${conds.join(' AND ')}`,
+      vals
+    );
+    if (!client) return res.status(404).json({ error: 'Client not found' });
+
+    client.deals = await many(
+      `SELECT d.*, p.title AS property_title FROM deals d
+       LEFT JOIN properties p ON p.id = d.property_id WHERE d.client_id = $1 ORDER BY d.created_at DESC`,
+      [id]
+    );
+    client.payments = await many('SELECT * FROM payments WHERE client_id = $1 ORDER BY created_at DESC', [id]);
+    client.communications = await many(
+      `SELECT c.*, u.name AS user_name FROM communications c
+       LEFT JOIN users u ON u.id = c.user_id WHERE c.client_id = $1 ORDER BY c.occurred_at DESC`,
+      [id]
+    );
+    client.documents = await many(
+      `SELECT * FROM files WHERE entity_type = 'client' AND entity_id = $1 ORDER BY created_at DESC`,
+      [id]
+    );
+    client.appointments = await many(
+      `SELECT a.*, p.title AS property_title FROM appointments a
+       LEFT JOIN properties p ON p.id = a.property_id WHERE a.client_id = $1 ORDER BY a.starts_at DESC`,
+      [id]
+    );
+    client.favorites = await many(
+      `SELECT f.id AS favorite_id, f.note, p.* FROM favorites f
+       JOIN properties p ON p.id = f.property_id WHERE f.client_id = $1`,
+      [id]
+    );
+    res.json(client);
+  })
+);
+
+// POST /api/clients
+router.post(
+  '/',
+  asyncHandler(async (req, res) => {
+    const b = req.body;
+    if (!b.name) return res.status(400).json({ error: 'Name is required' });
+    const tenantId = req.tenantId || b.tenant_id;
+    const client = await one(
+      `INSERT INTO clients (name,type,phone,email,address,company,notes,assigned_agent_id,tenant_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+      [b.name, b.type || 'buyer', b.phone, b.email, b.address, b.company, b.notes, b.assigned_agent_id || null, tenantId]
+    );
+    await logActivity(req.user.id, 'create', 'client', client.id, `${req.user.name} added client ${client.name}`, null, tenantId);
+    res.status(201).json(client);
+  })
+);
+
+// PUT /api/clients/:id
+router.put(
+  '/:id',
+  asyncHandler(async (req, res) => {
+    const { clause, values, nextIndex } = buildUpdate(req.body, UPDATABLE);
+    if (!clause) return res.status(400).json({ error: 'No fields to update' });
+    values.push(req.params.id);
+    let tenantScope = '';
+    if (req.tenantId) {
+      values.push(req.tenantId);
+      tenantScope = `AND tenant_id = $${nextIndex + 1}`;
+    }
+    const client = await one(`UPDATE clients SET ${clause} WHERE id = $${nextIndex} ${tenantScope} RETURNING *`, values);
+    if (!client) return res.status(404).json({ error: 'Client not found' });
+    await logActivity(req.user.id, 'update', 'client', client.id, `${req.user.name} updated client ${client.name}`, null, client.tenant_id);
+    res.json(client);
+  })
+);
+
+// POST /api/clients/:id/communications
+router.post(
+  '/:id/communications',
+  asyncHandler(async (req, res) => {
+    const { type = 'note', direction = 'outbound', subject, body, occurred_at } = req.body;
+    const row = await one(
+      `INSERT INTO communications (client_id, type, direction, subject, body, occurred_at, user_id, tenant_id)
+       VALUES ($1,$2,$3,$4,$5,COALESCE($6, now()),$7,$8) RETURNING *`,
+      [req.params.id, type, direction, subject, body, occurred_at || null, req.user.id, req.tenantId]
+    );
+    res.status(201).json(row);
+  })
+);
+
+// Favorites / shortlist -------------------------------------------------------
+router.post(
+  '/:id/favorites',
+  asyncHandler(async (req, res) => {
+    const { property_id, note } = req.body;
+    const row = await one(
+      `INSERT INTO favorites (client_id, property_id, note, tenant_id) VALUES ($1,$2,$3,$4)
+       ON CONFLICT (client_id, property_id) DO UPDATE SET note = EXCLUDED.note RETURNING *`,
+      [req.params.id, property_id, note || null, req.tenantId]
+    );
+    res.status(201).json(row);
+  })
+);
+
+router.delete(
+  '/:id/favorites/:propertyId',
+  asyncHandler(async (req, res) => {
+    await query('DELETE FROM favorites WHERE client_id = $1 AND property_id = $2', [req.params.id, req.params.propertyId]);
+    res.json({ ok: true });
+  })
+);
+
+// DELETE /api/clients/:id
+router.delete(
+  '/:id',
+  asyncHandler(async (req, res) => {
+    const vals = [req.params.id];
+    let tenantScope = '';
+    if (req.tenantId) {
+      vals.push(req.tenantId);
+      tenantScope = 'AND tenant_id = $2';
+    }
+    const deleted = await one(`DELETE FROM clients WHERE id = $1 ${tenantScope} RETURNING id, name, tenant_id`, vals);
+    if (!deleted) return res.status(404).json({ error: 'Client not found or unauthorized' });
+    await logActivity(req.user.id, 'delete', 'client', req.params.id, `${req.user.name} deleted a client`, null, deleted.tenant_id);
+    res.json({ ok: true });
+  })
+);
+
+export default router;
