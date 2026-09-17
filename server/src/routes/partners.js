@@ -72,6 +72,7 @@ router.post(
       entityType: 'partner',
       entityId: created.id,
       description: `Partner "${created.name}" created by ${req.user.name}`,
+      tenantId: tid,
     });
 
     res.status(201).json(created);
@@ -131,6 +132,7 @@ router.put(
       entityType: 'partner',
       entityId: updated.id,
       description: `Partner "${updated.name}" updated by ${req.user.name}`,
+      tenantId: tid,
     });
 
     res.json(updated);
@@ -164,6 +166,7 @@ router.delete(
       entityType: 'partner',
       entityId: req.params.id,
       description: `Partner "${deleted.name}" deleted`,
+      tenantId: tid,
     });
 
     res.json({ ok: true, id: req.params.id });

@@ -2,9 +2,12 @@ import express from 'express';
 import cors from 'cors';
 import morgan from 'morgan';
 import multer from 'multer';
+import helmet from 'helmet';
+import rateLimit from 'express-rate-limit';
 import config from './config.js';
 import { pool } from './db.js';
 import { UPLOAD_DIR } from './middleware/upload.js';
+import { authRequired, requireSuperAdmin } from './middleware/auth.js';
 
 import authRoutes from './routes/auth.js';
 import userRoutes from './routes/users.js';
@@ -39,6 +42,42 @@ import { exchangeRateService } from './services/exchangeRateService.js';
 
 const app = express();
 
+// Security headers
+app.use(
+  helmet({
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
+  })
+);
+
+// Global Rate Limiting: 1000 requests per 15 minutes per IP
+const globalLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 1000,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many requests from this IP, please try again after 15 minutes.' },
+});
+app.use(globalLimiter);
+
+// Auth login brute-force protection: 15 attempts per 15 minutes per IP
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 15,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many login attempts from this IP, please try again after 15 minutes.' },
+});
+app.use('/api/auth/login', loginLimiter);
+
+// Public form abuse protection (inquiries, reviews, agency applications): 30 submissions per 15 min per IP
+const publicPostLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many submissions from this IP, please try again after 15 minutes.' },
+});
+
 app.use(
   cors({
     origin: (origin, callback) => {
@@ -57,34 +96,27 @@ app.use(morgan('dev'));
 // Serve uploaded files
 app.use('/uploads', express.static(UPLOAD_DIR));
 
-// Public unauthenticated routes for marketing portal
+// Public unauthenticated routes for marketing portal (with rate limiting on POST submissions)
+app.use('/api/public', (req, res, next) => {
+  if (req.method === 'POST') {
+    return publicPostLimiter(req, res, next);
+  }
+  next();
+});
 app.use('/api/public', publicRoutes);
 
-// Health check & DB diagnostics
-app.get('/api/health', async (req, res) => {
+// Health check: simple, safe DB connectivity check (Super Admin only to prevent DoS & info disclosure)
+app.get('/api/health', authRequired, requireSuperAdmin, async (req, res) => {
   try {
-    // Terminate any idle in transaction sessions older than 5 seconds
-    await pool.query(`
-      SELECT pg_terminate_backend(pid)
-      FROM pg_stat_activity
-      WHERE state LIKE 'idle in transaction%'
-        AND state_change < now() - INTERVAL '5 seconds'
-        AND pid <> pg_backend_pid();
-    `).catch(() => {});
-
-    const act = await pool.query(`
-      SELECT pid, state, query, wait_event_type, wait_event
-      FROM pg_stat_activity
-      WHERE datname = current_database() AND pid <> pg_backend_pid()
-    `);
-    res.json({ ok: true, db: 'connected', activities: act.rows });
+    await pool.query('SELECT 1');
+    res.json({ ok: true, status: 'healthy', timestamp: new Date().toISOString() });
   } catch (err) {
-    res.status(500).json({ ok: false, db: 'disconnected', error: err.message });
+    res.status(500).json({ ok: false, status: 'unhealthy', error: err.message });
   }
 });
 
-// Automated Multi-Tenant SaaS Test Suite Endpoint
-app.get('/api/test-saas', async (req, res) => {
+// Automated Multi-Tenant SaaS Test Suite Endpoint (Super Admin only)
+app.get('/api/test-saas', authRequired, requireSuperAdmin, async (req, res) => {
   try {
     const result = await runIsolationTests();
     res.json(result);

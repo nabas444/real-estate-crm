@@ -1,22 +1,39 @@
 import dotenv from 'dotenv';
 dotenv.config();
 
+if (!process.env.JWT_SECRET) {
+  console.error('FATAL: JWT_SECRET environment variable is not set. Exiting process.');
+  process.exit(1);
+}
+
+const useDatabaseUrl = Boolean(
+  process.env.DATABASE_URL &&
+    (process.env.NODE_ENV === 'production' ||
+      process.env.DB_SSL === 'true' ||
+      process.env.USE_SUPABASE === 'true' ||
+      !process.env.PGHOST)
+);
+
 const config = {
   port: parseInt(process.env.PORT || '4000', 10),
   clientUrl: process.env.CLIENT_URL || 'http://localhost:5173',
-  jwtSecret: process.env.JWT_SECRET || 'dev_secret_change_me',
+  jwtSecret: process.env.JWT_SECRET,
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
   maxUploadMb: parseInt(process.env.MAX_UPLOAD_MB || '25', 10),
   exchangeRateApiUrl: process.env.EXCHANGE_RATE_API_URL || process.env.URL || null,
   exchangeRateApiKey: process.env.EXCHANGE_RATE_API_KEY || null,
-  db: process.env.DATABASE_URL
-    ? { connectionString: process.env.DATABASE_URL }
+  db: useDatabaseUrl
+    ? {
+        connectionString: process.env.DATABASE_URL,
+        ssl: process.env.DB_SSL === 'false' ? false : { rejectUnauthorized: false },
+      }
     : {
         host: process.env.PGHOST || 'localhost',
         port: parseInt(process.env.PGPORT || '5432', 10),
         user: process.env.PGUSER || 'postgres',
         password: process.env.PGPASSWORD || 'postgres',
         database: process.env.PGDATABASE || 'real_estate_crm',
+        ssl: process.env.DB_SSL === 'true' ? { rejectUnauthorized: false } : false,
       },
 };
 

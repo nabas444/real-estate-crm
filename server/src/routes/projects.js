@@ -360,7 +360,14 @@ router.post(
       );
     }
 
-    await logActivity(req, 'create', 'development_project', created.id, `Created development project "${created.name}"`);
+    await logActivity({
+      userId: req.user?.id,
+      action: 'create',
+      entityType: 'development_project',
+      entityId: created.id,
+      description: `Created development project "${created.name}"`,
+      tenantId,
+    });
 
     res.status(201).json(created);
   })
@@ -435,7 +442,14 @@ router.put(
       );
     }
 
-    await logActivity(req, 'update', 'development_project', id, `Updated development project "${updated.name}"`);
+    await logActivity({
+      userId: req.user?.id,
+      action: 'update',
+      entityType: 'development_project',
+      entityId: id,
+      description: `Updated development project "${updated.name}"`,
+      tenantId: req.tenantId || updated.tenant_id,
+    });
 
     res.json(updated);
   })
@@ -462,7 +476,14 @@ router.delete(
     }
 
     await query('DELETE FROM development_projects WHERE id = $1', [id]);
-    await logActivity(req, 'delete', 'development_project', id, `Deleted project "${existing.name}"`);
+    await logActivity({
+      userId: req.user?.id,
+      action: 'delete',
+      entityType: 'development_project',
+      entityId: id,
+      description: `Deleted project "${existing.name}"`,
+      tenantId: req.tenantId || existing.tenant_id,
+    });
 
     res.json({ ok: true, deleted: existing.name });
   })
@@ -511,7 +532,14 @@ router.post(
       ]
     );
 
-    await logActivity(req, 'update', 'construction_update', updateRecord.id, `Logged construction update for "${proj.name}" (${prevProgress}% -> ${newProgress}%)`);
+    await logActivity({
+      userId: req.user?.id,
+      action: 'update',
+      entityType: 'construction_update',
+      entityId: updateRecord.id,
+      description: `Logged construction update for "${proj.name}" (${prevProgress}% -> ${newProgress}%)`,
+      tenantId: req.tenantId || proj.tenant_id,
+    });
 
     res.json({ ok: true, progress: newProgress, update: updateRecord });
   })
@@ -971,13 +999,14 @@ router.post(
     await query('UPDATE properties SET status = $1 WHERE id = $2', ['reserved', property_id]);
 
     // 3. Log activity
-    await logActivity(
-      req,
-      'create',
-      'unit_reservation',
-      reservation.id,
-      `Reserved Unit ${unit.unit_number || unit.id} in "${proj.name}" for $${effectivePrice}`
-    );
+    await logActivity({
+      userId: req.user?.id,
+      action: 'create',
+      entityType: 'unit_reservation',
+      entityId: reservation.id,
+      description: `Reserved Unit ${unit.unit_number || unit.id} in "${proj.name}" for $${effectivePrice}`,
+      tenantId: req.tenantId || proj.tenant_id,
+    });
 
     res.status(201).json(reservation);
   })
@@ -1052,7 +1081,14 @@ router.put(
       [status, dealId, resId]
     );
 
-    await logActivity(req, 'update', 'unit_reservation', resId, `Updated reservation status to "${status}"`);
+    await logActivity({
+      userId: req.user?.id,
+      action: 'update',
+      entityType: 'unit_reservation',
+      entityId: resId,
+      description: `Updated reservation status to "${status}"`,
+      tenantId: req.tenantId || reservation.tenant_id,
+    });
 
     res.json(updated);
   })

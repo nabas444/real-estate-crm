@@ -3,18 +3,49 @@ import { query } from '../db.js';
 /** Wrap an async route so thrown errors reach the Express error handler. */
 export const asyncHandler = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
-/** Record an entry in the audit/activity log. Never throws. */
-export async function logActivity(userId, action, entityType, entityId, description, meta = null, tenantId = null) {
+/**
+ * Record an entry in the audit/activity log. Never throws.
+ * Supports:
+ *   1. Object signature: logActivity({ userId, action, entityType, entityId, description, meta, tenantId })
+ *   2. Express req signature: logActivity(req, action, entityType, entityId, description, meta, tenantId)
+ *   3. Positional signature: logActivity(userId, action, entityType, entityId, description, meta, tenantId)
+ */
+export async function logActivity(userIdOrObj, action, entityType, entityId, description, meta = null, tenantId = null) {
   try {
+    let uId = userIdOrObj;
+    let act = action;
+    let eType = entityType;
+    let eId = entityId;
+    let desc = description;
+    let m = meta;
     let tid = tenantId;
-    if (!tid && userId) {
-      const u = await query('SELECT tenant_id FROM users WHERE id = $1', [userId]);
+
+    if (userIdOrObj && typeof userIdOrObj === 'object') {
+      if (userIdOrObj.user || userIdOrObj.headers) {
+        // Express req object
+        uId = userIdOrObj.user?.id || null;
+        tid = tid || userIdOrObj.tenantId || userIdOrObj.user?.tenant_id || null;
+      } else {
+        // Options object
+        uId = userIdOrObj.userId !== undefined ? userIdOrObj.userId : (userIdOrObj.user_id !== undefined ? userIdOrObj.user_id : null);
+        act = userIdOrObj.action;
+        eType = userIdOrObj.entityType || userIdOrObj.entity_type || null;
+        eId = userIdOrObj.entityId || userIdOrObj.entity_id || null;
+        desc = userIdOrObj.description || null;
+        m = userIdOrObj.meta !== undefined ? userIdOrObj.meta : null;
+        tid = userIdOrObj.tenantId || userIdOrObj.tenant_id || null;
+      }
+    }
+
+    if (!tid && uId) {
+      const u = await query('SELECT tenant_id FROM users WHERE id = $1', [uId]);
       if (u.rows.length > 0) tid = u.rows[0].tenant_id;
     }
+
     await query(
       `INSERT INTO activities (user_id, action, entity_type, entity_id, description, meta, tenant_id)
        VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-      [userId || null, action, entityType || null, entityId || null, description || null, meta, tid || null]
+      [uId || null, act || null, eType || null, eId || null, desc || null, m, tid || null]
     );
   } catch (err) {
     console.error('Failed to log activity:', err.message);

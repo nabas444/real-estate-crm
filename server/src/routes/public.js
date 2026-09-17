@@ -882,10 +882,12 @@ router.post(
     );
 
     await logActivity({
+      userId: null,
       action: 'review.submitted',
       entityType: 'review',
       entityId: row.id,
       description: `New review submitted by ${reviewer_name} (${numRating}★, pending approval)`,
+      tenantId: null,
     });
 
     res.json({
