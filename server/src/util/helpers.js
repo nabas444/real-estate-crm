@@ -52,12 +52,42 @@ export async function logActivity(userIdOrObj, action, entityType, entityId, des
   }
 }
 
-/** Create a notification for a user. Never throws. */
-export async function notify(userId, type, title, body, link) {
+/**
+ * Create a notification for a user. Supports both typed object and positional signatures.
+ * @param {Object|number} optsOrUserId - Options object or user ID integer
+ * @param {number} [optsOrUserId.userId]
+ * @param {string} [optsOrUserId.type]
+ * @param {string} [optsOrUserId.title]
+ * @param {string} [optsOrUserId.body]
+ * @param {string} [optsOrUserId.link]
+ * @param {number} [optsOrUserId.tenantId]
+ * @param {string} [type]
+ * @param {string} [title]
+ * @param {string} [body]
+ * @param {string} [link]
+ * @param {number} [tenantId]
+ */
+export async function notify(optsOrUserId, type, title, body, link, tenantId) {
   try {
+    let uId = optsOrUserId;
+    let t = type;
+    let tit = title;
+    let b = body;
+    let l = link;
+    let tid = tenantId;
+
+    if (optsOrUserId && typeof optsOrUserId === 'object') {
+      uId = optsOrUserId.userId;
+      t = optsOrUserId.type;
+      tit = optsOrUserId.title;
+      b = optsOrUserId.body;
+      l = optsOrUserId.link;
+      tid = optsOrUserId.tenantId;
+    }
+
     await query(
-      `INSERT INTO notifications (user_id, type, title, body, link) VALUES ($1,$2,$3,$4,$5)`,
-      [userId, type, title, body || null, link || null]
+      `INSERT INTO notifications (user_id, type, title, body, link, tenant_id) VALUES ($1,$2,$3,$4,$5,$6)`,
+      [uId, t || 'info', tit, b || null, l || null, tid || null]
     );
   } catch (err) {
     console.error('Failed to create notification:', err.message);

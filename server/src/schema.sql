@@ -241,6 +241,8 @@ CREATE TABLE transactions (
 );
 CREATE INDEX idx_tx_kind ON transactions(kind);
 CREATE INDEX idx_tx_date ON transactions(date);
+CREATE UNIQUE INDEX idx_transactions_deal_commission ON transactions(deal_id) WHERE category = 'Commission' AND deal_id IS NOT NULL;
+CREATE UNIQUE INDEX idx_transactions_deal_sales_commission ON transactions(deal_id) WHERE category = 'sales_commission' AND deal_id IS NOT NULL;
 
 -- ----------------------------------------------------------------------------
 --  FINANCE — payments
@@ -354,9 +356,12 @@ CREATE TABLE notifications (
   body          TEXT,
   link          TEXT,
   read          BOOLEAN NOT NULL DEFAULT false,
+  tenant_id     INTEGER REFERENCES organizations(id) ON DELETE CASCADE,
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX idx_notifications_user ON notifications(user_id, read);
+CREATE INDEX idx_notifications_tenant ON notifications(tenant_id);
+
 
 -- ----------------------------------------------------------------------------
 --  ACTIVITY / AUDIT LOG

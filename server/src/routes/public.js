@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import config from '../config.js';
-import { one, many, query } from '../db.js';
+import { one, many, query, withTransaction } from '../db.js';
 import { asyncHandler, logActivity } from '../util/helpers.js';
 
 const router = Router();
@@ -193,75 +193,88 @@ router.post(
       return res.status(400).json({ error: 'Please provide either a phone number or an email address' });
     }
 
-    let property = null;
-    let agentId = null;
+    const { lead, property, agentId, tenantId } = await withTransaction(async (dbClient) => {
+      let prop = null;
+      let targetAgentId = null;
+      let targetTenantId = null;
 
-    if (property_id) {
-      property = await one(
-        'SELECT id, title, ref_code, type, listing_type, location, price, agent_id FROM properties WHERE id = $1',
-        [property_id]
-      );
-      if (property) {
-        agentId = property.agent_id;
-        // Increment inquiry counter on property
-        await query('UPDATE properties SET inquiries = inquiries + 1 WHERE id = $1', [property.id]).catch(() => {});
+      if (property_id) {
+        const propRes = await dbClient.query(
+          'SELECT id, title, ref_code, type, listing_type, location, price, agent_id, tenant_id FROM properties WHERE id = $1 FOR UPDATE',
+          [property_id]
+        );
+        prop = propRes.rows[0] || null;
+        if (prop) {
+          targetAgentId = prop.agent_id;
+          targetTenantId = prop.tenant_id;
+          // Increment inquiry counter on property
+          await dbClient.query('UPDATE properties SET inquiries = inquiries + 1 WHERE id = $1', [prop.id]);
+        }
       }
-    }
 
-    // Default to first active agent if unassigned
-    if (!agentId) {
-      const defaultAgent = await one("SELECT id FROM users WHERE role IN ('agent', 'manager') AND active = true LIMIT 1");
-      agentId = defaultAgent?.id || null;
-    }
+      // Default to first active agent if unassigned
+      if (!targetAgentId) {
+        const defaultAgentRes = await dbClient.query("SELECT id, tenant_id FROM users WHERE role IN ('agent', 'manager') AND active = true ORDER BY id ASC LIMIT 1");
+        const defaultAgent = defaultAgentRes.rows[0];
+        targetAgentId = defaultAgent?.id || null;
+        targetTenantId = targetTenantId || defaultAgent?.tenant_id || null;
+      }
 
-    const leadNotes = property
-      ? `Public Portal Inquiry for "${property.title}" (${property.ref_code}):\n${message || 'Interested in scheduling a viewing.'}`
-      : `General Website Inquiry:\n${message || 'Requesting more information.'}`;
+      const leadNotes = prop
+        ? `Public Portal Inquiry for "${prop.title}" (${prop.ref_code}):\n${message || 'Interested in scheduling a viewing.'}`
+        : `General Website Inquiry:\n${message || 'Requesting more information.'}`;
 
-    // Create lead in CRM
-    const lead = await one(
-      `INSERT INTO leads
-        (name, phone, email, source, intent, property_type, preferred_location, budget_max, status, score, assigned_agent_id, notes)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-       RETURNING *`,
-      [
-        name.trim(),
-        phone ? phone.trim() : null,
-        email ? email.trim() : null,
-        'portal',
-        property?.listing_type || intent || 'buy',
-        property?.type || null,
-        property?.location || null,
-        property?.price || null,
-        'new',
-        70, // Higher score for property-specific website leads
-        agentId,
-        leadNotes,
-      ]
-    );
-
-    // Create notification for assigned agent
-    if (agentId) {
-      await query(
-        `INSERT INTO notifications (user_id, title, body, link)
-         VALUES ($1, $2, $3, $4)`,
+      // Create lead in CRM with tenant_id attached
+      const leadRes = await dbClient.query(
+        `INSERT INTO leads
+          (name, phone, email, source, intent, property_type, preferred_location, budget_max, status, score, assigned_agent_id, notes, tenant_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+         RETURNING *`,
         [
-          agentId,
-          `New Portal Lead: ${name}`,
-          property ? `Inquiry on ${property.title}` : 'General inquiry received via NATSTONE HOMES portal',
-          '/leads',
+          name.trim(),
+          phone ? phone.trim() : null,
+          email ? email.trim() : null,
+          'portal',
+          prop?.listing_type || intent || 'buy',
+          prop?.type || null,
+          prop?.location || null,
+          prop?.price || null,
+          'new',
+          70, // Higher score for property-specific website leads
+          targetAgentId,
+          leadNotes,
+          targetTenantId,
         ]
-      ).catch(() => {});
-    }
+      );
+      const newLead = leadRes.rows[0];
+
+      // Create notification for assigned agent
+      if (targetAgentId) {
+        await dbClient.query(
+          `INSERT INTO notifications (user_id, title, body, link, tenant_id)
+           VALUES ($1, $2, $3, $4, $5)`,
+          [
+            targetAgentId,
+            `New Portal Lead: ${name}`,
+            prop ? `Inquiry on ${prop.title}` : 'General inquiry received via NATSTONE HOMES portal',
+            '/leads',
+            targetTenantId
+          ]
+        );
+      }
+
+      return { lead: newLead, property: prop, agentId: targetAgentId, tenantId: targetTenantId };
+    });
 
     // Log in CRM activity history
-    await logActivity(
-      agentId || 1,
-      'create',
-      'lead',
-      lead.id,
-      `New public website inquiry from ${name}${property ? ` regarding ${property.title}` : ''}`
-    ).catch(() => {});
+    await logActivity({
+      userId: agentId || 1,
+      action: 'create',
+      entityType: 'lead',
+      entityId: lead.id,
+      description: `New public website inquiry from ${name}${property ? ` regarding ${property.title}` : ''}`,
+      tenantId
+    });
 
     res.status(201).json({
       ok: true,
@@ -1268,94 +1281,109 @@ router.post(
       return res.status(400).json({ error: 'Name and primary email are required' });
     }
 
-    // Plan validation & selection
-    let targetPlan = null;
-    if (plan_id) {
-      targetPlan = await one('SELECT * FROM plans WHERE id = $1 AND is_active = true', [plan_id]);
-    } else if (plan_code) {
-      targetPlan = await one('SELECT * FROM plans WHERE code = $1 AND is_active = true', [plan_code]);
-    }
+    const applyResult = await withTransaction(async (dbClient) => {
+      // Plan validation & selection
+      let targetPlan = null;
+      if (plan_id) {
+        const planRes = await dbClient.query('SELECT * FROM plans WHERE id = $1 AND is_active = true', [plan_id]);
+        targetPlan = planRes.rows[0];
+      } else if (plan_code) {
+        const planRes = await dbClient.query('SELECT * FROM plans WHERE code = $1 AND is_active = true', [plan_code]);
+        targetPlan = planRes.rows[0];
+      }
 
-    if (targetPlan) {
-      if (validAccountType === 'individual' && targetPlan.audience === 'agency') {
-        return res.status(400).json({ error: 'Individual accounts cannot select an agency-tier plan.' });
-      }
-      if (validAccountType === 'agency' && targetPlan.audience === 'individual') {
-        return res.status(400).json({ error: 'Agency accounts cannot select a solo agent plan.' });
-      }
-    } else {
-      if (validAccountType === 'individual') {
-        targetPlan = await one("SELECT * FROM plans WHERE code = 'solo' AND is_active = true");
+      if (targetPlan) {
+        if (validAccountType === 'individual' && targetPlan.audience === 'agency') {
+          return { error: 'Individual accounts cannot select an agency-tier plan.', status: 400 };
+        }
+        if (validAccountType === 'agency' && targetPlan.audience === 'individual') {
+          return { error: 'Agency accounts cannot select a solo agent plan.', status: 400 };
+        }
       } else {
-        targetPlan = await one("SELECT * FROM plans WHERE code = 'starter' AND is_active = true")
-                  || await one("SELECT * FROM plans WHERE code = 'professional' AND is_active = true");
+        if (validAccountType === 'individual') {
+          const defaultPlan = await dbClient.query("SELECT * FROM plans WHERE code = 'solo' AND is_active = true");
+          targetPlan = defaultPlan.rows[0];
+        } else {
+          const starterPlan = await dbClient.query("SELECT * FROM plans WHERE code = 'starter' AND is_active = true");
+          const profPlan = await dbClient.query("SELECT * FROM plans WHERE code = 'professional' AND is_active = true");
+          targetPlan = starterPlan.rows[0] || profPlan.rows[0];
+        }
       }
-    }
 
-    const baseSlug = orgName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
-    const countExisting = await one('SELECT COUNT(*)::int AS count FROM organizations WHERE slug LIKE $1', [`${baseSlug}%`]);
-    const slug = countExisting?.count > 0 ? `${baseSlug}-${countExisting.count + 1}` : baseSlug;
+      const baseSlug = orgName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+      const countExisting = await dbClient.query('SELECT COUNT(*)::int AS count FROM organizations WHERE slug LIKE $1', [`${baseSlug}%`]);
+      const existingCount = countExisting.rows[0]?.count || 0;
+      const slug = existingCount > 0 ? `${baseSlug}-${existingCount + 1}` : baseSlug;
 
-    const existingEmail = await one('SELECT id FROM users WHERE lower(email) = lower($1)', [contactEmail]);
-    if (existingEmail) {
-      return res.status(409).json({ error: 'A user account with this email address is already registered.' });
-    }
+      const existingEmail = await dbClient.query('SELECT id FROM users WHERE lower(email) = lower($1)', [contactEmail]);
+      if (existingEmail.rows.length > 0) {
+        return { error: 'A user account with this email address is already registered.', status: 409 };
+      }
 
-    // Insert organization with status 'prospect' and specified account_type
-    const maxUsers = targetPlan?.max_users || (validAccountType === 'individual' ? 1 : 5);
-    const maxProps = targetPlan?.max_properties || 50;
+      // Insert organization with status 'prospect' and specified account_type
+      const maxUsers = targetPlan?.max_users || (validAccountType === 'individual' ? 1 : 5);
+      const maxProps = targetPlan?.max_properties || 50;
 
-    const org = await one(
-      `INSERT INTO organizations (
-        name, slug, email, phone, city, address, website, notes, status, billing_model,
-        account_type, max_users, max_properties
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'prospect', 'subscription', $9, $10, $11)
-      RETURNING *`,
-      [
-        orgName, slug, contactEmail, phone?.trim() || null, city?.trim() || null,
-        address?.trim() || null, website?.trim() || null,
-        notes ? `Application notes: ${notes}` : `Self-service ${validAccountType} registration application`,
-        validAccountType, maxUsers, maxProps
-      ]
-    );
-
-    // If initial admin password provided, create initial user account (inactive until approval)
-    if (admin_password) {
-      const hash = await bcrypt.hash(admin_password, 10);
-      await query(
-        `INSERT INTO users (
-          name, email, password_hash, role, title, tenant_id, active, permissions
-        ) VALUES ($1, $2, $3, 'admin', $4, $5, false, $6)`,
+      const orgRes = await dbClient.query(
+        `INSERT INTO organizations (
+          name, slug, email, phone, city, address, website, notes, status, billing_model,
+          account_type, max_users, max_properties
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'prospect', 'subscription', $9, $10, $11)
+        RETURNING *`,
         [
-          admin_name || `${orgName} Admin`,
-          contactEmail,
-          hash,
-          validAccountType === 'individual' ? 'Solo Real Estate Agent' : 'Agency Principal / Applicant',
-          org.id,
-          ['*']
+          orgName, slug, contactEmail, phone?.trim() || null, city?.trim() || null,
+          address?.trim() || null, website?.trim() || null,
+          notes ? `Application notes: ${notes}` : `Self-service ${validAccountType} registration application`,
+          validAccountType, maxUsers, maxProps
         ]
       );
+      const org = orgRes.rows[0];
+
+      // If initial admin password provided, create initial user account (inactive until approval)
+      if (admin_password) {
+        const hash = await bcrypt.hash(admin_password, 10);
+        await dbClient.query(
+          `INSERT INTO users (
+            name, email, password_hash, role, title, tenant_id, active, permissions
+          ) VALUES ($1, $2, $3, 'admin', $4, $5, false, $6)`,
+          [
+            admin_name || `${orgName} Admin`,
+            contactEmail,
+            hash,
+            validAccountType === 'individual' ? 'Solo Real Estate Agent' : 'Agency Principal / Applicant',
+            org.id,
+            ['*']
+          ]
+        );
+      }
+
+      // Attach initial subscription
+      if (targetPlan) {
+        await dbClient.query(
+          `INSERT INTO tenant_subscriptions (
+            tenant_id, plan_id, status, billing_cycle, current_period_start, current_period_end
+          ) VALUES ($1, $2, 'trial', 'monthly', now(), now() + interval '14 days')`,
+          [org.id, targetPlan.id]
+        );
+      }
+
+      return { org, targetPlan };
+    });
+
+    if (applyResult.error) {
+      return res.status(applyResult.status).json({ error: applyResult.error });
     }
 
-    // Attach initial subscription
-    if (targetPlan) {
-      await query(
-        `INSERT INTO tenant_subscriptions (
-          tenant_id, plan_id, status, billing_cycle, current_period_start, current_period_end
-        ) VALUES ($1, $2, 'trial', 'monthly', now(), now() + interval '14 days')`,
-        [org.id, targetPlan.id]
-      );
-    }
+    const { org, targetPlan } = applyResult;
 
-    await logActivity(
-      null,
-      'agency.applied',
-      'organization',
-      org.id,
-      `New ${validAccountType} application received from "${org.name}" (${contactEmail})`,
-      null,
-      org.id
-    );
+    await logActivity({
+      userId: null,
+      action: 'agency.applied',
+      entityType: 'organization',
+      entityId: org.id,
+      description: `New ${validAccountType} application received from "${org.name}" (${contactEmail})`,
+      tenantId: org.id
+    });
 
     res.status(201).json({
       ok: true,

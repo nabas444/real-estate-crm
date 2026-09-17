@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { one, many, query } from '../db.js';
+import { one, many, query, withTransaction } from '../db.js';
 import { authRequired, requireRole } from '../middleware/auth.js';
 import { asyncHandler, logActivity, buildUpdate } from '../util/helpers.js';
 
@@ -20,7 +20,7 @@ const DEAL_SELECT = `
 router.get(
   '/',
   asyncHandler(async (req, res) => {
-    const { stage, agent_id, q } = req.query;
+    const { stage, agent_id } = req.query;
     const conds = [];
     const vals = [];
     if (req.tenantId) {
@@ -30,35 +30,32 @@ router.get(
       vals.push(req.query.tenant_id);
       conds.push(`d.tenant_id = $${vals.length}`);
     }
-    if (stage) { vals.push(stage); conds.push(`d.stage = $${vals.length}`); }
-    if (agent_id) { vals.push(agent_id); conds.push(`d.agent_id = $${vals.length}`); }
-    if (q) { vals.push(`%${q}%`); conds.push(`d.title ILIKE $${vals.length}`); }
+    if (stage) {
+      vals.push(stage);
+      conds.push(`d.stage = $${vals.length}`);
+    }
+    if (agent_id) {
+      vals.push(agent_id);
+      conds.push(`d.agent_id = $${vals.length}`);
+    }
     const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
     const items = await many(`${DEAL_SELECT} ${where} ORDER BY d.created_at DESC`, vals);
-    res.json({ items });
-  })
-);
 
-// GET /api/deals/pipeline — grouped by stage w/ totals
-router.get(
-  '/pipeline',
-  asyncHandler(async (req, res) => {
-    const vals = [];
-    let where = '';
-    if (req.tenantId) {
-      vals.push(req.tenantId);
-      where = 'WHERE d.tenant_id = $1';
-    }
-    const rows = await many(`${DEAL_SELECT} ${where} ORDER BY d.updated_at DESC`, vals);
+    // Summary counts per stage for the kanban header
+    const tenantFilter = req.tenantId ? `WHERE tenant_id = ${req.tenantId}` : (req.isSuperAdmin && req.query.tenant_id ? `WHERE tenant_id = ${parseInt(req.query.tenant_id, 10)}` : '');
+    const counts = await many(
+      `SELECT stage, COUNT(*)::int AS count, COALESCE(SUM(value), 0)::numeric AS value
+       FROM deals ${tenantFilter} GROUP BY stage`
+    );
     const pipeline = {};
-    for (const s of STAGES) pipeline[s] = { items: [], count: 0, value: 0 };
-    for (const r of rows) {
-      const bucket = pipeline[r.stage] || (pipeline[r.stage] = { items: [], count: 0, value: 0 });
-      bucket.items.push(r);
-      bucket.count += 1;
-      bucket.value += Number(r.value || 0);
+    for (const s of STAGES) {
+      pipeline[s] = { count: 0, value: 0 };
     }
-    res.json(pipeline);
+    for (const c of counts) {
+      pipeline[c.stage] = { count: c.count, value: Number(c.value) };
+    }
+
+    res.json({ items, pipeline });
   })
 );
 
@@ -87,16 +84,39 @@ router.post(
     const b = req.body;
     if (!b.title) return res.status(400).json({ error: 'Title is required' });
     const tenantId = req.tenantId || b.tenant_id;
-    const deal = await one(
-      `INSERT INTO deals (title,client_id,property_id,agent_id,stage,value,commission,expected_close,payment_status,notes,tenant_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
-      [
-        b.title, b.client_id || null, b.property_id || null, b.agent_id || (req.user.role === 'agent' ? req.user.id : null),
-        b.stage || 'new', b.value || 0, b.commission || 0, b.expected_close || null, b.payment_status || 'pending', b.notes,
-        tenantId
-      ]
-    );
-    await logActivity(req.user.id, 'create', 'deal', deal.id, `${req.user.name} created deal ${deal.title}`, null, tenantId);
+    const stage = b.stage || 'new';
+
+    const deal = await withTransaction(async (client) => {
+      const result = await client.query(
+        `INSERT INTO deals (title,client_id,property_id,agent_id,stage,value,commission,expected_close,payment_status,notes,tenant_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
+        [
+          b.title, b.client_id || null, b.property_id || null, b.agent_id || (req.user.role === 'agent' ? req.user.id : null),
+          stage, b.value || 0, b.commission || 0, b.expected_close || null, b.payment_status || 'pending', b.notes,
+          tenantId
+        ]
+      );
+      const newDeal = result.rows[0];
+
+      if (stage === 'closed_won' && Number(newDeal.commission) > 0) {
+        await client.query(
+          `INSERT INTO transactions (kind, category, amount, description, deal_id, property_id, agent_id, created_by, tenant_id)
+           VALUES ('income','Commission',$1,$2,$3,$4,$5,$6,$7)
+           ON CONFLICT (deal_id) WHERE category = 'Commission' AND deal_id IS NOT NULL DO NOTHING`,
+          [newDeal.commission, `Commission — ${newDeal.title}`, newDeal.id, newDeal.property_id, newDeal.agent_id, req.user.id, tenantId]
+        );
+      }
+      return newDeal;
+    });
+
+    await logActivity({
+      userId: req.user.id,
+      action: 'create',
+      entityType: 'deal',
+      entityId: deal.id,
+      description: `${req.user.name} created deal ${deal.title}`,
+      tenantId
+    });
     res.status(201).json(deal);
   })
 );
@@ -107,15 +127,49 @@ router.put(
   asyncHandler(async (req, res) => {
     const { clause, values, nextIndex } = buildUpdate(req.body, UPDATABLE);
     if (!clause) return res.status(400).json({ error: 'No fields to update' });
-    values.push(req.params.id);
-    let tenantScope = '';
-    if (req.tenantId) {
-      values.push(req.tenantId);
-      tenantScope = `AND tenant_id = $${nextIndex + 1}`;
-    }
-    const deal = await one(`UPDATE deals SET ${clause} WHERE id = $${nextIndex} ${tenantScope} RETURNING *`, values);
+
+    const deal = await withTransaction(async (client) => {
+      const lockVals = [req.params.id];
+      let tenantScope = '';
+      if (req.tenantId) {
+        lockVals.push(req.tenantId);
+        tenantScope = 'AND tenant_id = $2';
+      }
+      const existingRes = await client.query(`SELECT * FROM deals WHERE id = $1 ${tenantScope} FOR UPDATE`, lockVals);
+      if (!existingRes.rows[0]) return null;
+
+      const updateVals = [...values, req.params.id];
+      let updateScope = '';
+      if (req.tenantId) {
+        updateVals.push(req.tenantId);
+        updateScope = `AND tenant_id = $${nextIndex + 1}`;
+      }
+      const updateRes = await client.query(
+        `UPDATE deals SET ${clause}, updated_at = now() WHERE id = $${nextIndex} ${updateScope} RETURNING *`,
+        updateVals
+      );
+      const updatedDeal = updateRes.rows[0];
+
+      if (updatedDeal.stage === 'closed_won' && Number(updatedDeal.commission) > 0) {
+        await client.query(
+          `INSERT INTO transactions (kind, category, amount, description, deal_id, property_id, agent_id, created_by, tenant_id)
+           VALUES ('income','Commission',$1,$2,$3,$4,$5,$6,$7)
+           ON CONFLICT (deal_id) WHERE category = 'Commission' AND deal_id IS NOT NULL DO NOTHING`,
+          [updatedDeal.commission, `Commission — ${updatedDeal.title}`, updatedDeal.id, updatedDeal.property_id, updatedDeal.agent_id, req.user.id, updatedDeal.tenant_id]
+        );
+      }
+      return updatedDeal;
+    });
+
     if (!deal) return res.status(404).json({ error: 'Deal not found' });
-    await logActivity(req.user.id, 'update', 'deal', deal.id, `${req.user.name} updated deal ${deal.title}`, null, deal.tenant_id);
+    await logActivity({
+      userId: req.user.id,
+      action: 'update',
+      entityType: 'deal',
+      entityId: deal.id,
+      description: `${req.user.name} updated deal ${deal.title}`,
+      tenantId: deal.tenant_id
+    });
     res.json(deal);
   })
 );
@@ -126,30 +180,51 @@ router.patch(
   asyncHandler(async (req, res) => {
     const { stage } = req.body;
     if (!STAGES.includes(stage)) return res.status(400).json({ error: 'Invalid stage' });
-    const vals = [stage, req.params.id];
-    let tenantScope = '';
-    if (req.tenantId) {
-      vals.push(req.tenantId);
-      tenantScope = 'AND tenant_id = $3';
-    }
-    const deal = await one(`UPDATE deals SET stage = $1 WHERE id = $2 ${tenantScope} RETURNING *`, vals);
-    if (!deal) return res.status(404).json({ error: 'Deal not found' });
 
-    // When a deal is won, record the commission as income (once).
-    if (stage === 'closed_won' && Number(deal.commission) > 0) {
-      const existing = await one(
-        `SELECT 1 FROM transactions WHERE deal_id = $1 AND category = 'Commission'`,
-        [deal.id]
+    const deal = await withTransaction(async (client) => {
+      // 1. Row-level lock to eliminate concurrency race condition (TOCTOU)
+      const lockVals = [req.params.id];
+      let tenantScope = '';
+      if (req.tenantId) {
+        lockVals.push(req.tenantId);
+        tenantScope = 'AND tenant_id = $2';
+      }
+      const existingRes = await client.query(
+        `SELECT * FROM deals WHERE id = $1 ${tenantScope} FOR UPDATE`,
+        lockVals
       );
-      if (!existing) {
-        await query(
+      const existing = existingRes.rows[0];
+      if (!existing) return null;
+
+      // 2. Atomic stage update
+      const updateRes = await client.query(
+        `UPDATE deals SET stage = $1, updated_at = now() WHERE id = $2 RETURNING *`,
+        [stage, existing.id]
+      );
+      const updatedDeal = updateRes.rows[0];
+
+      // 3. When a deal is won, record the commission as income atomically (with conflict protection)
+      if (stage === 'closed_won' && Number(updatedDeal.commission) > 0) {
+        await client.query(
           `INSERT INTO transactions (kind, category, amount, description, deal_id, property_id, agent_id, created_by, tenant_id)
-           VALUES ('income','Commission',$1,$2,$3,$4,$5,$6,$7)`,
-          [deal.commission, `Commission — ${deal.title}`, deal.id, deal.property_id, deal.agent_id, req.user.id, deal.tenant_id]
+           VALUES ('income','Commission',$1,$2,$3,$4,$5,$6,$7)
+           ON CONFLICT (deal_id) WHERE category = 'Commission' AND deal_id IS NOT NULL DO NOTHING`,
+          [updatedDeal.commission, `Commission — ${updatedDeal.title}`, updatedDeal.id, updatedDeal.property_id, updatedDeal.agent_id, req.user.id, updatedDeal.tenant_id]
         );
       }
-    }
-    await logActivity(req.user.id, 'update', 'deal', deal.id, `${req.user.name} moved deal ${deal.title} to ${stage}`, null, deal.tenant_id);
+
+      return updatedDeal;
+    });
+
+    if (!deal) return res.status(404).json({ error: 'Deal not found' });
+    await logActivity({
+      userId: req.user.id,
+      action: 'update',
+      entityType: 'deal',
+      entityId: deal.id,
+      description: `${req.user.name} moved deal ${deal.title} to ${stage}`,
+      tenantId: deal.tenant_id
+    });
     res.json(deal);
   })
 );

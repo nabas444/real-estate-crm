@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
-import { one, many, query, pool } from '../db.js';
+import { one, many, query, pool, withTransaction } from '../db.js';
 import { authRequired, requireSuperAdmin } from '../middleware/auth.js';
 import { asyncHandler, logActivity, buildUpdate } from '../util/helpers.js';
 
@@ -606,42 +606,50 @@ router.get(
 router.post(
   '/organizations/:id/approve',
   asyncHandler(async (req, res) => {
-    const org = await one('SELECT * FROM organizations WHERE id = $1', [req.params.id]);
-    if (!org) return res.status(404).json({ error: 'Organization not found' });
+    const updated = await withTransaction(async (client) => {
+      // Row lock to prevent concurrent approval calls
+      const orgRes = await client.query('SELECT * FROM organizations WHERE id = $1 FOR UPDATE', [req.params.id]);
+      const org = orgRes.rows[0];
+      if (!org) return null;
 
-    // Update status to active
-    const updated = await one(
-      `UPDATE organizations
-       SET status = 'active', updated_at = now()
-       WHERE id = $1
-       RETURNING *`,
-      [req.params.id]
-    );
-
-    // Ensure subscription exists
-    const sub = await one('SELECT id FROM tenant_subscriptions WHERE tenant_id = $1', [org.id]);
-    if (!sub) {
-      await query(
-        `INSERT INTO tenant_subscriptions (tenant_id, plan_id, status, billing_cycle, current_period_start, current_period_end)
-         VALUES ($1, 2, 'trial', 'monthly', now(), now() + INTERVAL '30 days')`,
-        [org.id]
+      // Update status to active
+      const updateRes = await client.query(
+        `UPDATE organizations
+         SET status = 'active', updated_at = now()
+         WHERE id = $1
+         RETURNING *`,
+        [req.params.id]
       );
-    }
+      const activeOrg = updateRes.rows[0];
 
-    // Activate admin user if any
-    await query('UPDATE users SET active = true WHERE tenant_id = $1', [org.id]);
+      // Ensure subscription exists
+      const subRes = await client.query('SELECT id FROM tenant_subscriptions WHERE tenant_id = $1', [org.id]);
+      if (subRes.rows.length === 0) {
+        await client.query(
+          `INSERT INTO tenant_subscriptions (tenant_id, plan_id, status, billing_cycle, current_period_start, current_period_end)
+           VALUES ($1, 2, 'trial', 'monthly', now(), now() + INTERVAL '30 days')`,
+          [org.id]
+        );
+      }
 
-    await logActivity(
-      req.user.id,
-      'update',
-      'organization',
-      org.id,
-      `Super Admin approved agency application for "${org.name}"`,
-      null,
-      org.id
-    );
+      // Activate admin user if any
+      await client.query('UPDATE users SET active = true WHERE tenant_id = $1', [org.id]);
 
-    res.json({ ok: true, message: `Agency "${org.name}" has been approved and activated!`, organization: updated });
+      return activeOrg;
+    });
+
+    if (!updated) return res.status(404).json({ error: 'Organization not found' });
+
+    await logActivity({
+      userId: req.user.id,
+      action: 'update',
+      entityType: 'organization',
+      entityId: updated.id,
+      description: `Super Admin approved agency application for "${updated.name}"`,
+      tenantId: updated.id
+    });
+
+    res.json({ ok: true, message: `Agency "${updated.name}" has been approved and activated!`, organization: updated });
   })
 );
 

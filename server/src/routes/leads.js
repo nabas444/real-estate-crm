@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { one, many, query } from '../db.js';
+import { one, many, query, withTransaction } from '../db.js';
 import { authRequired } from '../middleware/auth.js';
 import { asyncHandler, logActivity, notify, buildUpdate } from '../util/helpers.js';
 
@@ -192,8 +192,24 @@ router.post(
         tenantId
       ]
     );
-    await logActivity(req.user.id, 'create', 'lead', lead.id, `${req.user.name} added lead ${lead.name}`, null, tenantId);
-    if (agentId && agentId !== req.user.id) notify(agentId, 'lead', 'New lead assigned', `${lead.name} was assigned to you`, '/leads');
+    await logActivity({
+      userId: req.user.id,
+      action: 'create',
+      entityType: 'lead',
+      entityId: lead.id,
+      description: `${req.user.name} added lead ${lead.name}`,
+      tenantId
+    });
+    if (agentId && agentId !== req.user.id) {
+      notify({
+        userId: agentId,
+        type: 'lead',
+        title: 'New lead assigned',
+        body: `${lead.name} was assigned to you`,
+        link: '/leads',
+        tenantId
+      });
+    }
     res.status(201).json(lead);
   })
 );
@@ -240,22 +256,46 @@ router.patch(
 router.post(
   '/:id/convert',
   asyncHandler(async (req, res) => {
-    const leadConds = ['id = $1'];
-    const leadVals = [req.params.id];
-    if (req.tenantId) {
-      leadVals.push(req.tenantId);
-      leadConds.push('tenant_id = $2');
+    const result = await withTransaction(async (client) => {
+      const leadConds = ['id = $1'];
+      const leadVals = [req.params.id];
+      if (req.tenantId) {
+        leadVals.push(req.tenantId);
+        leadConds.push('tenant_id = $2');
+      }
+      // Row lock to prevent double-conversion race conditions
+      const leadRes = await client.query(
+        `SELECT * FROM leads WHERE ${leadConds.join(' AND ')} FOR UPDATE`,
+        leadVals
+      );
+      const lead = leadRes.rows[0];
+      if (!lead) return { status: 404, error: 'Lead not found' };
+      if (lead.status === 'converted') {
+        return { status: 400, error: 'Lead has already been converted to a client' };
+      }
+
+      const clientRes = await client.query(
+        `INSERT INTO clients (name, type, phone, email, notes, assigned_agent_id, tenant_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+        [lead.name, lead.intent === 'rent' ? 'tenant' : 'buyer', lead.phone, lead.email, lead.notes, lead.assigned_agent_id, lead.tenant_id]
+      );
+      await client.query(`UPDATE leads SET status = 'converted', updated_at = now() WHERE id = $1`, [lead.id]);
+      return { client: clientRes.rows[0], lead };
+    });
+
+    if (result.error) {
+      return res.status(result.status).json({ error: result.error });
     }
-    const lead = await one(`SELECT * FROM leads WHERE ${leadConds.join(' AND ')}`, leadVals);
-    if (!lead) return res.status(404).json({ error: 'Lead not found' });
-    const client = await one(
-      `INSERT INTO clients (name, type, phone, email, notes, assigned_agent_id, tenant_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
-      [lead.name, lead.intent === 'rent' ? 'tenant' : 'buyer', lead.phone, lead.email, lead.notes, lead.assigned_agent_id, lead.tenant_id]
-    );
-    await query(`UPDATE leads SET status = 'converted' WHERE id = $1`, [lead.id]);
-    await logActivity(req.user.id, 'convert', 'lead', lead.id, `${req.user.name} converted lead ${lead.name} to a client`, null, lead.tenant_id);
-    res.status(201).json({ client });
+
+    await logActivity({
+      userId: req.user.id,
+      action: 'convert',
+      entityType: 'lead',
+      entityId: result.lead.id,
+      description: `${req.user.name} converted lead ${result.lead.name} to a client`,
+      tenantId: result.lead.tenant_id
+    });
+    res.status(201).json({ client: result.client });
   })
 );
 

@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { one, many, query } from '../db.js';
+import { one, many, query, withTransaction } from '../db.js';
 import { authRequired, requireRole } from '../middleware/auth.js';
 import { asyncHandler, logActivity, buildUpdate } from '../util/helpers.js';
 
@@ -958,45 +958,59 @@ router.post(
       notes
     } = req.body;
 
-    const proj = await one('SELECT * FROM development_projects WHERE id = $1', [id]);
-    if (!proj) return res.status(404).json({ error: 'Project not found' });
+    const reservationResult = await withTransaction(async (client) => {
+      const projRes = await client.query('SELECT * FROM development_projects WHERE id = $1', [id]);
+      const proj = projRes.rows[0];
+      if (!proj) return { error: 'Project not found', status: 404 };
 
-    const unit = await one('SELECT * FROM properties WHERE id = $1 AND project_id = $2', [property_id, id]);
-    if (!unit) return res.status(404).json({ error: 'Unit not found in this project' });
-    if (unit.status !== 'available') {
-      return res.status(400).json({ error: `Unit is not available for reservation (current status: ${unit.status})` });
+      // Row lock unit to prevent concurrent double reservations
+      const unitRes = await client.query('SELECT * FROM properties WHERE id = $1 AND project_id = $2 FOR UPDATE', [property_id, id]);
+      const unit = unitRes.rows[0];
+      if (!unit) return { error: 'Unit not found in this project', status: 404 };
+      if (unit.status !== 'available') {
+        return { error: `Unit is not available for reservation (current status: ${unit.status})`, status: 400 };
+      }
+
+      const effectivePrice = agreed_price ? parseFloat(agreed_price) : parseFloat(unit.price);
+
+      // 1. Create reservation record
+      const resResult = await client.query(
+        `INSERT INTO unit_reservations (
+          tenant_id, project_id, property_id, client_id, lead_id, agent_id,
+          payment_plan_id, agreed_price, reservation_fee, status,
+          reservation_date, expires_at, notes
+        ) VALUES (
+          $1, $2, $3, $4, $5, $6,
+          $7, $8, $9, 'reserved',
+          CURRENT_DATE, CURRENT_DATE + ($10 || ' days')::interval, $11
+        ) RETURNING *`,
+        [
+          proj.tenant_id,
+          id,
+          property_id,
+          client_id || null,
+          lead_id || null,
+          agent_id || req.user.id,
+          payment_plan_id || null,
+          effectivePrice,
+          parseFloat(reservation_fee) || 0,
+          String(expires_in_days || 14),
+          notes || 'Direct reservation through development portal'
+        ]
+      );
+      const newReservation = resResult.rows[0];
+
+      // 2. Mark unit as RESERVED in properties table
+      await client.query('UPDATE properties SET status = $1 WHERE id = $2', ['reserved', property_id]);
+
+      return { reservation: newReservation, unit, proj, effectivePrice };
+    });
+
+    if (reservationResult.error) {
+      return res.status(reservationResult.status).json({ error: reservationResult.error });
     }
 
-    const effectivePrice = agreed_price ? parseFloat(agreed_price) : parseFloat(unit.price);
-
-    // 1. Create reservation record
-    const reservation = await one(
-      `INSERT INTO unit_reservations (
-        tenant_id, project_id, property_id, client_id, lead_id, agent_id,
-        payment_plan_id, agreed_price, reservation_fee, status,
-        reservation_date, expires_at, notes
-      ) VALUES (
-        $1, $2, $3, $4, $5, $6,
-        $7, $8, $9, 'reserved',
-        CURRENT_DATE, CURRENT_DATE + ($10 || ' days')::interval, $11
-      ) RETURNING *`,
-      [
-        proj.tenant_id,
-        id,
-        property_id,
-        client_id || null,
-        lead_id || null,
-        agent_id || req.user.id,
-        payment_plan_id || null,
-        effectivePrice,
-        parseFloat(reservation_fee) || 0,
-        String(expires_in_days || 14),
-        notes || 'Direct reservation through development portal'
-      ]
-    );
-
-    // 2. Mark unit as RESERVED in properties table
-    await query('UPDATE properties SET status = $1 WHERE id = $2', ['reserved', property_id]);
+    const { reservation, unit, proj, effectivePrice } = reservationResult;
 
     // 3. Log activity
     await logActivity({
@@ -1019,67 +1033,82 @@ router.put(
     const { id, resId } = req.params;
     const { status, convert_to_deal = false } = req.body;
 
-    const reservation = await one('SELECT * FROM unit_reservations WHERE id = $1 AND project_id = $2', [resId, id]);
-    if (!reservation) return res.status(404).json({ error: 'Reservation not found' });
+    const transitionResult = await withTransaction(async (client) => {
+      // Row lock reservation to prevent concurrent status updates
+      const resQuery = await client.query('SELECT * FROM unit_reservations WHERE id = $1 AND project_id = $2 FOR UPDATE', [resId, id]);
+      const reservation = resQuery.rows[0];
+      if (!reservation) return { error: 'Reservation not found', status: 404 };
 
-    let dealId = reservation.deal_id;
+      let dealId = reservation.deal_id;
 
-    if (status === 'sold' || convert_to_deal) {
-      // 1. Mark unit as SOLD in properties
-      await query('UPDATE properties SET status = $1 WHERE id = $2', ['sold', reservation.property_id]);
+      if (status === 'sold' || convert_to_deal) {
+        // 1. Mark unit as SOLD in properties
+        await client.query('UPDATE properties SET status = $1 WHERE id = $2', ['sold', reservation.property_id]);
 
-      // 2. Create Deal if not already created
-      if (!dealId) {
-        const unit = await one('SELECT * FROM properties WHERE id = $1', [reservation.property_id]);
-        const proj = await one('SELECT * FROM development_projects WHERE id = $1', [id]);
-        const deal = await one(
-          `INSERT INTO deals (
-            tenant_id, title, client_id, property_id, project_id, unit_reservation_id,
-            agent_id, stage, value, commission, payment_status, notes
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'closed_won', $8, $9, 'paid', $10) RETURNING id`,
-          [
-            reservation.tenant_id,
-            `Sale: ${proj?.name || 'Project'} - Unit ${unit?.unit_number || unit?.id}`,
-            reservation.client_id,
-            reservation.property_id,
-            id,
-            resId,
-            reservation.agent_id || req.user.id,
-            reservation.agreed_price,
-            reservation.agreed_price * 0.03, // standard 3% commission
-            'Off-plan sale converted from reservation.'
-          ]
-        );
-        dealId = deal.id;
+        // 2. Create Deal if not already created
+        if (!dealId) {
+          const unitRes = await client.query('SELECT * FROM properties WHERE id = $1', [reservation.property_id]);
+          const projRes = await client.query('SELECT * FROM development_projects WHERE id = $1', [id]);
+          const unit = unitRes.rows[0];
+          const proj = projRes.rows[0];
 
-        // 3. Record transaction for revenue
-        await query(
-          `INSERT INTO transactions (
-            tenant_id, kind, category, amount, date, description, deal_id, property_id, project_id, agent_id, created_by
-          ) VALUES ($1, 'income', 'sales_commission', $2, CURRENT_DATE, $3, $4, $5, $6, $7, $8)`,
-          [
-            reservation.tenant_id,
-            reservation.agreed_price * 0.03,
-            `Commission for Off-Plan Unit ${unit?.unit_number} (${proj?.name})`,
-            dealId,
-            reservation.property_id,
-            id,
-            reservation.agent_id || req.user.id,
-            req.user.id
-          ]
-        );
+          const dealRes = await client.query(
+            `INSERT INTO deals (
+              tenant_id, title, client_id, property_id, project_id, unit_reservation_id,
+              agent_id, stage, value, commission, payment_status, notes
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'closed_won', $8, $9, 'paid', $10) RETURNING id`,
+            [
+              reservation.tenant_id,
+              `Sale: ${proj?.name || 'Project'} - Unit ${unit?.unit_number || unit?.id}`,
+              reservation.client_id,
+              reservation.property_id,
+              id,
+              resId,
+              reservation.agent_id || req.user.id,
+              reservation.agreed_price,
+              reservation.agreed_price * 0.03, // standard 3% commission
+              'Off-plan sale converted from reservation.'
+            ]
+          );
+          dealId = dealRes.rows[0].id;
+
+          // 3. Record transaction for revenue
+          await client.query(
+            `INSERT INTO transactions (
+              tenant_id, kind, category, amount, date, description, deal_id, property_id, project_id, agent_id, created_by
+            ) VALUES ($1, 'income', 'sales_commission', $2, CURRENT_DATE, $3, $4, $5, $6, $7, $8)
+             ON CONFLICT (deal_id) WHERE category = 'sales_commission' AND deal_id IS NOT NULL DO NOTHING`,
+            [
+              reservation.tenant_id,
+              reservation.agreed_price * 0.03,
+              `Commission for Off-Plan Unit ${unit?.unit_number} (${proj?.name})`,
+              dealId,
+              reservation.property_id,
+              id,
+              reservation.agent_id || req.user.id,
+              req.user.id
+            ]
+          );
+        }
+      } else if (status === 'cancelled' || status === 'expired') {
+        // Return unit to AVAILABLE status
+        await client.query('UPDATE properties SET status = $1 WHERE id = $2', ['available', reservation.property_id]);
       }
-    } else if (status === 'cancelled' || status === 'expired') {
-      // Return unit to AVAILABLE status
-      await query('UPDATE properties SET status = $1 WHERE id = $2', ['available', reservation.property_id]);
+
+      const updateRes = await client.query(
+        `UPDATE unit_reservations 
+         SET status = $1, deal_id = $2, updated_at = now()
+         WHERE id = $3 RETURNING *`,
+        [status, dealId, resId]
+      );
+      return { updated: updateRes.rows[0], reservation };
+    });
+
+    if (transitionResult.error) {
+      return res.status(transitionResult.status).json({ error: transitionResult.error });
     }
 
-    const updated = await one(
-      `UPDATE unit_reservations 
-       SET status = $1, deal_id = $2, updated_at = now()
-       WHERE id = $3 RETURNING *`,
-      [status, dealId, resId]
-    );
+    const { updated, reservation } = transitionResult;
 
     await logActivity({
       userId: req.user?.id,

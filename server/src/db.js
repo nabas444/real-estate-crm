@@ -47,3 +47,25 @@ export async function withTransaction(fn) {
     client.release();
   }
 }
+
+/**
+ * Run a callback while holding a PostgreSQL session advisory lock.
+ * Ensures only one instance/process can execute the critical section at a time.
+ * @param {number|bigint} lockId - 64-bit integer lock key
+ * @param {Function} fn - async (client) => any
+ */
+export async function withAdvisoryLock(lockId, fn) {
+  const client = await pool.connect();
+  try {
+    await client.query('SELECT pg_advisory_lock($1)', [lockId]);
+    return await fn(client);
+  } finally {
+    try {
+      await client.query('SELECT pg_advisory_unlock($1)', [lockId]);
+    } catch (err) {
+      console.error('Failed to release PostgreSQL advisory lock:', err.message);
+    }
+    client.release();
+  }
+}
+

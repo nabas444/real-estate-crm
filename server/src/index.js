@@ -5,7 +5,7 @@ import multer from 'multer';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import config from './config.js';
-import { pool } from './db.js';
+import { pool, withAdvisoryLock } from './db.js';
 import { UPLOAD_DIR } from './middleware/upload.js';
 import { authRequired, requireSuperAdmin } from './middleware/auth.js';
 
@@ -34,7 +34,9 @@ import tenantRoutes from './routes/tenants.js';
 import projectRoutes from './routes/projects.js';
 import currencyRoutes from './routes/currency.js';
 import translationRoutes from './routes/translations.js';
+import { runDataIntegrityMigration } from './scripts/migrate-data-integrity.js';
 import { migrateTenantBranding } from './scripts/migrate-tenant-branding.js';
+
 import { runAccountTypesMigration } from './scripts/migrate-account-types.js';
 import { runI18nCurrencyMigration } from './scripts/migrate-i18n-currency.js';
 import { runIsolationTests } from './scripts/test-multi-tenant-isolation.js';
@@ -170,11 +172,16 @@ app.listen(config.port, async () => {
   console.log(`\n🏠 Real Estate CRM API running on http://localhost:${config.port}`);
   console.log(`   CORS origin: ${config.clientUrl}`);
   try {
-    await migrateTenantBranding();
-    await runAccountTypesMigration();
-    await runI18nCurrencyMigration();
-    await exchangeRateService.getRates();
+    // 849201948 is a fixed 64-bit advisory lock key for startup schema migrations
+    await withAdvisoryLock(849201948, async () => {
+      await runDataIntegrityMigration();
+      await migrateTenantBranding();
+      await runAccountTypesMigration();
+      await runI18nCurrencyMigration();
+      await exchangeRateService.getRates();
+    });
   } catch (err) {
     console.error('Migration execution error on startup:', err);
   }
 });
+
