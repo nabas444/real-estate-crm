@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { useAuth } from '../auth.jsx';
 import Icon from '../components/Icon.jsx';
 
@@ -73,16 +73,25 @@ export default function Login() {
 
           {error && <div className="login-error">{error}</div>}
 
+          {/* Hidden honeypot */}
+          <input type="text" name="_hp" style={{ display: 'none' }} tabIndex="-1" autoComplete="off" />
+
           <div className="field">
             <label>Email address</label>
             <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@agency.com" required />
           </div>
-          <div className="field">
+          <div className="field" style={{ marginBottom: 6 }}>
             <label>Password</label>
             <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" required />
           </div>
 
-          <button className="btn primary block" type="submit" disabled={busy} style={{ marginTop: 8 }}>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 16 }}>
+            <Link to="/forgot-password" className="link" style={{ fontSize: 12.5, color: '#0284c7', fontWeight: 600 }}>
+              Forgot password?
+            </Link>
+          </div>
+
+          <button className="btn primary block" type="submit" disabled={busy}>
             {busy ? 'Signing in…' : 'Sign in'}
             {!busy && <Icon name="arrowRight" size={16} />}
           </button>

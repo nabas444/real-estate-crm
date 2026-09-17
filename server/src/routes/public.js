@@ -4,6 +4,7 @@ import config from '../config.js';
 import { one, many, query, withTransaction } from '../db.js';
 import { asyncHandler, logActivity } from '../util/helpers.js';
 import notificationService from '../services/notificationService.js';
+import { verifyBotProtection } from '../middleware/botProtection.js';
 
 const router = Router();
 
@@ -184,6 +185,7 @@ router.get(
 // POST /api/public/inquiries — public inquiry creates lead in CRM
 router.post(
   '/inquiries',
+  verifyBotProtection,
   asyncHandler(async (req, res) => {
     const { name, phone, email, message, property_id, intent = 'buy' } = req.body;
 
@@ -868,6 +870,7 @@ router.get(
 // POST /api/public/reviews — submit public customer/client review for moderation
 router.post(
   '/reviews',
+  verifyBotProtection,
   asyncHandler(async (req, res) => {
     const {
       reviewer_name,
@@ -1103,6 +1106,7 @@ router.get(
 // ----------------------------------------------------------------------------
 router.post(
   '/projects/:id/inquire',
+  verifyBotProtection,
   asyncHandler(async (req, res) => {
     const { id } = req.params;
     const { name, email, phone, message, interested_unit_id, budget } = req.body;
@@ -1285,6 +1289,7 @@ router.get(
 // ----------------------------------------------------------------------------
 router.post(
   '/agencies/apply',
+  verifyBotProtection,
   asyncHandler(async (req, res) => {
     const {
       agency_name, name, email, phone, city, address, website, notes,

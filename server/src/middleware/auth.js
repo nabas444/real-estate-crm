@@ -89,6 +89,7 @@ export async function optionalAuth(req, res, next) {
 
 /** Verify Bearer token, attach req.user, req.tenantId, req.isSuperAdmin and permissions */
 export async function authRequired(req, res, next) {
+  if (req.user) return next();
   try {
     const header = req.headers.authorization || '';
     const token = header.startsWith('Bearer ') ? header.slice(7) : (req.query?.token || null);
@@ -98,6 +99,7 @@ export async function authRequired(req, res, next) {
     const user = await one(`
       SELECT 
         u.id, u.name, u.email, u.role, u.title, u.phone, u.avatar_url, u.active,
+        u.token_version, u.locked_until,
         u.tenant_id, u.team_id, u.custom_role_id, u.permissions as direct_permissions,
         o.name as organization_name, o.slug as organization_slug, o.status as organization_status,
         o.billing_model, o.logo_url as organization_logo, o.account_type as organization_account_type,
@@ -110,6 +112,15 @@ export async function authRequired(req, res, next) {
 
     if (!user || !user.active) {
       return res.status(401).json({ error: 'Invalid or deactivated user account' });
+    }
+
+    if (user.locked_until && new Date(user.locked_until) > new Date()) {
+      return res.status(403).json({ error: 'Account is temporarily locked. Please try again later or reset your password.' });
+    }
+
+    // Session revocation check via token_version
+    if (payload.tv !== undefined && user.token_version !== undefined && payload.tv !== user.token_version) {
+      return res.status(401).json({ error: 'Session has been invalidated. Please sign in again.' });
     }
 
     const isSuperAdmin = user.role === 'super_admin';
@@ -211,7 +222,8 @@ export function signToken(user) {
       sub: user.id, 
       role: user.role, 
       tenant_id: user.tenant_id,
-      is_super_admin: user.role === 'super_admin' 
+      is_super_admin: user.role === 'super_admin',
+      tv: user.token_version || 1
     }, 
     config.jwtSecret, 
     { expiresIn: config.jwtExpiresIn }

@@ -7,6 +7,7 @@ import rateLimit from 'express-rate-limit';
 import config from './config.js';
 import { pool, withAdvisoryLock } from './db.js';
 import { UPLOAD_DIR } from './middleware/upload.js';
+import { requireActiveSubscription } from './middleware/subscription.js';
 import { authRequired, requireSuperAdmin } from './middleware/auth.js';
 
 import authRoutes from './routes/auth.js';
@@ -37,6 +38,7 @@ import translationRoutes from './routes/translations.js';
 import { runDataIntegrityMigration } from './scripts/migrate-data-integrity.js';
 import { runNotificationPreferencesMigration } from './scripts/migrate-notification-preferences.js';
 import { runStorageMigration } from './scripts/migrate-storage-provider.js';
+import { runAuthAndLifecycleMigration } from './scripts/migrate-auth-and-lifecycle.js';
 import { migrateTenantBranding } from './scripts/migrate-tenant-branding.js';
 
 
@@ -130,6 +132,21 @@ app.get('/api/test-saas', authRequired, requireSuperAdmin, async (req, res) => {
   }
 });
 
+// Enforce subscription lifecycle access controls (read-only during grace period, block on suspension)
+app.use([
+  '/api/properties',
+  '/api/projects',
+  '/api/leads',
+  '/api/clients',
+  '/api/deals',
+  '/api/tasks',
+  '/api/appointments',
+  '/api/finance',
+  '/api/files',
+  '/api/maintenance',
+  '/api/owners'
+], authRequired, requireActiveSubscription);
+
 // API routes
 app.use('/api/auth', authRoutes);
 app.use('/api/users', userRoutes);
@@ -180,6 +197,7 @@ app.listen(config.port, async () => {
       await runDataIntegrityMigration();
       await runNotificationPreferencesMigration();
       await runStorageMigration();
+      await runAuthAndLifecycleMigration();
       await migrateTenantBranding();
       await runAccountTypesMigration();
       await runI18nCurrencyMigration();

@@ -4,6 +4,13 @@ import { one, many, query, pool, withTransaction } from '../db.js';
 import { authRequired, requireSuperAdmin } from '../middleware/auth.js';
 import { asyncHandler, logActivity, buildUpdate } from '../util/helpers.js';
 import notificationService from '../services/notificationService.js';
+import {
+  evaluateSubscriptionLifecycle,
+  recordPayment,
+  extendGracePeriod,
+  forceSuspend,
+  forceReactivate
+} from '../services/subscriptionLifecycleService.js';
 
 const router = Router();
 router.use(authRequired, requireSuperAdmin);
@@ -776,6 +783,67 @@ router.delete(
     );
 
     res.json({ ok: true, message: 'Featured placement cancelled' });
+  })
+);
+
+// ── 9. SUBSCRIPTION LIFECYCLE AUTOMATION & OVERRIDES (Phase 5) ─────────────
+
+// POST /api/platform/subscriptions/run-lifecycle-job — evaluate all subscriptions
+router.post(
+  '/subscriptions/run-lifecycle-job',
+  asyncHandler(async (req, res) => {
+    const summary = await evaluateSubscriptionLifecycle();
+    res.json({ ok: true, summary });
+  })
+);
+
+// POST /api/platform/organizations/:id/subscription/override — manual override
+router.post(
+  '/organizations/:id/subscription/override',
+  asyncHandler(async (req, res) => {
+    const tenantId = parseInt(req.params.id, 10);
+    const { action, amount, months, payment_method, days, reason, notes } = req.body;
+
+    const org = await one('SELECT * FROM organizations WHERE id = $1', [tenantId]);
+    if (!org) return res.status(404).json({ error: 'Organization not found' });
+
+    let result;
+    if (action === 'record_payment') {
+      result = await recordPayment({
+        tenantId,
+        amount,
+        months: parseInt(months || '1', 10),
+        paymentMethod: payment_method || 'admin_manual',
+        notes
+      });
+    } else if (action === 'extend_grace') {
+      result = await extendGracePeriod({
+        tenantId,
+        days: parseInt(days || '7', 10),
+        reason
+      });
+    } else if (action === 'suspend') {
+      result = await forceSuspend({ tenantId, reason });
+    } else if (action === 'reactivate') {
+      result = await forceReactivate({ tenantId, reason });
+    } else {
+      return res.status(400).json({ error: 'Invalid action. Supported: record_payment, extend_grace, suspend, reactivate' });
+    }
+
+    res.json({ ok: true, action, result });
+  })
+);
+
+// GET /api/platform/organizations/:id/subscription/events — audit log
+router.get(
+  '/organizations/:id/subscription/events',
+  asyncHandler(async (req, res) => {
+    const tenantId = parseInt(req.params.id, 10);
+    const events = await many(
+      `SELECT * FROM subscription_events WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT 50`,
+      [tenantId]
+    );
+    res.json({ events });
   })
 );
 

@@ -47,6 +47,11 @@ CREATE TABLE users (
   title         TEXT,
   avatar_url    TEXT,
   commission_rate NUMERIC(5,2) DEFAULT 2.50,
+  token_version INT         NOT NULL DEFAULT 1,
+  failed_login_attempts INT NOT NULL DEFAULT 0,
+  locked_until  TIMESTAMPTZ,
+  password_reset_token TEXT,
+  password_reset_expires_at TIMESTAMPTZ,
   active        BOOLEAN     NOT NULL DEFAULT true,
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -450,4 +455,23 @@ CREATE TABLE reviews (
 CREATE INDEX idx_reviews_status ON reviews(status);
 CREATE INDEX idx_reviews_target ON reviews(target_type, target_id);
 CREATE INDEX idx_reviews_featured ON reviews(featured);
+
+-- ----------------------------------------------------------------------------
+--  SUBSCRIPTION EVENTS (Audit trail for warnings, past_due, grace, suspension)
+-- ----------------------------------------------------------------------------
+CREATE TABLE subscription_events (
+  id              SERIAL PRIMARY KEY,
+  tenant_id       INTEGER REFERENCES organizations(id) ON DELETE CASCADE,
+  subscription_id INTEGER,
+  event_type      TEXT NOT NULL,
+  from_status     TEXT,
+  to_status       TEXT,
+  reason          TEXT,
+  metadata        JSONB,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX idx_sub_events_tenant ON subscription_events(tenant_id);
+CREATE INDEX idx_sub_events_type ON subscription_events(event_type);
+CREATE INDEX idx_sub_events_created ON subscription_events(created_at);
+
 

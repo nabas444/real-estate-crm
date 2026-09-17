@@ -3,6 +3,8 @@ import { useAuth } from './auth.jsx';
 import { PageLoading } from './components/ui.jsx';
 
 import Login from './pages/Login.jsx';
+import ForgotPassword from './pages/ForgotPassword.jsx';
+import ResetPassword from './pages/ResetPassword.jsx';
 import Dashboard from './pages/Dashboard.jsx';
 import Properties from './pages/Properties.jsx';
 import PropertyDetail from './pages/PropertyDetail.jsx';
@@ -83,6 +85,9 @@ export default function App() {
           )
         }
       />
+
+      <Route path="/forgot-password" element={<ForgotPassword />} />
+      <Route path="/reset-password" element={<ResetPassword />} />
 
       {/* Super Admin Platform Routes */}
       <Route path="/admin" element={<SuperAdminOnly><PlatformDashboard /></SuperAdminOnly>} />

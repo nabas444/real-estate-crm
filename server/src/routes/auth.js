@@ -1,8 +1,11 @@
 import { Router } from 'express';
+import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
+import config from '../config.js';
 import { one, query } from '../db.js';
 import { signToken, authRequired } from '../middleware/auth.js';
 import { asyncHandler, logActivity } from '../util/helpers.js';
+import { sendEmail } from '../services/notificationService.js';
 
 const router = Router();
 
@@ -10,7 +13,9 @@ const router = Router();
 router.post(
   '/login',
   asyncHandler(async (req, res) => {
-    const { email, password } = req.body;
+    const { email, password, _hp } = req.body;
+    // Honeypot bot protection
+    if (_hp) return res.status(400).json({ error: 'Invalid submission' });
     if (!email || !password) return res.status(400).json({ error: 'Email and password are required' });
 
     const user = await one(
@@ -24,14 +29,44 @@ router.post(
        WHERE lower(u.email) = lower($1)`,
       [email]
     );
+
     if (!user || !user.active) return res.status(401).json({ error: 'Invalid credentials' });
+
+    // Account lockout check (5 consecutive failed attempts locks account for 15 minutes)
+    if (user.locked_until && new Date(user.locked_until) > new Date()) {
+      const remainingMinutes = Math.ceil((new Date(user.locked_until) - new Date()) / 60000);
+      return res.status(429).json({
+        error: `Account is temporarily locked due to consecutive failed login attempts. Please try again in ${remainingMinutes} minute(s) or reset your password.`
+      });
+    }
 
     if (user.role !== 'super_admin' && user.tenant_id && user.organization_status === 'suspended') {
       return res.status(403).json({ error: 'Your agency account has been suspended. Please contact platform administration.' });
     }
 
     const ok = await bcrypt.compare(password, user.password_hash);
-    if (!ok) return res.status(401).json({ error: 'Invalid credentials' });
+    if (!ok) {
+      const failedAttempts = (user.failed_login_attempts || 0) + 1;
+      const isLocked = failedAttempts >= 5;
+      const lockedUntil = isLocked ? new Date(Date.now() + 15 * 60 * 1000) : null;
+
+      await query(
+        `UPDATE users SET failed_login_attempts = $1, locked_until = $2 WHERE id = $3`,
+        [failedAttempts, lockedUntil, user.id]
+      );
+
+      if (isLocked) {
+        return res.status(429).json({
+          error: 'Account locked due to 5 consecutive failed login attempts. Please try again in 15 minutes or reset your password.'
+        });
+      }
+      return res.status(401).json({ error: 'Invalid credentials' });
+    }
+
+    // Reset failed login counter on success
+    if (user.failed_login_attempts > 0 || user.locked_until) {
+      await query(`UPDATE users SET failed_login_attempts = 0, locked_until = null WHERE id = $1`, [user.id]);
+    }
 
     const token = signToken(user);
     delete user.password_hash;
@@ -43,6 +78,101 @@ router.post(
 
     await logActivity(user.id, 'login', 'user', user.id, `${user.name} logged in`, null, user.tenant_id);
     res.json({ token, user });
+  })
+);
+
+// POST /api/auth/logout — session revocation
+router.post(
+  '/logout',
+  authRequired,
+  asyncHandler(async (req, res) => {
+    await query(`UPDATE users SET token_version = token_version + 1 WHERE id = $1`, [req.user.id]);
+    res.json({ ok: true, message: 'Logged out successfully' });
+  })
+);
+
+// POST /api/auth/forgot-password — initiate password recovery
+router.post(
+  '/forgot-password',
+  asyncHandler(async (req, res) => {
+    const { email, _hp } = req.body;
+    // Honeypot bot protection
+    if (_hp) {
+      return res.json({ ok: true, message: 'If an account exists with that email, a password reset link has been dispatched.' });
+    }
+    if (!email) return res.status(400).json({ error: 'Email address is required' });
+
+    const user = await one(`SELECT id, name, email FROM users WHERE lower(email) = lower($1) AND active = true`, [email]);
+    if (user) {
+      const resetToken = crypto.randomBytes(32).toString('hex');
+      const tokenHash = crypto.createHash('sha256').update(resetToken).digest('hex');
+      const expiresAt = new Date(Date.now() + 60 * 60 * 1000); // 1 hour expiration
+
+      await query(
+        `UPDATE users SET password_reset_token = $1, password_reset_expires_at = $2 WHERE id = $3`,
+        [tokenHash, expiresAt, user.id]
+      );
+
+      const resetUrl = `${config.clientUrl}/reset-password?token=${resetToken}&email=${encodeURIComponent(user.email)}`;
+      await sendEmail({
+        to: user.email,
+        subject: 'Reset Your Password — Real Estate CRM',
+        html: `
+          <p>Hello ${user.name},</p>
+          <p>We received a request to reset your password for your Real Estate CRM account.</p>
+          <p style="margin: 24px 0;">
+            <a href="${resetUrl}" style="background-color: #0284c7; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: 600; display: inline-block;">
+              Reset Password
+            </a>
+          </p>
+          <p style="color: #64748b; font-size: 13px;">This link will expire in 1 hour. If you did not request a password reset, you can safely ignore this email.</p>
+        `,
+        text: `Reset your password by opening the following link: ${resetUrl}`
+      }).catch((e) => console.error('Password reset email dispatch failure:', e.message));
+    }
+
+    // Always respond with success to prevent user enumeration
+    res.json({ ok: true, message: 'If an account exists with that email, a password reset link has been dispatched.' });
+  })
+);
+
+// POST /api/auth/reset-password — complete password recovery
+router.post(
+  '/reset-password',
+  asyncHandler(async (req, res) => {
+    const { token, new_password, _hp } = req.body;
+    if (_hp) return res.status(400).json({ error: 'Invalid submission' });
+    if (!token || !new_password) return res.status(400).json({ error: 'Token and new password are required' });
+    if (new_password.length < 6) return res.status(400).json({ error: 'New password must be at least 6 characters' });
+
+    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+    const user = await one(
+      `SELECT id, name, email FROM users
+       WHERE password_reset_token = $1
+         AND password_reset_expires_at > now()
+         AND active = true`,
+      [tokenHash]
+    );
+
+    if (!user) {
+      return res.status(400).json({ error: 'Invalid or expired password reset link. Please request a new one.' });
+    }
+
+    const hash = await bcrypt.hash(new_password, 10);
+    await query(
+      `UPDATE users SET
+         password_hash = $1,
+         password_reset_token = null,
+         password_reset_expires_at = null,
+         failed_login_attempts = 0,
+         locked_until = null,
+         token_version = token_version + 1
+       WHERE id = $2`,
+      [hash, user.id]
+    );
+
+    await logActivity(user.id, 'password_reset', 'user', user.id, `${user.name} reset their password`, null, null);
+    res.json({ ok: true, message: 'Password has been reset successfully. Please sign in with your new password.' });
   })
 );
 
@@ -89,8 +219,9 @@ router.put(
     if (!ok) return res.status(400).json({ error: 'Current password is incorrect' });
 
     const hash = await bcrypt.hash(new_password, 10);
-    await query('UPDATE users SET password_hash = $1 WHERE id = $2', [hash, req.user.id]);
-    res.json({ ok: true });
+    // Invalidate all other active sessions upon password change
+    await query(`UPDATE users SET password_hash = $1, token_version = token_version + 1 WHERE id = $2`, [hash, req.user.id]);
+    res.json({ ok: true, message: 'Password changed successfully' });
   })
 );
 
