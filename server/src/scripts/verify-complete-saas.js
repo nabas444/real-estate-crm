@@ -2,7 +2,7 @@
  * Comprehensive E2E Verification for NATSTONE HOMES Multi-Tenant SaaS
  */
 
-const BASE_URL = 'http://localhost:4000/api';
+const BASE_URL = process.env.PORT ? `http://localhost:${process.env.PORT}/api` : 'http://localhost:4001/api';
 
 async function request(path, options = {}) {
   const url = `${BASE_URL}${path}`;

@@ -7,9 +7,10 @@ import { formatCurrency, formatDate, fromNow } from '../format.js';
 import { useAuth } from '../auth.jsx';
 
 export default function AgencyBilling() {
-  const { user } = useAuth();
+  const { user, refreshUser } = useAuth();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [upgrading, setUpgrading] = useState(false);
   const [error, setError] = useState(null);
   const [selectedInvoice, setSelectedInvoice] = useState(null);
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
@@ -40,6 +41,7 @@ export default function AgencyBilling() {
   const plans = data?.availablePlans || [];
   const invoices = data?.invoices || [];
 
+  const isIndividual = org.account_type === 'individual' || user?.organization_account_type === 'individual';
   const isNearUserLimit = (usage.users_percentage || 0) >= 80;
   const isNearPropLimit = (usage.properties_percentage || 0) >= 80;
 
@@ -253,14 +255,18 @@ export default function AgencyBilling() {
       {/* Available Plans Comparison */}
       <Card style={{ marginBottom: 24, padding: 24 }}>
         <div style={{ marginBottom: 20 }}>
-          <h3 style={{ fontSize: 18, fontWeight: 800, margin: 0 }}>Available Platform Tiers</h3>
+          <h3 style={{ fontSize: 18, fontWeight: 800, margin: 0 }}>
+            {isIndividual ? 'Your Solo Plan & Active Subscription' : 'Available Platform Tiers'}
+          </h3>
           <p style={{ fontSize: 13, color: 'var(--muted)', margin: '4px 0 0 0' }}>
-            Scale your real estate operations with expanded team capacity and property quotas
+            {isIndividual
+              ? 'Independent agent single-seat workspace with dedicated CRM and marketing portal'
+              : 'Scale your real estate operations with expanded team capacity and property quotas'}
           </p>
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 20 }}>
-          {plans.map((p) => {
+          {(isIndividual ? plans.filter(p => p.audience === 'individual' || p.code === 'solo' || p.id === sub.plan_id) : plans).map((p) => {
             const isCurrent = p.id === sub.plan_id;
             let featureList = [];
             try {
@@ -306,7 +312,7 @@ export default function AgencyBilling() {
                 <div>
                   <h4 style={{ fontSize: 18, fontWeight: 800, margin: 0 }}>{p.name}</h4>
                   <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 4, minHeight: 34 }}>
-                    {p.description || 'Complete real estate agency management platform'}
+                    {p.description || 'Complete real estate workspace'}
                   </div>
 
                   <div style={{ margin: '16px 0', display: 'flex', alignItems: 'baseline', gap: 4 }}>
@@ -317,7 +323,7 @@ export default function AgencyBilling() {
                   <div style={{ borderTop: '1px solid var(--border)', paddingTop: 14, marginBottom: 16, fontSize: 13 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
                       <Icon name="users" size={16} style={{ color: 'var(--brand)' }} />
-                      <span><strong>{p.max_users}</strong> Team User Seats</span>
+                      <span><strong>{p.max_users}</strong> {p.max_users === 1 ? 'Solo Seat' : 'Team User Seats'}</span>
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
                       <Icon name="building" size={16} style={{ color: 'var(--brand)' }} />
@@ -333,7 +339,7 @@ export default function AgencyBilling() {
                   </div>
                 </div>
 
-                <div>
+                <div style={{ marginTop: 'auto', paddingTop: 14 }}>
                   {isCurrent ? (
                     <button className="btn btn-outline" style={{ width: '100%' }} disabled>
                       Current Tier
@@ -356,6 +362,82 @@ export default function AgencyBilling() {
           })}
         </div>
       </Card>
+
+      {/* Switch to a Team Plan Section for Individual Accounts (Step 5.3 & Step 6) */}
+      {isIndividual && (
+        <Card style={{ marginBottom: 24, padding: 24, border: '1.5px solid #c7d2fe', background: '#faf5ff' }}>
+          <div style={{ marginBottom: 20 }}>
+            <div style={{ display: 'inline-block', background: '#ede9fe', color: '#6d28d9', padding: '4px 12px', borderRadius: 999, fontSize: 11, fontWeight: 800, textTransform: 'uppercase', marginBottom: 8 }}>
+              Team &amp; Agency Upgrade
+            </div>
+            <h3 style={{ fontSize: 20, fontWeight: 800, margin: 0, color: '#1e1b4b' }}>
+              Switch to a Team / Agency Plan
+            </h3>
+            <p style={{ fontSize: 13.5, color: '#4b5563', margin: '4px 0 0 0', maxWidth: 650 }}>
+              Ready to hire agents, assign team leaders, and build an agency? Upgrading will instantly unlock Team &amp; Roles management while preserving all your existing properties, leads, and deals.
+            </p>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 20 }}>
+            {plans.filter((p) => p.audience === 'agency' || p.audience === 'both').map((p) => {
+              return (
+                <div
+                  key={p.id}
+                  style={{
+                    border: '1.5px solid #e9d5ff',
+                    borderRadius: 12,
+                    padding: 22,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'space-between',
+                    background: '#ffffff',
+                  }}
+                >
+                  <div>
+                    <h4 style={{ fontSize: 18, fontWeight: 800, margin: 0, color: '#4338ca' }}>{p.name}</h4>
+                    <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 4, minHeight: 34 }}>
+                      {p.description || 'Full team agency plan with multi-seat collaboration'}
+                    </div>
+
+                    <div style={{ margin: '16px 0', display: 'flex', alignItems: 'baseline', gap: 4 }}>
+                      <span style={{ fontSize: 28, fontWeight: 800, color: '#1e1b4b' }}>{formatCurrency(p.price_monthly)}</span>
+                      <span style={{ fontSize: 12, color: 'var(--muted)' }}>/mo</span>
+                    </div>
+
+                    <div style={{ borderTop: '1px solid var(--border)', paddingTop: 14, marginBottom: 16, fontSize: 13 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+                        <Icon name="users" size={16} style={{ color: '#7c3aed' }} />
+                        <span><strong>{p.max_users}</strong> Team User Seats</span>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+                        <Icon name="building" size={16} style={{ color: '#7c3aed' }} />
+                        <span><strong>{p.max_properties}</strong> Property Listings</span>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+                        <Icon name="shield" size={16} style={{ color: '#16a34a' }} />
+                        <span>Custom RBAC &amp; Staff Roles</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div style={{ marginTop: 'auto', paddingTop: 14 }}>
+                    <button
+                      className="btn btn-primary"
+                      style={{ width: '100%', background: '#7c3aed', borderColor: '#7c3aed' }}
+                      onClick={() => {
+                        setSelectedTierForUpgrade(p);
+                        setShowUpgradeModal(true);
+                      }}
+                    >
+                      <Icon name="arrowUp" size={15} /> Upgrade to {p.name}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </Card>
+      )}
 
       {/* Invoice Ledger for this tenant */}
       <Card style={{ padding: 0, overflow: 'hidden' }}>
@@ -506,8 +588,8 @@ export default function AgencyBilling() {
               {selectedInvoice.paid_at && ` (Settled ${formatDate(selectedInvoice.paid_at)})`}
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 18 }}>
-              <button className="btn btn-outline" onClick={() => setSelectedInvoice(null)}>
+            <div className="modal-foot" style={{ margin: '18px -24px -24px -24px', padding: '14px 24px' }}>
+              <button className="btn btn-outline" onClick={() => setSelectedInvoice(null)} style={{ marginLeft: 'auto' }}>
                 Close
               </button>
             </div>
@@ -518,39 +600,58 @@ export default function AgencyBilling() {
       {/* Upgrade Modal */}
       {showUpgradeModal && (
         <Modal
-          title={`Request Upgrade to ${selectedTierForUpgrade?.name || 'Higher Tier'}`}
-          onClose={() => setShowUpgradeModal(false)}
+          title={isIndividual ? `Upgrade to Team Account (${selectedTierForUpgrade?.name})` : `Request Upgrade to ${selectedTierForUpgrade?.name || 'Higher Tier'}`}
+          onClose={() => !upgrading && setShowUpgradeModal(false)}
         >
-          <div style={{ padding: '10px 0' }}>
-            <p style={{ fontSize: 14, lineHeight: 1.6 }}>
-              To adjust subscription tiers, expand user seats, or configure customized commission rates, please contact our Platform Super Admin operations team or submit an upgrade request.
-            </p>
+          <div style={{ padding: '6px 0 0' }}>
+            {isIndividual ? (
+              <p style={{ fontSize: 14, lineHeight: 1.6, color: '#334155', margin: '0 0 16px' }}>
+                You are currently operating on an <strong>Individual Agent Plan</strong>. Upgrading to the <strong>{selectedTierForUpgrade?.name}</strong> will instantly convert your workspace into a Team/Agency account, allowing you to invite agents, manage staff seats, and structure departments.
+              </p>
+            ) : (
+              <p style={{ fontSize: 14, lineHeight: 1.6, margin: '0 0 16px' }}>
+                To adjust subscription tiers, expand user seats, or configure customized commission rates, please contact our Platform Super Admin operations team or submit an upgrade request.
+              </p>
+            )}
 
-            <div style={{ background: 'var(--bg)', padding: 14, borderRadius: 8, margin: '16px 0', fontSize: 13 }}>
-              <div><strong>Agency:</strong> {org.name} (#{org.id})</div>
-              <div><strong>Current Plan:</strong> {sub.plan_name || 'Standard'}</div>
+            <div style={{ background: 'var(--bg)', border: '1px solid var(--border)', padding: 14, borderRadius: 10, margin: '16px 0', fontSize: 13, display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div><strong>Workspace:</strong> {org.name} (#{org.id})</div>
+              <div><strong>Current Tier:</strong> {sub.plan_name || 'Standard'} ({org.account_type || 'individual'})</div>
               {selectedTierForUpgrade && (
-                <div style={{ color: 'var(--brand)', marginTop: 4 }}>
-                  <strong>Target Plan:</strong> {selectedTierForUpgrade.name} ({formatCurrency(selectedTierForUpgrade.price_monthly)}/mo)
+                <div style={{ color: 'var(--brand)', fontWeight: 600 }}>
+                  <strong>Target Plan:</strong> {selectedTierForUpgrade.name} ({formatCurrency(selectedTierForUpgrade.price_monthly)}/mo) • {selectedTierForUpgrade.max_users} Team Seats
                 </div>
               )}
-              <div style={{ marginTop: 8, fontSize: 12, color: 'var(--muted)' }}>
-                Direct support: support@natstonehomes.com / (555) 019-2834
-              </div>
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-              <button className="btn btn-outline" onClick={() => setShowUpgradeModal(false)}>
+            <div className="modal-foot" style={{ margin: '20px -24px -24px -24px', padding: '16px 24px' }}>
+              <button className="btn btn-outline" onClick={() => setShowUpgradeModal(false)} disabled={upgrading}>
                 Cancel
               </button>
               <button
                 className="btn btn-primary"
-                onClick={() => {
-                  alert('Upgrade request registered. Platform Super Admin has been notified.');
-                  setShowUpgradeModal(false);
+                disabled={upgrading}
+                onClick={async () => {
+                  if (isIndividual && selectedTierForUpgrade) {
+                    try {
+                      setUpgrading(true);
+                      const res = await api.post('/tenant/upgrade-to-agency', { plan_id: selectedTierForUpgrade.id });
+                      await refreshUser();
+                      await loadBilling();
+                      setShowUpgradeModal(false);
+                      alert(res.message || 'Successfully upgraded to Team/Agency account! You can now invite staff.');
+                    } catch (err) {
+                      alert(err.message || 'Upgrade failed');
+                    } finally {
+                      setUpgrading(false);
+                    }
+                  } else {
+                    alert('Upgrade request registered. Platform Super Admin has been notified.');
+                    setShowUpgradeModal(false);
+                  }
                 }}
               >
-                Submit Upgrade Request
+                {upgrading ? 'Upgrading Account...' : (isIndividual ? 'Confirm & Upgrade to Team Account' : 'Submit Upgrade Request')}
               </button>
             </div>
           </div>

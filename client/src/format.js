@@ -1,12 +1,60 @@
 // Formatting helpers shared across pages.
+import { globalCurrencyConfig, CURRENCIES, FALLBACK_RATES } from './context/CurrencyContext.jsx';
 
-export function money(n, { compact = false } = {}) {
-  const v = Number(n) || 0;
-  if (compact && Math.abs(v) >= 1000) {
-    if (Math.abs(v) >= 1_000_000) return `$${(v / 1_000_000).toFixed(v % 1_000_000 === 0 ? 0 : 1)}M`;
-    return `$${(v / 1000).toFixed(v % 1000 === 0 ? 0 : 1)}k`;
+export function money(n, options = {}) {
+  const opts = typeof options === 'boolean' ? { compact: options } : (options || {});
+  const {
+    compact = false,
+    currency = null,
+    fromCurrency = null,
+    useNative = false,
+    showOriginal = false,
+  } = opts;
+
+  const v = Number(n);
+  if (isNaN(v)) return '—';
+
+  const targetCurr = (currency || globalCurrencyConfig?.activeCurrency || 'ETB').toUpperCase();
+  const sourceCurr = (fromCurrency || targetCurr).toUpperCase();
+
+  // Convert if source and target differ
+  let finalVal = v;
+  if (sourceCurr !== targetCurr) {
+    const rates = globalCurrencyConfig?.rates || FALLBACK_RATES;
+    const fromRate = rates[sourceCurr] || FALLBACK_RATES[sourceCurr] || 1.0;
+    const toRate = rates[targetCurr] || FALLBACK_RATES[targetCurr] || 1.0;
+    finalVal = (v / fromRate) * toRate;
   }
-  return v.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
+
+  const meta = CURRENCIES.find((c) => c.code === targetCurr) || {
+    symbol: targetCurr,
+    symbolNative: targetCurr,
+    formatTemplate: '{symbol}{amount}',
+  };
+
+  const symbol = useNative ? meta.symbolNative : meta.symbol;
+
+  let formattedNum;
+  if (compact && Math.abs(finalVal) >= 1000) {
+    if (Math.abs(finalVal) >= 1_000_000) {
+      formattedNum = `${(finalVal / 1_000_000).toFixed(finalVal % 1_000_000 === 0 ? 0 : 1)}M`;
+    } else {
+      formattedNum = `${(finalVal / 1000).toFixed(finalVal % 1000 === 0 ? 0 : 1)}k`;
+    }
+  } else {
+    formattedNum = Math.round(finalVal).toLocaleString('en-US');
+  }
+
+  let formattedStr = meta.formatTemplate
+    ? meta.formatTemplate.replace('{symbol}', symbol).replace('{amount}', formattedNum)
+    : `${symbol} ${formattedNum}`;
+
+  if (showOriginal && sourceCurr !== targetCurr) {
+    const origMeta = CURRENCIES.find((c) => c.code === sourceCurr) || { symbol: sourceCurr };
+    formattedStr += ` (${origMeta.symbol} ${Math.round(v).toLocaleString('en-US')})`;
+  }
+
+  return formattedStr;
 }
 
 export function num(n) {

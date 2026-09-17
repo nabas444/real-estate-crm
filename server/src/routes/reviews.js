@@ -11,26 +11,24 @@ router.get(
   '/stats',
   asyncHandler(async (req, res) => {
     const tid = req.tenantId || (req.isSuperAdmin && req.query.tenant_id ? parseInt(req.query.tenant_id, 10) : null);
-    const tfWhere = tid ? `WHERE tenant_id = ${tid}` : '';
-    const tfAnd = tid ? `AND tenant_id = ${tid}` : '';
+    let countsQuery = 'SELECT status, COUNT(*)::int AS count FROM reviews GROUP BY status';
+    let avgQuery = "SELECT COALESCE(ROUND(AVG(rating)::numeric, 1), 5.0)::float AS avg_rating FROM reviews WHERE status = 'approved'";
+    const params = [];
 
-    const counts = await many(
-      `SELECT status, COUNT(*)::int AS count
-       FROM reviews
-       ${tfWhere}
-       GROUP BY status`
-    );
+    if (tid) {
+      params.push(tid);
+      countsQuery = 'SELECT status, COUNT(*)::int AS count FROM reviews WHERE tenant_id = $1 GROUP BY status';
+      avgQuery = "SELECT COALESCE(ROUND(AVG(rating)::numeric, 1), 5.0)::float AS avg_rating FROM reviews WHERE status = 'approved' AND tenant_id = $1";
+    }
+
+    const counts = await many(countsQuery, params);
     const summary = { pending: 0, approved: 0, rejected: 0, hidden: 0, total: 0 };
     counts.forEach((c) => {
       summary[c.status] = c.count;
       summary.total += c.count;
     });
 
-    const avgRow = await one(
-      `SELECT COALESCE(ROUND(AVG(rating)::numeric, 1), 5.0)::float AS avg_rating
-       FROM reviews
-       WHERE status = 'approved' ${tfAnd}`
-    );
+    const avgRow = await one(avgQuery, params);
     summary.average_rating = avgRow?.avg_rating || 5.0;
 
     res.json(summary);

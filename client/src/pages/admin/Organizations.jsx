@@ -12,6 +12,7 @@ export default function Organizations() {
   const [plans, setPlans] = useState([]);
   const [loading, setLoading] = useState(true);
   const [filterStatus, setFilterStatus] = useState('all');
+  const [filterAccountType, setFilterAccountType] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
 
   // Modals state
@@ -19,6 +20,10 @@ export default function Organizations() {
   const [selectedOrg, setSelectedOrg] = useState(null);
   const [showDetailModal, setShowDetailModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
+  const [showFeatureModal, setShowFeatureModal] = useState(false);
+  const [featureOrg, setFeatureOrg] = useState(null);
+  const [featureDuration, setFeatureDuration] = useState(30);
+  const [featureAmount, setFeatureAmount] = useState('0');
   const [saving, setSaving] = useState(false);
   const [actionError, setActionError] = useState(null);
 
@@ -32,6 +37,7 @@ export default function Organizations() {
     address: '',
     website: '',
     billing_model: 'subscription',
+    account_type: 'agency',
     plan_id: 2,
     custom_price: '',
     custom_commission_rate: '',
@@ -102,6 +108,7 @@ export default function Organizations() {
       website: org.website || '',
       status: org.status,
       billing_model: org.billing_model,
+      account_type: org.account_type || 'agency',
       plan_id: org.plan_id || 2,
       custom_price: org.sub_custom_price || org.custom_price || '',
       custom_commission_rate: org.custom_commission_rate || '',
@@ -129,9 +136,9 @@ export default function Organizations() {
       await api.post('/platform/organizations', payload);
       setShowCreateModal(false);
       loadData();
-      alert(`Agency "${newOrgForm.name}" created successfully with initial Admin user!`);
+      alert(`Account "${newOrgForm.name}" created successfully with initial Admin user!`);
     } catch (err) {
-      setActionError(err.message || 'Failed to create agency');
+      setActionError(err.message || 'Failed to create account');
     } finally {
       setSaving(false);
     }
@@ -172,12 +179,54 @@ export default function Organizations() {
       await api.put(`/platform/organizations/${org.id}`, { status: nextStatus });
       loadData();
     } catch (err) {
-      alert('Status update failed: ' + err.message);
+      alert('Failed to change agency status: ' + err.message);
+    }
+  };
+
+  const handleApproveAgency = async (org) => {
+    if (!window.confirm(`Approve prospect application for "${org.name}"? This will activate the agency, provision a trial subscription, and enable the administrator login.`)) return;
+    try {
+      setLoading(true);
+      const res = await api.post(`/platform/organizations/${org.id}/approve`);
+      alert(res.message || `Agency "${org.name}" has been approved and activated!`);
+      loadData();
+    } catch (err) {
+      alert('Approval failed: ' + (err.message || 'Unknown error'));
+      setLoading(false);
+    }
+  };
+
+  const openFeatureModal = (org) => {
+    setFeatureOrg(org);
+    setFeatureDuration(30);
+    setFeatureAmount('0');
+    setShowFeatureModal(true);
+  };
+
+  const handleSaveFeature = async (e) => {
+    e.preventDefault();
+    if (!featureOrg) return;
+    try {
+      setSaving(true);
+      await api.post('/platform/featured', {
+        target_type: 'organization',
+        target_id: featureOrg.id,
+        duration_days: parseInt(featureDuration, 10),
+        amount: parseFloat(featureAmount) || 0,
+      });
+      setShowFeatureModal(false);
+      loadData();
+      alert(`Featured placement successfully granted for "${featureOrg.name}" (${featureDuration} days)!`);
+    } catch (err) {
+      alert('Failed to grant featured placement: ' + err.message);
+    } finally {
+      setSaving(false);
     }
   };
 
   const filtered = orgs.filter((o) => {
     if (filterStatus !== 'all' && o.status !== filterStatus) return false;
+    if (filterAccountType !== 'all' && (o.account_type || 'agency') !== filterAccountType) return false;
     if (searchQuery) {
       const q = searchQuery.toLowerCase();
       return (
@@ -192,7 +241,10 @@ export default function Organizations() {
 
   const activeCount = orgs.filter((o) => o.status === 'active').length;
   const trialCount = orgs.filter((o) => o.status === 'trial').length;
+  const prospectCount = orgs.filter((o) => o.status === 'prospect').length;
   const suspendedCount = orgs.filter((o) => o.status === 'suspended').length;
+  const agencyCount = orgs.filter((o) => (o.account_type || 'agency') === 'agency').length;
+  const soloCount = orgs.filter((o) => o.account_type === 'individual').length;
 
   if (loading) return <PageLoading />;
 
@@ -240,8 +292,44 @@ export default function Organizations() {
         />
       </div>
 
+      {/* Pending Prospects Alert Banner */}
+      {prospectCount > 0 && (
+        <div
+          style={{
+            background: '#ecfdf5',
+            border: '1px solid #a7f3d0',
+            padding: '12px 18px',
+            borderRadius: 8,
+            marginBottom: 16,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <Icon name="checkCircle" size={20} style={{ color: '#059669' }} />
+            <div>
+              <strong style={{ color: '#065f46', fontSize: 14 }}>
+                {prospectCount} Agency Application{prospectCount > 1 ? 's' : ''} Pending Review
+              </strong>
+              <div style={{ color: '#047857', fontSize: 12.5, marginTop: 2 }}>
+                Brokerages have applied through the marketplace self-service portal and are awaiting platform approval.
+              </div>
+            </div>
+          </div>
+          <button
+            className="btn btn-sm"
+            style={{ background: '#059669', color: '#fff', border: 'none', fontWeight: 700 }}
+            onClick={() => setFilterStatus('prospect')}
+          >
+            Review Applications
+          </button>
+        </div>
+      )}
+
       {/* ── Search & Filter Controls ── */}
-      <div className="filters">
+      <div className="filters" style={{ flexWrap: 'wrap', gap: 12 }}>
         <div className="search" style={{ minWidth: 280, flex: 1 }}>
           <Icon name="search" />
           <input
@@ -253,8 +341,26 @@ export default function Organizations() {
 
         <div className="tabs" style={{ margin: 0 }}>
           {[
-            { id: 'all', label: 'All Agencies', count: orgs.length },
+            { id: 'all', label: 'All Account Types', count: orgs.length },
+            { id: 'agency', label: 'Agencies / Teams', count: agencyCount },
+            { id: 'individual', label: 'Solo Agents', count: soloCount },
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              className={filterAccountType === tab.id ? 'active' : ''}
+              onClick={() => setFilterAccountType(tab.id)}
+            >
+              {tab.label}
+              <span style={{ marginLeft: 6, opacity: 0.65, fontSize: 11 }}>({tab.count})</span>
+            </button>
+          ))}
+        </div>
+
+        <div className="tabs" style={{ margin: 0 }}>
+          {[
+            { id: 'all', label: 'All Statuses', count: orgs.length },
             { id: 'active', label: 'Active', count: activeCount },
+            { id: 'prospect', label: 'Prospects', count: prospectCount },
             { id: 'trial', label: 'Trial', count: trialCount },
             { id: 'suspended', label: 'Suspended', count: suspendedCount },
           ].map((tab) => (
@@ -273,33 +379,35 @@ export default function Organizations() {
       {/* ── Tenant Agencies Master Table ── */}
       <Card>
         <CardHead
-          title={`All Brokerages & Agencies (${filtered.length})`}
-          sub="Master registry of tenant companies, license limits, and current active states"
+          title={`All Brokerages & Accounts (${filtered.length})`}
+          sub="Master registry of tenant companies, account tiers, license limits, and current active states"
         />
         <div className="table-wrap">
           <table className="tbl">
             <thead>
               <tr>
-                <th>Agency Name</th>
+                <th>Agency / Account</th>
+                <th>Account Type</th>
                 <th>Location</th>
                 <th>Plan Tier</th>
                 <th>Pricing / Billing</th>
                 <th>Seat Quota</th>
                 <th>Listings Quota</th>
                 <th>Status</th>
-                <th style={{ textAlign: 'right' }}>Actions</th>
+                <th style={{ textAlign: 'right', minWidth: 200 }}>Actions</th>
               </tr>
             </thead>
             <tbody>
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={8} style={{ textAlign: 'center', padding: '36px 12px', color: 'var(--muted)' }}>
+                  <td colSpan={9} style={{ textAlign: 'center', padding: '36px 12px', color: 'var(--muted)' }}>
                     No tenant agencies match your criteria.
                   </td>
                 </tr>
               ) : (
                 filtered.map((org) => {
                   const effectivePrice = org.sub_custom_price || org.custom_price || org.plan_price || 0;
+                  const isFeatured = Boolean(org.featured_until && new Date(org.featured_until) > new Date());
                   return (
                     <tr key={org.id}>
                       <td>
@@ -309,6 +417,11 @@ export default function Organizations() {
                             <div className="cell-title" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                               {org.name}
                               {org.id === 1 && <Badge status="starter">Flagship</Badge>}
+                              {isFeatured && (
+                                <span style={{ fontSize: 10.5, fontWeight: 800, color: '#b45309', background: '#fef3c7', border: '1px solid #fde68a', padding: '1px 6px', borderRadius: 4 }}>
+                                  ⭐ FEATURED
+                                </span>
+                              )}
                             </div>
                             <div className="cell-sub">
                               {org.email} • <span style={{ fontFamily: 'monospace' }}>/{org.slug}</span>
@@ -317,17 +430,51 @@ export default function Organizations() {
                         </div>
                       </td>
                       <td>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                          <Icon name="mapPin" size={13} style={{ color: 'var(--muted-2)' }} />
-                          <span>{org.city || '—'}</span>
-                        </div>
+                        {org.account_type === 'individual' ? (
+                          <span style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 5,
+                            padding: '3px 8px',
+                            borderRadius: 6,
+                            background: '#eff6ff',
+                            color: '#1d4ed8',
+                            fontSize: 12,
+                            fontWeight: 700,
+                            border: '1px solid #bfdbfe'
+                          }}>
+                            <Icon name="user" size={12} /> Solo Agent
+                          </span>
+                        ) : (
+                          <span style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 5,
+                            padding: '3px 8px',
+                            borderRadius: 6,
+                            background: '#f5f3ff',
+                            color: '#6d28d9',
+                            fontSize: 12,
+                            fontWeight: 700,
+                            border: '1px solid #ddd6fe'
+                          }}>
+                            <Icon name="users" size={12} /> Team / Agency
+                          </span>
+                        )}
                       </td>
                       <td>
-                        <Badge status={org.plan_name?.toLowerCase() || 'professional'}>
-                          {org.plan_name || 'Professional'}
-                        </Badge>
-                        <div className="cell-sub" style={{ textTransform: 'capitalize', marginTop: 3 }}>
-                          {org.billing_model}
+                        <div style={{ fontWeight: 600 }}>{org.city || '—'}</div>
+                        {org.address && <div className="cell-sub">{org.address}</div>}
+                      </td>
+                      <td>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <span style={{ fontWeight: 700 }}>{org.plan_name || 'Free'}</span>
+                          <span style={{ fontSize: 11, color: 'var(--muted)', textTransform: 'capitalize' }}>
+                            ({org.sub_billing_interval || 'monthly'})
+                          </span>
+                        </div>
+                        <div className="cell-sub">
+                          Tier: <strong style={{ color: 'var(--ink)' }}>{org.plan_code || 'standard'}</strong>
                         </div>
                       </td>
                       <td>
@@ -358,10 +505,57 @@ export default function Organizations() {
                         <div className="cell-sub">properties</div>
                       </td>
                       <td>
-                        <Badge status={org.status} />
+                        {org.status === 'prospect' ? (
+                          <Badge status="orange">Application</Badge>
+                        ) : (
+                          <Badge status={org.status} />
+                        )}
                       </td>
-                      <td style={{ textAlign: 'right' }}>
-                        <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+                      <td style={{ textAlign: 'right', minWidth: 200 }}>
+                        <div className="tbl-actions" style={{ justifyContent: 'flex-end' }}>
+                          {org.status === 'prospect' ? (
+                            <button
+                              className="btn sm"
+                              style={{
+                                background: '#10b981',
+                                color: '#ffffff',
+                                border: 'none',
+                                fontWeight: 700,
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 4,
+                                padding: '5px 12px',
+                                fontSize: 12,
+                                boxShadow: '0 0 10px rgba(16, 185, 129, 0.4)',
+                                cursor: 'pointer',
+                              }}
+                              onClick={() => handleApproveAgency(org)}
+                              title="Approve prospect application and activate agency"
+                            >
+                              <Icon name="check" size={13} /> Approve
+                            </button>
+                          ) : (
+                            <button
+                              className="btn sm"
+                              style={{
+                                background: isFeatured ? '#fef3c7' : '#f8fafc',
+                                color: isFeatured ? '#b45309' : 'var(--ink)',
+                                border: isFeatured ? '1px solid #fde68a' : '1px solid #e2e8f0',
+                                fontWeight: isFeatured ? 700 : 600,
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 4,
+                                padding: '5px 9px',
+                                fontSize: 11.5,
+                                cursor: 'pointer',
+                              }}
+                              onClick={() => openFeatureModal(org)}
+                              title={isFeatured ? `Featured boost until ${new Date(org.featured_until).toLocaleDateString()}` : 'Grant Featured Placement Boost'}
+                            >
+                              <Icon name="star" size={12} style={{ color: isFeatured ? '#eab308' : '#94a3b8' }} />
+                              <span>{isFeatured ? 'Featured' : 'Feature'}</span>
+                            </button>
+                          )}
                           <button
                             className="btn ghost sm btn-icon"
                             onClick={() => openDetails(org)}
@@ -376,7 +570,7 @@ export default function Organizations() {
                           >
                             <Icon name="edit" size={14} />
                           </button>
-                          {org.id !== 1 && (
+                          {org.id !== 1 && org.status !== 'prospect' && (
                             <button
                               className={`btn sm ${org.status === 'active' ? 'danger' : 'outline'}`}
                               onClick={() => toggleAgencyStatus(org)}
@@ -408,12 +602,31 @@ export default function Organizations() {
               </div>
             )}
 
-            <div style={{ fontSize: 12, fontWeight: 800, textTransform: 'uppercase', color: 'var(--purple)', letterSpacing: '0.05em', marginBottom: 12, borderBottom: '1px solid var(--line)', paddingBottom: 6 }}>
-              1. Agency Profile & Legal Entity
+            <div className="form-section-title">
+              1. Account Classification & Profile
             </div>
             <div className="form-grid mb-16">
               <div className="field">
-                <label>Agency Name *</label>
+                <label>Account Type *</label>
+                <select
+                  value={newOrgForm.account_type}
+                  onChange={(e) => {
+                    const type = e.target.value;
+                    const soloPlan = plans.find((p) => p.code === 'solo' || p.audience === 'individual');
+                    const agencyPlan = plans.find((p) => p.audience === 'agency' || p.audience === 'both');
+                    setNewOrgForm({
+                      ...newOrgForm,
+                      account_type: type,
+                      plan_id: type === 'individual' && soloPlan ? soloPlan.id : (agencyPlan ? agencyPlan.id : newOrgForm.plan_id),
+                    });
+                  }}
+                >
+                  <option value="agency">Team / Agency (Can invite agents & staff)</option>
+                  <option value="individual">Solo Agent (Independent, 1 user only)</option>
+                </select>
+              </div>
+              <div className="field">
+                <label>Agency / Business Name *</label>
                 <input
                   required
                   placeholder="e.g. Pacific Coast Luxury Realty"
@@ -465,7 +678,7 @@ export default function Organizations() {
               </div>
             </div>
 
-            <div style={{ fontSize: 12, fontWeight: 800, textTransform: 'uppercase', color: 'var(--purple)', letterSpacing: '0.05em', marginTop: 20, marginBottom: 12, borderBottom: '1px solid var(--line)', paddingBottom: 6 }}>
+            <div className="form-section-title">
               2. Subscription Tier & Quota Limits
             </div>
             <div className="form-grid mb-16">
@@ -475,11 +688,13 @@ export default function Organizations() {
                   value={newOrgForm.plan_id}
                   onChange={(e) => setNewOrgForm({ ...newOrgForm, plan_id: e.target.value })}
                 >
-                  {plans.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name} ({money(p.price_monthly)}/mo) — {p.max_users} users, {p.max_properties} listings
-                    </option>
-                  ))}
+                  {plans
+                    .filter((p) => !p.audience || p.audience === 'both' || p.audience === newOrgForm.account_type)
+                    .map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} ({money(p.price_monthly)}/mo) — {p.max_users} users, {p.max_properties} listings
+                      </option>
+                    ))}
                 </select>
               </div>
               <div className="field">
@@ -534,7 +749,7 @@ export default function Organizations() {
               </div>
             </div>
 
-            <div style={{ fontSize: 12, fontWeight: 800, textTransform: 'uppercase', color: 'var(--purple)', letterSpacing: '0.05em', marginTop: 20, marginBottom: 12, borderBottom: '1px solid var(--line)', paddingBottom: 6 }}>
+            <div className="form-section-title">
               3. Initial Principal Admin Account
             </div>
             <div className="form-grid mb-16">
@@ -591,7 +806,20 @@ export default function Organizations() {
               </div>
             )}
 
+            <div className="form-section-title">
+              1. Organization Identity & Status
+            </div>
             <div className="form-grid mb-16">
+              <div className="field">
+                <label>Account Type</label>
+                <select
+                  value={editForm.account_type || 'agency'}
+                  onChange={(e) => setEditForm({ ...editForm, account_type: e.target.value })}
+                >
+                  <option value="agency">Team / Agency</option>
+                  <option value="individual">Solo Agent (Independent)</option>
+                </select>
+              </div>
               <div className="field">
                 <label>Agency Name</label>
                 <input
@@ -612,6 +840,12 @@ export default function Organizations() {
                   <option value="cancelled">Cancelled</option>
                 </select>
               </div>
+            </div>
+
+            <div className="form-section-title">
+              2. Plan, Billing & Limit Overrides
+            </div>
+            <div className="form-grid mb-16">
               <div className="field">
                 <label>Assigned Plan Tier</label>
                 <select
@@ -692,6 +926,43 @@ export default function Organizations() {
       {/* ── Modal: Agency 360° Inspection ── */}
       {showDetailModal && selectedOrg && (
         <Modal title={`Agency 360° • ${selectedOrg.organization?.name}`} size="lg" onClose={() => setShowDetailModal(false)}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14 }}>
+            {selectedOrg.organization?.account_type === 'individual' ? (
+              <span style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                padding: '3px 8px',
+                borderRadius: 6,
+                background: '#eff6ff',
+                color: '#1d4ed8',
+                border: '1px solid #bfdbfe',
+                fontSize: 12,
+                fontWeight: 700
+              }}>
+                <Icon name="user" size={13} /> Solo Agent Account
+              </span>
+            ) : (
+              <span style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                padding: '3px 8px',
+                borderRadius: 6,
+                background: '#f8fafc',
+                color: '#475569',
+                border: '1px solid #e2e8f0',
+                fontSize: 12,
+                fontWeight: 600
+              }}>
+                <Icon name="users" size={13} /> Team / Agency Account
+              </span>
+            )}
+            <span style={{ fontSize: 13, color: 'var(--muted)' }}>
+              Plan: <strong>{selectedOrg.organization?.plan_name || 'Standard'}</strong>
+            </span>
+          </div>
+
           {/* Quick Metrics */}
           <div className="stat-grid mb-16" style={{ gridTemplateColumns: 'repeat(4, 1fr)' }}>
             <div className="stat" style={{ padding: '12px 14px' }}>
@@ -776,6 +1047,77 @@ export default function Organizations() {
               Edit Configuration
             </Button>
           </div>
+        </Modal>
+      )}
+
+      {/* ── Modal: Featured Placement Boost ── */}
+      {showFeatureModal && featureOrg && (
+        <Modal
+          title={`Marketplace Featured Placement • ${featureOrg.name}`}
+          size="md"
+          onClose={() => setShowFeatureModal(false)}
+        >
+          <form onSubmit={handleSaveFeature}>
+            <div
+              style={{
+                marginBottom: 18,
+                padding: '14px 16px',
+                background: '#fefce8',
+                border: '1px solid #fef08a',
+                borderRadius: 10,
+                color: '#854d0e',
+                fontSize: 13,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                <Icon name="star" size={16} style={{ color: '#eab308' }} />
+                <strong style={{ color: '#713f12' }}>Featured Monetization &amp; Directory Boost</strong>
+              </div>
+              <div style={{ color: '#a16207', lineHeight: 1.5 }}>
+                Boosting this agency pins them to the top of the public <code>/agencies</code> directory with a gold verified badge and highlights their listings across the marketing portal.
+              </div>
+            </div>
+
+            <div className="form-grid mb-16">
+              <div className="field full">
+                <label>Agency Name</label>
+                <input disabled value={featureOrg.name} style={{ background: '#f1f5f9', fontWeight: 600 }} />
+              </div>
+              <div className="field">
+                <label>Boost Duration *</label>
+                <select
+                  value={featureDuration}
+                  onChange={(e) => setFeatureDuration(e.target.value)}
+                >
+                  <option value={14}>14 Days ($99)</option>
+                  <option value={30}>30 Days / 1 Month ($189)</option>
+                  <option value={60}>60 Days / 2 Months ($349)</option>
+                  <option value={90}>90 Days / Quarterly ($499)</option>
+                  <option value={180}>180 Days / 6 Months ($899)</option>
+                </select>
+              </div>
+              <div className="field">
+                <label>Fee Charged ($)</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={featureAmount}
+                  onChange={(e) => setFeatureAmount(e.target.value)}
+                  placeholder="0.00"
+                />
+              </div>
+            </div>
+
+            <div className="modal-foot">
+              <Button type="button" variant="outline" onClick={() => setShowFeatureModal(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" variant="primary" icon="star" disabled={saving}>
+                {saving ? 'Applying…' : 'Activate Featured Placement'}
+              </Button>
+            </div>
+          </form>
         </Modal>
       )}
     </Layout>

@@ -5,6 +5,8 @@ import { Avatar } from './ui.jsx';
 import { useAuth, can } from '../auth.jsx';
 import { api } from '../api.js';
 import { fromNow } from '../format.js';
+import { useI18n } from '../i18n/I18nContext.jsx';
+import LocaleSelector from './LocaleSelector.jsx';
 
 const SUPER_ADMIN_NAV = [
   { to: '/admin', icon: 'home', label: 'Platform Overview', end: true },
@@ -12,6 +14,7 @@ const SUPER_ADMIN_NAV = [
   { to: '/admin/plans', icon: 'layers', label: 'Plans & Tiers' },
   { to: '/admin/invoices', icon: 'dollar', label: 'Platform Invoices' },
   { to: '/admin/audit-logs', icon: 'file', label: 'Global Audit Logs' },
+  { to: '/settings/landing-page', icon: 'feather', label: 'Flagship Portal Editor' },
 ];
 
 const TENANT_NAV = [
@@ -26,6 +29,8 @@ const TENANT_NAV = [
   { to: '/finance', icon: 'dollar', label: 'Finance', roles: ['admin', 'manager', 'accountant'] },
   { to: '/team-roles', icon: 'shield', label: 'Team & Roles', roles: ['admin', 'manager'] },
   { to: '/billing', icon: 'briefcase', label: 'Agency Billing', roles: ['admin', 'manager'] },
+  { to: '/agency-settings', icon: 'sliders', label: 'Agency Branding', roles: ['admin', 'manager'] },
+  { to: '/settings/landing-page', icon: 'feather', label: 'Theme & Portal Editor', roles: ['admin', 'manager'] },
   { to: '/agents', icon: 'award', label: 'Agents', roles: ['admin', 'manager'] },
   { to: '/owners', icon: 'user', label: 'Owners' },
   { to: '/maintenance', icon: 'wrench', label: 'Maintenance' },
@@ -36,10 +41,18 @@ const TENANT_NAV = [
 
 function Sidebar({ collapsed, onToggleCollapse, mobileOpen, onCloseMobile }) {
   const { user, logout } = useAuth();
+  const { t } = useI18n();
   const isSuperAdmin = user?.role === 'super_admin';
+  const isIndividual = user?.organization_account_type === 'individual';
   const navList = isSuperAdmin
     ? SUPER_ADMIN_NAV
-    : TENANT_NAV.filter((n) => !n.roles || can(user, ...n.roles));
+    : TENANT_NAV.filter((n) => {
+        if (n.roles && !can(user, ...n.roles)) return false;
+        if (isIndividual && (n.to === '/team-roles' || n.to === '/agents')) {
+          return false;
+        }
+        return true;
+      });
   const homeLink = isSuperAdmin ? '/admin' : '/dashboard';
 
   return (
@@ -52,7 +65,7 @@ function Sidebar({ collapsed, onToggleCollapse, mobileOpen, onCloseMobile }) {
           onClick={onCloseMobile}
         >
           <img src="/logo.png" alt="NATSTONE HOMES" className="brand-img" />
-          {(!collapsed || mobileOpen) && <span className="brand-text">NATSTONE HOMES</span>}
+          <span className="brand-text">NATSTONE HOMES</span>
         </NavLink>
         {/* Desktop collapse toggle */}
         <button
@@ -77,20 +90,24 @@ function Sidebar({ collapsed, onToggleCollapse, mobileOpen, onCloseMobile }) {
       </div>
 
       <div className="nav-list">
-        {navList.map((n) => (
-          <NavLink
-            key={n.to}
-            to={n.to}
-            end={n.end}
-            className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
-            title={collapsed && !mobileOpen ? n.label : undefined}
-            onClick={onCloseMobile}
-          >
-            <Icon name={n.icon} size={20} />
-            <span className="nav-label">{n.label}</span>
-            {collapsed && !mobileOpen && <span className="tip">{n.label}</span>}
-          </NavLink>
-        ))}
+        {navList.map((n) => {
+          const navKey = n.to.replace(/^\//, '').replace(/-/g, '_').split('/')[0] || 'dashboard';
+          const localizedLabel = t(`nav.${navKey}`, null, n.label);
+          return (
+            <NavLink
+              key={n.to}
+              to={n.to}
+              end={n.end}
+              className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+              title={collapsed && !mobileOpen ? localizedLabel : undefined}
+              onClick={onCloseMobile}
+            >
+              <Icon name={n.icon} size={20} />
+              <span className="nav-label">{localizedLabel}</span>
+              {collapsed && !mobileOpen && <span className="tip">{localizedLabel}</span>}
+            </NavLink>
+          );
+        })}
       </div>
 
       <div className="sidebar-bottom">
@@ -99,37 +116,37 @@ function Sidebar({ collapsed, onToggleCollapse, mobileOpen, onCloseMobile }) {
           className="nav-item"
           target="_blank"
           rel="noreferrer"
-          title={collapsed && !mobileOpen ? 'Public Portal' : undefined}
+          title={collapsed && !mobileOpen ? t('nav.portal', null, 'Public Portal') : undefined}
           onClick={onCloseMobile}
         >
           <Icon name="globe" size={20} />
-          <span className="nav-label">Public Portal</span>
-          {collapsed && !mobileOpen && <span className="tip">Public Portal</span>}
+          <span className="nav-label">{t('nav.portal', null, 'Public Portal')}</span>
+          {collapsed && !mobileOpen && <span className="tip">{t('nav.portal', null, 'Public Portal')}</span>}
         </a>
 
         <NavLink
           to="/settings"
           className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
-          title={collapsed && !mobileOpen ? 'Settings' : undefined}
+          title={collapsed && !mobileOpen ? t('nav.settings', null, 'Settings') : undefined}
           onClick={onCloseMobile}
         >
-          <Icon name="settings" size={20} />
-          <span className="nav-label">Settings</span>
-          {collapsed && !mobileOpen && <span className="tip">Settings</span>}
+          <Icon name="sliders" size={20} />
+          <span className="nav-label">{t('nav.settings', null, 'Settings')}</span>
+          {collapsed && !mobileOpen && <span className="tip">{t('nav.settings', null, 'Settings')}</span>}
         </NavLink>
 
         <button
-          className="nav-item"
+          type="button"
+          className="nav-item logout"
           onClick={() => {
-            onCloseMobile?.();
+            onCloseMobile();
             logout();
           }}
-          title={collapsed && !mobileOpen ? 'Sign out' : undefined}
-          type="button"
+          title={collapsed && !mobileOpen ? t('nav.logout', null, 'Sign Out') : undefined}
         >
           <Icon name="logout" size={20} />
-          <span className="nav-label">Sign out</span>
-          {collapsed && !mobileOpen && <span className="tip">Sign out</span>}
+          <span className="nav-label">{t('nav.logout', null, 'Sign Out')}</span>
+          {collapsed && !mobileOpen && <span className="tip">{t('nav.logout', null, 'Sign Out')}</span>}
         </button>
       </div>
     </aside>
@@ -184,26 +201,67 @@ function Notifications() {
         {unread > 0 && <span className="dot">{unread}</span>}
       </button>
       {open && (
-        <div className="dropdown">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '14px 16px' }}>
-            <strong style={{ fontSize: 14 }}>Notifications</strong>
-            {unread > 0 && (
-              <span className="link" style={{ fontSize: 12 }} onClick={markAll}>
-                Mark all read
-              </span>
-            )}
-          </div>
-          <div style={{ maxHeight: 380, overflowY: 'auto' }}>
-            {items.length === 0 && <div style={{ padding: '20px 16px', color: 'var(--muted)', fontSize: 13 }}>No notifications</div>}
-            {items.map((n) => (
-              <div key={n.id} className={`dd-item ${n.read ? '' : 'unread'}`} onClick={() => click(n)}>
-                <div style={{ fontWeight: 800, fontSize: 13 }}>{n.title}</div>
-                {n.body && <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 2 }}>{n.body}</div>}
-                <div style={{ fontSize: 11, color: 'var(--muted-2)', marginTop: 4 }}>{fromNow(n.created_at)}</div>
+        <>
+          <div className="dropdown-backdrop" onClick={() => setOpen(false)} />
+          <div className="dropdown notifications-dropdown">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '14px 16px', borderBottom: '1px solid var(--line)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <strong style={{ fontSize: 14 }}>Notifications</strong>
+                {unread > 0 && (
+                  <span style={{ background: '#fde8ed', color: 'var(--red)', fontSize: 11, fontWeight: 800, padding: '2px 7px', borderRadius: 10 }}>
+                    {unread} new
+                  </span>
+                )}
               </div>
-            ))}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                {unread > 0 && (
+                  <button
+                    type="button"
+                    className="link"
+                    style={{ fontSize: 12, border: 'none', background: 'transparent', padding: 0, cursor: 'pointer' }}
+                    onClick={markAll}
+                  >
+                    Mark all read
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="dropdown-close-btn"
+                  onClick={() => setOpen(false)}
+                  aria-label="Close notifications"
+                  style={{
+                    border: 'none',
+                    background: '#f1eff8',
+                    borderRadius: 6,
+                    width: 26,
+                    height: 26,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'pointer',
+                    color: 'var(--muted)',
+                  }}
+                >
+                  <Icon name="x" size={14} />
+                </button>
+              </div>
+            </div>
+            <div className="notifications-list" style={{ maxHeight: 380, overflowY: 'auto' }}>
+              {items.length === 0 && (
+                <div style={{ padding: '28px 16px', textAlign: 'center', color: 'var(--muted)', fontSize: 13 }}>
+                  No notifications
+                </div>
+              )}
+              {items.map((n) => (
+                <div key={n.id} className={`dd-item ${n.read ? '' : 'unread'}`} onClick={() => click(n)}>
+                  <div className="dd-title" style={{ fontWeight: 800, fontSize: 13, color: 'var(--ink)' }}>{n.title}</div>
+                  {n.body && <div className="dd-body" style={{ fontSize: 12, color: 'var(--muted)', marginTop: 2, lineHeight: 1.4 }}>{n.body}</div>}
+                  <div className="dd-time" style={{ fontSize: 11, color: 'var(--muted-2)', marginTop: 4 }}>{fromNow(n.created_at)}</div>
+                </div>
+              ))}
+            </div>
           </div>
-        </div>
+        </>
       )}
     </div>
   );
@@ -228,7 +286,7 @@ function Topbar({ title, subtitle, actions, onToggleMobile }) {
 
   return (
     <div className="topbar">
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
         <button
           className="sidebar-toggle-btn mobile-only"
           onClick={onToggleMobile}
@@ -238,9 +296,9 @@ function Topbar({ title, subtitle, actions, onToggleMobile }) {
         >
           <Icon name="menu" size={18} />
         </button>
-        <div>
+        <div style={{ minWidth: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            <h1>{title}</h1>
+            <h1 style={{ whiteSpace: 'nowrap' }}>{title}</h1>
             {isSuperAdmin ? (
               <span
                 style={{
@@ -254,7 +312,9 @@ function Topbar({ title, subtitle, actions, onToggleMobile }) {
                   fontSize: 11,
                   fontWeight: 700,
                   letterSpacing: 0.3,
-                  border: '1px solid #4338ca'
+                  border: '1px solid #4338ca',
+                  whiteSpace: 'nowrap',
+                  flexShrink: 0,
                 }}
               >
                 👑 Platform Super Admin
@@ -271,7 +331,9 @@ function Topbar({ title, subtitle, actions, onToggleMobile }) {
                   borderRadius: 14,
                   fontSize: 11,
                   fontWeight: 700,
-                  border: '1px solid #bfdbfe'
+                  border: '1px solid #bfdbfe',
+                  whiteSpace: 'nowrap',
+                  flexShrink: 0,
                 }}
               >
                 🏢 {user?.organization?.name || 'NATSTONE HOMES'}
@@ -291,12 +353,13 @@ function Topbar({ title, subtitle, actions, onToggleMobile }) {
           />
         </form>
         {actions}
+        <LocaleSelector compact={true} />
         <Notifications />
         <div className="user-chip" onClick={() => navigate('/settings')}>
           <Avatar src={user?.avatar_url} name={user?.name} size={42} square />
           <div className="user-chip-text">
-            <div className="name">{user?.name}</div>
-            <div className="role" style={{ textTransform: 'capitalize' }}>
+            <div className="name" style={{ whiteSpace: 'nowrap' }}>{user?.name}</div>
+            <div className="role" style={{ textTransform: 'capitalize', whiteSpace: 'nowrap' }}>
               {isSuperAdmin ? 'Platform Owner' : (user?.title || user?.role)}
             </div>
           </div>

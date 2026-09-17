@@ -29,6 +29,13 @@ import partnerRoutes from './routes/partners.js';
 import platformRoutes from './routes/platform.js';
 import tenantRoutes from './routes/tenants.js';
 import projectRoutes from './routes/projects.js';
+import currencyRoutes from './routes/currency.js';
+import translationRoutes from './routes/translations.js';
+import { migrateTenantBranding } from './scripts/migrate-tenant-branding.js';
+import { runAccountTypesMigration } from './scripts/migrate-account-types.js';
+import { runI18nCurrencyMigration } from './scripts/migrate-i18n-currency.js';
+import { runIsolationTests } from './scripts/test-multi-tenant-isolation.js';
+import { exchangeRateService } from './services/exchangeRateService.js';
 
 const app = express();
 
@@ -53,13 +60,36 @@ app.use('/uploads', express.static(UPLOAD_DIR));
 // Public unauthenticated routes for marketing portal
 app.use('/api/public', publicRoutes);
 
-// Health check
+// Health check & DB diagnostics
 app.get('/api/health', async (req, res) => {
   try {
-    await pool.query('SELECT 1');
-    res.json({ ok: true, db: 'connected' });
+    // Terminate any idle in transaction sessions older than 5 seconds
+    await pool.query(`
+      SELECT pg_terminate_backend(pid)
+      FROM pg_stat_activity
+      WHERE state LIKE 'idle in transaction%'
+        AND state_change < now() - INTERVAL '5 seconds'
+        AND pid <> pg_backend_pid();
+    `).catch(() => {});
+
+    const act = await pool.query(`
+      SELECT pid, state, query, wait_event_type, wait_event
+      FROM pg_stat_activity
+      WHERE datname = current_database() AND pid <> pg_backend_pid()
+    `);
+    res.json({ ok: true, db: 'connected', activities: act.rows });
   } catch (err) {
     res.status(500).json({ ok: false, db: 'disconnected', error: err.message });
+  }
+});
+
+// Automated Multi-Tenant SaaS Test Suite Endpoint
+app.get('/api/test-saas', async (req, res) => {
+  try {
+    const result = await runIsolationTests();
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
   }
 });
 
@@ -86,6 +116,8 @@ app.use('/api/reviews', reviewRoutes);
 app.use('/api/partners', partnerRoutes);
 app.use('/api/platform', platformRoutes);
 app.use('/api/tenant', tenantRoutes);
+app.use('/api/currency', currencyRoutes);
+app.use('/api/translations', translationRoutes);
 
 // 404 for unknown API routes
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
@@ -102,7 +134,15 @@ app.use((err, req, res, next) => {
   res.status(err.status || 500).json({ error: err.message || 'Server error' });
 });
 
-app.listen(config.port, () => {
+app.listen(config.port, async () => {
   console.log(`\n🏠 Real Estate CRM API running on http://localhost:${config.port}`);
   console.log(`   CORS origin: ${config.clientUrl}`);
+  try {
+    await migrateTenantBranding();
+    await runAccountTypesMigration();
+    await runI18nCurrencyMigration();
+    await exchangeRateService.getRates();
+  } catch (err) {
+    console.error('Migration execution error on startup:', err);
+  }
 });

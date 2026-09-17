@@ -10,6 +10,8 @@ export default function MarketAnalyticsSection({
   onSelectProperty,
   isHeroLayer = false,
 }) {
+  if (analyticsConfig.enabled === false) return null;
+
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [range, setRange] = useState(analyticsConfig.default_range || '30d');
@@ -84,7 +86,9 @@ export default function MarketAnalyticsSection({
   return (
     <div
       style={{
-        background: isHeroLayer
+        background: analyticsConfig.background_image_url
+          ? `linear-gradient(rgba(255, 255, 255, 0.92), rgba(255, 255, 255, 0.92)), url('${analyticsConfig.background_image_url}') center/cover no-repeat`
+          : isHeroLayer
           ? 'rgba(25, 17, 60, 0.72)'
           : '#ffffff',
         backdropFilter: isHeroLayer ? 'blur(16px)' : 'none',

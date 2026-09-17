@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import Layout from '../components/Layout.jsx';
-import { Card, CardHead, Button, Badge, Avatar, PageLoading, Tabs, Modal } from '../components/ui.jsx';
+import { Card, CardHead, Button, Badge, Avatar, PageLoading, Tabs, Modal, Printable, printSection } from '../components/ui.jsx';
 import Icon from '../components/Icon.jsx';
 import LeafletMap from '../components/LeafletMap.jsx';
 import { api, assetUrl } from '../api.js';
@@ -11,6 +11,7 @@ import { money, num, label as fmtLabel, dateShort } from '../format.js';
 
 import AddToShortlistModal from '../components/AddToShortlistModal.jsx';
 import DocGeneratorModal from '../components/DocGeneratorModal.jsx';
+import CurrencyConverterWidget from '../components/CurrencyConverterWidget.jsx';
 
 const STATUSES = ['available', 'reserved', 'pending', 'sold', 'rented', 'off_market'];
 
@@ -90,6 +91,8 @@ export default function PropertyDetail() {
         <div className="kv"><span className="k">Listed</span><span className="v">{dateShort(p.created_at)}</span></div>
       </Card>
 
+      <CurrencyConverterWidget amount={p.price} baseCurrency={p.currency || 'ETB'} />
+
       {editable && (
         <Card>
           <CardHead title="Manage" />
@@ -141,7 +144,7 @@ export default function PropertyDetail() {
       actions={
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <Button variant="ghost" icon="chevronLeft" onClick={() => navigate('/properties')}>Back</Button>
-          <Button variant="ghost" icon="printer" onClick={() => window.print()}>Print Property</Button>
+          <Button variant="ghost" icon="printer" onClick={() => printSection('property-brief')}>Print Property</Button>
           <Button variant="ghost" icon="scale" onClick={() => navigate(`/compare?ids=${p.id}`)}>Compare</Button>
           <Button variant="ghost" icon="bookmark" onClick={() => setShortlistModal(true)}>Shortlist</Button>
           <Button variant="ghost" icon="file" onClick={() => setDocModal(true)}>Generate Doc</Button>
@@ -149,7 +152,8 @@ export default function PropertyDetail() {
       }
     >
       {/* Clean, dedicated Printable Property Brief Sheet (shown ONLY when printing) */}
-      <div className="print-only">
+      <Printable id="property-brief">
+        <div className="print-only">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '2px solid #6e4cf0', paddingBottom: 12, marginBottom: 16 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             <img src="/logo.png" alt="NATSTONE HOMES" style={{ height: 44, objectFit: 'contain' }} />
@@ -228,6 +232,7 @@ export default function PropertyDetail() {
           </div>
         </div>
       </div>
+      </Printable>
 
       {/* Gallery */}
       <div className="gallery mb-20">
@@ -262,7 +267,7 @@ export default function PropertyDetail() {
             </div>
             <div style={{ textAlign: 'right' }}>
               <div style={{ fontSize: 28, fontWeight: 800, color: 'var(--purple)' }}>
-                {money(p.price)}{p.listing_type === 'rent' ? '/mo' : ''}
+                {money(p.price, { fromCurrency: p.currency, showOriginal: true })}{p.listing_type === 'rent' ? '/mo' : ''}
               </div>
             </div>
           </div>

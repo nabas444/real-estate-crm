@@ -4,6 +4,8 @@
 --  script is idempotent (safe to re-run on a dev database).
 -- ============================================================================
 
+DROP TABLE IF EXISTS reviews            CASCADE;
+DROP TABLE IF EXISTS partners           CASCADE;
 DROP TABLE IF EXISTS activities        CASCADE;
 DROP TABLE IF EXISTS notifications      CASCADE;
 DROP TABLE IF EXISTS communications     CASCADE;
@@ -16,8 +18,8 @@ DROP TABLE IF EXISTS tasks              CASCADE;
 DROP TABLE IF EXISTS deals              CASCADE;
 DROP TABLE IF EXISTS files              CASCADE;
 DROP TABLE IF EXISTS leads              CASCADE;
-DROP TABLE IF EXISTS clients            CASCADE;
 DROP TABLE IF EXISTS properties         CASCADE;
+DROP TABLE IF EXISTS clients            CASCADE;
 DROP TABLE IF EXISTS settings           CASCADE;
 DROP TABLE IF EXISTS users              CASCADE;
 
@@ -50,6 +52,27 @@ CREATE TABLE users (
   updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE TRIGGER trg_users_updated BEFORE UPDATE ON users
+  FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+-- ----------------------------------------------------------------------------
+--  CLIENTS / CONTACTS
+-- ----------------------------------------------------------------------------
+CREATE TABLE clients (
+  id            SERIAL PRIMARY KEY,
+  name          TEXT        NOT NULL,
+  type          TEXT        NOT NULL DEFAULT 'buyer'
+                            CHECK (type IN ('buyer','seller','tenant','landlord','owner','investor','agent','other')),
+  phone         TEXT,
+  email         TEXT,
+  address       TEXT,
+  company       TEXT,
+  notes         TEXT,
+  assigned_agent_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX idx_clients_type ON clients(type);
+CREATE TRIGGER trg_clients_updated BEFORE UPDATE ON clients
   FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
 -- ----------------------------------------------------------------------------
@@ -96,27 +119,6 @@ CREATE INDEX idx_properties_type   ON properties(type);
 CREATE INDEX idx_properties_agent  ON properties(agent_id);
 CREATE INDEX idx_properties_owner  ON properties(owner_id);
 CREATE TRIGGER trg_properties_updated BEFORE UPDATE ON properties
-  FOR EACH ROW EXECUTE FUNCTION set_updated_at();
-
--- ----------------------------------------------------------------------------
---  CLIENTS / CONTACTS
--- ----------------------------------------------------------------------------
-CREATE TABLE clients (
-  id            SERIAL PRIMARY KEY,
-  name          TEXT        NOT NULL,
-  type          TEXT        NOT NULL DEFAULT 'buyer'
-                            CHECK (type IN ('buyer','seller','tenant','landlord','owner','investor','agent','other')),
-  phone         TEXT,
-  email         TEXT,
-  address       TEXT,
-  company       TEXT,
-  notes         TEXT,
-  assigned_agent_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
-  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
-  updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-CREATE INDEX idx_clients_type ON clients(type);
-CREATE TRIGGER trg_clients_updated BEFORE UPDATE ON clients
   FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
 -- ----------------------------------------------------------------------------

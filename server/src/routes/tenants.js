@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { one, many, query } from '../db.js';
-import { authRequired, requireTenant, requireRole, requirePermission, ROLE_DEFAULT_PERMISSIONS } from '../middleware/auth.js';
+import { authRequired, requireTenant, requireRole, requirePermission, requireAgencyAccount, ROLE_DEFAULT_PERMISSIONS } from '../middleware/auth.js';
 import { asyncHandler, logActivity, buildUpdate } from '../util/helpers.js';
 
 const router = Router();
@@ -71,7 +71,8 @@ router.get(
 
     const availablePlans = await many('SELECT * FROM plans WHERE is_active = true ORDER BY price_monthly ASC');
 
-    const maxUsers = org.max_users || subscription?.plan_max_users || 5;
+    const isIndividual = org.account_type === 'individual' || req.user.organization_account_type === 'individual';
+    const maxUsers = isIndividual ? 1 : (org.max_users || subscription?.plan_max_users || 5);
     const maxProperties = org.max_properties || subscription?.plan_max_properties || 50;
 
     res.json({
@@ -130,6 +131,14 @@ router.post(
       return res.status(400).json({ error: 'Name and email are required' });
     }
 
+    // Unconditional guard: Individual accounts cannot add team members regardless of plan seat count
+    const orgRow = await one('SELECT account_type FROM organizations WHERE id = $1', [req.tenantId]);
+    if (orgRow?.account_type === 'individual' || req.user.organization_account_type === 'individual') {
+      return res.status(403).json({
+        error: 'Individual accounts cannot add team members. Upgrade to a Team/Agency plan to invite staff.'
+      });
+    }
+
     // Check user seat limit
     const org = await one(`
       SELECT o.max_users, p.max_users AS plan_max_users,
@@ -186,6 +195,10 @@ router.put(
   '/team/:id',
   requirePermission('team:write'),
   asyncHandler(async (req, res) => {
+    if (req.user.organization_account_type === 'individual' && Number(req.params.id) !== req.user.id) {
+      return res.status(403).json({ error: 'Individual accounts cannot manage other team members.' });
+    }
+
     const targetUser = await one('SELECT * FROM users WHERE id = $1 AND tenant_id = $2', [req.params.id, req.tenantId]);
     if (!targetUser) return res.status(404).json({ error: 'Team member not found' });
 
@@ -223,6 +236,9 @@ router.delete(
   '/team/:id',
   requirePermission('team:delete'),
   asyncHandler(async (req, res) => {
+    if (req.user.organization_account_type === 'individual' && Number(req.params.id) !== req.user.id) {
+      return res.status(403).json({ error: 'Individual accounts cannot manage other team members.' });
+    }
     if (Number(req.params.id) === req.user.id) {
       return res.status(400).json({ error: 'You cannot deactivate your own account' });
     }
@@ -270,6 +286,7 @@ router.get(
 // POST /api/tenant/roles — Create custom role
 router.post(
   '/roles',
+  requireAgencyAccount,
   requirePermission('roles:write'),
   asyncHandler(async (req, res) => {
     const { name, code, description, permissions = [] } = req.body;
@@ -349,6 +366,7 @@ router.get(
 // POST /api/tenant/teams
 router.post(
   '/teams',
+  requireAgencyAccount,
   requireRole('admin', 'manager'),
   asyncHandler(async (req, res) => {
     const { name, leader_id, description } = req.body;
@@ -361,6 +379,81 @@ router.post(
     `, [req.tenantId, name, leader_id || null, description || null]);
 
     res.status(201).json(team);
+  })
+);
+
+// ── 6. UPGRADE TO TEAM / AGENCY ACCOUNT ────────────────────────────────────
+// POST /api/tenant/upgrade-to-agency
+router.post(
+  '/upgrade-to-agency',
+  requireRole('admin'),
+  asyncHandler(async (req, res) => {
+    const org = await one('SELECT * FROM organizations WHERE id = $1', [req.tenantId]);
+    if (!org) return res.status(404).json({ error: 'Organization not found' });
+    if (org.account_type === 'agency') {
+      return res.status(400).json({ error: 'Organization is already a Team/Agency account' });
+    }
+
+    const { plan_id } = req.body;
+    if (!plan_id) {
+      return res.status(400).json({ error: 'Target agency plan_id is required' });
+    }
+
+    const targetPlan = await one('SELECT * FROM plans WHERE id = $1 AND is_active = true', [plan_id]);
+    if (!targetPlan) {
+      return res.status(404).json({ error: 'Target agency plan not found' });
+    }
+
+    if (targetPlan.audience === 'individual') {
+      return res.status(400).json({ error: 'Selected plan is an individual plan. Please choose a Team or Agency plan to upgrade.' });
+    }
+
+    // Update organization account_type
+    const updatedOrg = await one(`
+      UPDATE organizations
+      SET account_type = 'agency',
+          max_users = COALESCE($1, max_users),
+          max_properties = COALESCE($2, max_properties),
+          updated_at = now()
+      WHERE id = $3
+      RETURNING *
+    `, [targetPlan.max_users, targetPlan.max_properties, req.tenantId]);
+
+    // Update or insert subscription
+    const sub = await one('SELECT id FROM tenant_subscriptions WHERE tenant_id = $1', [req.tenantId]);
+    if (sub) {
+      await query(`
+        UPDATE tenant_subscriptions
+        SET plan_id = $1, custom_price = null, updated_at = now()
+        WHERE tenant_id = $2
+      `, [targetPlan.id, req.tenantId]);
+    } else {
+      await query(`
+        INSERT INTO tenant_subscriptions (
+          tenant_id, plan_id, status, billing_cycle, current_period_start, current_period_end
+        ) VALUES ($1, $2, 'active', 'monthly', now(), now() + interval '30 days')
+      `, [req.tenantId, targetPlan.id]);
+    }
+
+    // Update in-memory user object
+    req.user.organization_account_type = 'agency';
+
+    await logActivity(
+      req.user.id,
+      'upgrade',
+      'organization',
+      req.tenantId,
+      `${req.user.name} upgraded account to Team/Agency on plan "${targetPlan.name}"`,
+      null,
+      req.tenantId
+    );
+
+    res.json({
+      ok: true,
+      message: 'Successfully upgraded to Team/Agency account',
+      organization: updatedOrg,
+      plan: targetPlan
+    });
   })
 );
 

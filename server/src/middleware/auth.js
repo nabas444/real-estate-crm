@@ -68,6 +68,25 @@ export const ROLE_DEFAULT_PERMISSIONS = {
   custom: []
 };
 
+export const authenticateToken = authRequired;
+
+/** Optional auth: attaches req.user and req.tenantId if valid token present, but doesn't block */
+export async function optionalAuth(req, res, next) {
+  try {
+    const header = req.headers.authorization || '';
+    const token = header.startsWith('Bearer ') ? header.slice(7) : null;
+    if (token) {
+      const payload = jwt.verify(token, config.jwtSecret);
+      const user = await one(`SELECT id, role, tenant_id FROM users WHERE id = $1 AND active = true`, [payload.sub]);
+      if (user) {
+        req.user = user;
+        req.tenantId = user.tenant_id;
+      }
+    }
+  } catch (_) {}
+  next();
+}
+
 /** Verify Bearer token, attach req.user, req.tenantId, req.isSuperAdmin and permissions */
 export async function authRequired(req, res, next) {
   try {
@@ -81,7 +100,7 @@ export async function authRequired(req, res, next) {
         u.id, u.name, u.email, u.role, u.title, u.phone, u.avatar_url, u.active,
         u.tenant_id, u.team_id, u.custom_role_id, u.permissions as direct_permissions,
         o.name as organization_name, o.slug as organization_slug, o.status as organization_status,
-        o.billing_model, o.logo_url as organization_logo,
+        o.billing_model, o.logo_url as organization_logo, o.account_type as organization_account_type,
         r.name as custom_role_name, r.permissions as custom_role_permissions
       FROM users u
       LEFT JOIN organizations o ON o.id = u.tenant_id
@@ -109,9 +128,11 @@ export async function authRequired(req, res, next) {
     user.permissions = Array.from(permissionSet);
     user.is_super_admin = isSuperAdmin;
     user.is_admin = isSuperAdmin || user.role === 'admin';
+    user.organization_account_type = user.organization_account_type || 'agency';
 
     req.user = user;
     req.isSuperAdmin = isSuperAdmin;
+    req.accountType = user.organization_account_type;
 
     // Resolve tenantId: Super admin can optionally simulate / scope to a tenant via header or query
     if (isSuperAdmin) {
@@ -141,6 +162,17 @@ export function requireTenant(req, res, next) {
   if (!req.user) return res.status(401).json({ error: 'Authentication required' });
   if (!req.tenantId && !req.isSuperAdmin) {
     return res.status(403).json({ error: 'Tenant organization required for this resource' });
+  }
+  next();
+}
+
+/** Require tenant to be an Agency/Team account (rejects solo individual accounts) */
+export function requireAgencyAccount(req, res, next) {
+  if (!req.user) return res.status(401).json({ error: 'Authentication required' });
+  if (req.user.organization_account_type === 'individual') {
+    return res.status(403).json({
+      error: 'Individual accounts cannot add team members. Upgrade to a Team/Agency plan to invite staff.'
+    });
   }
   next();
 }

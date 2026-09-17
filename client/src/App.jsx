@@ -38,6 +38,10 @@ import PlatformInvoices from './pages/admin/PlatformInvoices.jsx';
 import GlobalAuditLogs from './pages/admin/GlobalAuditLogs.jsx';
 import AgencyBilling from './pages/AgencyBilling.jsx';
 import TeamRoles from './pages/TeamRoles.jsx';
+import AgencySettings from './pages/AgencySettings.jsx';
+import AgencyDirectory from './pages/AgencyDirectory.jsx';
+import AgencyPublicPage from './pages/AgencyPublicPage.jsx';
+import AgencyLandingPageEditor from './pages/AgencyLandingPageEditor.jsx';
 
 function Protected({ children }) {
   const { user, loading } = useAuth();
@@ -64,6 +68,8 @@ export default function App() {
       {/* Public Landing & Marketing Portal — default entry point */}
       <Route path="/" element={<Portal />} />
       <Route path="/portal" element={<Portal />} />
+      <Route path="/agencies" element={<AgencyDirectory />} />
+      <Route path="/agency/:slug" element={<AgencyPublicPage />} />
 
       <Route
         path="/login"
@@ -88,6 +94,8 @@ export default function App() {
       {/* Tenant Agency Self-Service Routes */}
       <Route path="/billing" element={<Protected><AgencyBilling /></Protected>} />
       <Route path="/team-roles" element={<Protected><TeamRoles /></Protected>} />
+      <Route path="/agency-settings" element={<Protected><AgencySettings /></Protected>} />
+      <Route path="/settings/landing-page" element={<Protected><AgencyLandingPageEditor /></Protected>} />
 
       {/* Core CRM Dashboard Route */}
       <Route

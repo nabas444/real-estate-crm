@@ -118,8 +118,66 @@ export default function TeamRoles() {
   };
 
   useEffect(() => {
-    loadAll();
-  }, []);
+    if (user?.organization_account_type !== 'individual') {
+      loadAll();
+    } else {
+      setLoading(false);
+    }
+  }, [user?.organization_account_type]);
+
+  if (loading) return <PageLoading />;
+
+  if (user?.organization_account_type === 'individual') {
+    return (
+      <Layout
+        title="Team & Roles Management"
+        subtitle="Staff accounts, custom RBAC permissions, and department structure"
+      >
+        <Card style={{ padding: '48px 24px', textAlign: 'center', maxWidth: 640, margin: '40px auto' }}>
+          <div
+            style={{
+              width: 68,
+              height: 68,
+              borderRadius: '50%',
+              background: '#e0f2fe',
+              color: '#0284c7',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              margin: '0 auto 18px'
+            }}
+          >
+            <Icon name="users" size={32} />
+          </div>
+
+          <h2 style={{ fontSize: 22, fontWeight: 800, margin: '0 0 10px', color: '#0f172a' }}>
+            Team Management Not Available on Solo Plan
+          </h2>
+
+          <p style={{ color: '#64748b', fontSize: 14.5, lineHeight: 1.6, margin: '0 0 24px' }}>
+            Team management isn't available on your Individual plan — upgrade to a Team plan to invite staff, collaborate with fellow agents, and configure custom RBAC roles.
+          </p>
+
+          <div style={{ display: 'flex', justifyContent: 'center', gap: 12 }}>
+            <a
+              href="/billing"
+              className="btn btn-primary"
+              style={{ padding: '10px 20px', fontSize: 14, fontWeight: 700, textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 8 }}
+            >
+              <Icon name="award" size={16} /> Upgrade to a Team / Agency Plan &rarr;
+            </a>
+            <a
+              href="/dashboard"
+              className="btn btn-outline"
+              style={{ padding: '10px 18px', fontSize: 14, textDecoration: 'none' }}
+            >
+              Dashboard
+            </a>
+          </div>
+        </Card>
+      </Layout>
+    );
+  }
 
   // Handle Member Submit (Create or Update)
   const handleMemberSubmit = async (e) => {
@@ -630,21 +688,20 @@ export default function TeamRoles() {
               </div>
             )}
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 12 }}>
-              <div>
-                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, marginBottom: 4 }}>Full Name *</label>
+            <div className="form-grid mb-16">
+              <div className="form-group" style={{ margin: 0 }}>
+                <label className="lbl">Full Name *</label>
                 <input
                   type="text"
                   required
                   placeholder="Jane Smith"
                   value={memberForm.name}
                   onChange={(e) => setMemberForm({ ...memberForm, name: e.target.value })}
-                  style={{ width: '100%', padding: '8px 10px', borderRadius: 'var(--radius)', border: '1px solid var(--border)' }}
                 />
               </div>
 
-              <div>
-                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, marginBottom: 4 }}>Email Address *</label>
+              <div className="form-group" style={{ margin: 0 }}>
+                <label className="lbl">Email Address *</label>
                 <input
                   type="email"
                   required
@@ -652,14 +709,13 @@ export default function TeamRoles() {
                   placeholder="jane@agency.com"
                   value={memberForm.email}
                   onChange={(e) => setMemberForm({ ...memberForm, email: e.target.value })}
-                  style={{ width: '100%', padding: '8px 10px', borderRadius: 'var(--radius)', border: '1px solid var(--border)' }}
                 />
               </div>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 12 }}>
-              <div>
-                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, marginBottom: 4 }}>
+            <div className="form-grid mb-16">
+              <div className="form-group" style={{ margin: 0 }}>
+                <label className="lbl">
                   {editingMember ? 'Password (Leave blank to keep current)' : 'Initial Password *'}
                 </label>
                 <input
@@ -668,29 +724,26 @@ export default function TeamRoles() {
                   placeholder={editingMember ? '••••••••' : 'welcome123'}
                   value={memberForm.password}
                   onChange={(e) => setMemberForm({ ...memberForm, password: e.target.value })}
-                  style={{ width: '100%', padding: '8px 10px', borderRadius: 'var(--radius)', border: '1px solid var(--border)' }}
                 />
               </div>
 
-              <div>
-                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, marginBottom: 4 }}>Job Title</label>
+              <div className="form-group" style={{ margin: 0 }}>
+                <label className="lbl">Job Title</label>
                 <input
                   type="text"
                   placeholder="Senior Sales Executive"
                   value={memberForm.title}
                   onChange={(e) => setMemberForm({ ...memberForm, title: e.target.value })}
-                  style={{ width: '100%', padding: '8px 10px', borderRadius: 'var(--radius)', border: '1px solid var(--border)' }}
                 />
               </div>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 12 }}>
-              <div>
-                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, marginBottom: 4 }}>System Role</label>
+            <div className="form-grid mb-16">
+              <div className="form-group" style={{ margin: 0 }}>
+                <label className="lbl">System Role</label>
                 <select
                   value={memberForm.role}
                   onChange={(e) => setMemberForm({ ...memberForm, role: e.target.value })}
-                  style={{ width: '100%', padding: '8px 10px', borderRadius: 'var(--radius)', border: '1px solid var(--border)' }}
                 >
                   <option value="agent">Agent</option>
                   <option value="manager">Manager</option>
@@ -699,12 +752,11 @@ export default function TeamRoles() {
                 </select>
               </div>
 
-              <div>
-                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, marginBottom: 4 }}>Custom RBAC Role</label>
+              <div className="form-group" style={{ margin: 0 }}>
+                <label className="lbl">Custom RBAC Role</label>
                 <select
                   value={memberForm.custom_role_id}
                   onChange={(e) => setMemberForm({ ...memberForm, custom_role_id: e.target.value })}
-                  style={{ width: '100%', padding: '8px 10px', borderRadius: 'var(--radius)', border: '1px solid var(--border)' }}
                 >
                   <option value="">None (Use System Role)</option>
                   {rolesData.customRoles.map((cr) => (
@@ -716,13 +768,12 @@ export default function TeamRoles() {
               </div>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 14 }}>
-              <div>
-                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, marginBottom: 4 }}>Department / Team</label>
+            <div className="form-grid mb-16">
+              <div className="form-group" style={{ margin: 0 }}>
+                <label className="lbl">Department / Team</label>
                 <select
                   value={memberForm.team_id}
                   onChange={(e) => setMemberForm({ ...memberForm, team_id: e.target.value })}
-                  style={{ width: '100%', padding: '8px 10px', borderRadius: 'var(--radius)', border: '1px solid var(--border)' }}
                 >
                   <option value="">No Department Assigned</option>
                   {teams.map((t) => (
@@ -733,14 +784,13 @@ export default function TeamRoles() {
                 </select>
               </div>
 
-              <div>
-                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, marginBottom: 4 }}>Commission Rate (%)</label>
+              <div className="form-group" style={{ margin: 0 }}>
+                <label className="lbl">Commission Rate (%)</label>
                 <input
                   type="number"
                   step="0.1"
                   value={memberForm.commission_rate}
                   onChange={(e) => setMemberForm({ ...memberForm, commission_rate: e.target.value })}
-                  style={{ width: '100%', padding: '8px 10px', borderRadius: 'var(--radius)', border: '1px solid var(--border)' }}
                 />
               </div>
             </div>
@@ -758,7 +808,7 @@ export default function TeamRoles() {
               </div>
             )}
 
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 18 }}>
+            <div className="modal-foot">
               <button type="button" className="btn btn-outline" onClick={() => setShowMemberModal(false)}>
                 Cancel
               </button>
@@ -783,46 +833,43 @@ export default function TeamRoles() {
               </div>
             )}
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: 12, marginBottom: 12 }}>
-              <div>
-                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, marginBottom: 4 }}>Role Name *</label>
+            <div className="form-grid mb-16">
+              <div className="form-group" style={{ margin: 0 }}>
+                <label className="lbl">Role Name *</label>
                 <input
                   type="text"
                   required
                   placeholder="Listing Specialist"
                   value={roleForm.name}
                   onChange={(e) => setRoleForm({ ...roleForm, name: e.target.value })}
-                  style={{ width: '100%', padding: '8px 10px', borderRadius: 'var(--radius)', border: '1px solid var(--border)' }}
                 />
               </div>
 
-              <div>
-                <label style={{ display: 'block', fontSize: 12, fontWeight: 700, marginBottom: 4 }}>Role Code</label>
+              <div className="form-group" style={{ margin: 0 }}>
+                <label className="lbl">Role Code</label>
                 <input
                   type="text"
                   placeholder="listing_specialist"
                   disabled={!!editingRole}
                   value={roleForm.code}
                   onChange={(e) => setRoleForm({ ...roleForm, code: e.target.value })}
-                  style={{ width: '100%', padding: '8px 10px', borderRadius: 'var(--radius)', border: '1px solid var(--border)' }}
                 />
               </div>
             </div>
 
-            <div style={{ marginBottom: 16 }}>
-              <label style={{ display: 'block', fontSize: 12, fontWeight: 700, marginBottom: 4 }}>Description</label>
+            <div className="form-group" style={{ marginBottom: 16 }}>
+              <label className="lbl">Description</label>
               <input
                 type="text"
                 placeholder="Can create properties and manage client leads"
                 value={roleForm.description}
                 onChange={(e) => setRoleForm({ ...roleForm, description: e.target.value })}
-                style={{ width: '100%', padding: '8px 10px', borderRadius: 'var(--radius)', border: '1px solid var(--border)' }}
               />
             </div>
 
             {/* Permission Checkboxes */}
             <div style={{ marginBottom: 20 }}>
-              <label style={{ display: 'block', fontSize: 13, fontWeight: 700, marginBottom: 8 }}>
+              <label className="lbl" style={{ marginBottom: 8, display: 'block' }}>
                 Granular Permissions Matrix ({roleForm.permissions.length} selected)
               </label>
 
@@ -865,7 +912,7 @@ export default function TeamRoles() {
               </div>
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+            <div className="modal-foot">
               <button type="button" className="btn btn-outline" onClick={() => setShowRoleModal(false)}>
                 Cancel
               </button>
@@ -887,35 +934,32 @@ export default function TeamRoles() {
               </div>
             )}
 
-            <div style={{ marginBottom: 12 }}>
-              <label style={{ display: 'block', fontSize: 12, fontWeight: 700, marginBottom: 4 }}>Department / Team Name *</label>
+            <div className="form-group" style={{ marginBottom: 14 }}>
+              <label className="lbl">Department / Team Name *</label>
               <input
                 type="text"
                 required
                 placeholder="Luxury Residential Sales"
                 value={teamForm.name}
                 onChange={(e) => setTeamForm({ ...teamForm, name: e.target.value })}
-                style={{ width: '100%', padding: '8px 10px', borderRadius: 'var(--radius)', border: '1px solid var(--border)' }}
               />
             </div>
 
-            <div style={{ marginBottom: 12 }}>
-              <label style={{ display: 'block', fontSize: 12, fontWeight: 700, marginBottom: 4 }}>Description</label>
+            <div className="form-group" style={{ marginBottom: 14 }}>
+              <label className="lbl">Description</label>
               <input
                 type="text"
                 placeholder="High-value residential acquisition and buyer management"
                 value={teamForm.description}
                 onChange={(e) => setTeamForm({ ...teamForm, description: e.target.value })}
-                style={{ width: '100%', padding: '8px 10px', borderRadius: 'var(--radius)', border: '1px solid var(--border)' }}
               />
             </div>
 
-            <div style={{ marginBottom: 18 }}>
-              <label style={{ display: 'block', fontSize: 12, fontWeight: 700, marginBottom: 4 }}>Department Leader</label>
+            <div className="form-group" style={{ marginBottom: 18 }}>
+              <label className="lbl">Department Leader</label>
               <select
                 value={teamForm.leader_id}
                 onChange={(e) => setTeamForm({ ...teamForm, leader_id: e.target.value })}
-                style={{ width: '100%', padding: '8px 10px', borderRadius: 'var(--radius)', border: '1px solid var(--border)' }}
               >
                 <option value="">Select a team leader...</option>
                 {members.map((m) => (
@@ -926,12 +970,12 @@ export default function TeamRoles() {
               </select>
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+            <div className="modal-foot">
               <button type="button" className="btn btn-outline" onClick={() => setShowTeamModal(false)}>
                 Cancel
               </button>
               <button type="submit" className="btn btn-primary" disabled={submitting}>
-                {submitting ? 'Creating...' : 'Create Department'}
+                {submitting ? 'Saving...' : 'Create Department'}
               </button>
             </div>
           </form>

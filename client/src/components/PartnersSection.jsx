@@ -75,7 +75,9 @@ export default function PartnersSection({ config = {} }) {
     <section
       id="partners"
       style={{
-        background: '#ffffff',
+        background: partnersConfig.background_image_url
+          ? `linear-gradient(rgba(255,255,255,0.92), rgba(255,255,255,0.92)), url('${partnersConfig.background_image_url}') center/cover no-repeat`
+          : '#ffffff',
         padding: '96px 24px 84px',
         textAlign: 'center',
         position: 'relative',

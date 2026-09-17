@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo } from 'react';
+import { useEffect, useState, useMemo, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Icon from '../components/Icon.jsx';
 import { Badge, Button, Modal, PageLoading, EmptyState } from '../components/ui.jsx';
@@ -7,10 +7,11 @@ import { useToast } from '../components/Toast.jsx';
 import { useAuth } from '../auth.jsx';
 import { money, num, label as fmtLabel } from '../format.js';
 import AnimatedCounter from '../components/AnimatedCounter.jsx';
-import MarketAnalyticsSection from '../components/MarketAnalyticsSection.jsx';
 import LeafletMap from '../components/LeafletMap.jsx';
 import MultiTenantSection from '../components/MultiTenantSection.jsx';
 import TestimonialsSection from '../components/TestimonialsSection.jsx';
+import LocaleSelector from '../components/LocaleSelector.jsx';
+import { useI18n } from '../i18n/I18nContext.jsx';
 
 const HERO_BRANDS_LIST = [
   { id: 'b1', name: 'Pearlfisher.', type: 'text' },
@@ -27,14 +28,50 @@ export default function Portal() {
   const navigate = useNavigate();
   const toast = useToast();
   const { user } = useAuth() || {};
+  const { t } = useI18n();
 
   const [properties, setProperties] = useState(null);
   const [featuredList, setFeaturedList] = useState([]);
   const [agents, setAgents] = useState([]);
   const [config, setConfig] = useState(null);
   const [statsData, setStatsData] = useState(null);
-  const [heroView, setHeroView] = useState('search'); // 'search' | 'analytics'
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const moreMenuRef = useRef(null);
+
+  useEffect(() => {
+    function handleClickOutside(e) {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target)) {
+        setMoreMenuOpen(false);
+      }
+    }
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  const handleContactClick = (e) => {
+    if (e) e.preventDefault();
+    setMobileMenuOpen(false);
+    const el = document.getElementById('contact');
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else {
+      setInquiryModalProp({ title: 'General Inquiries', ref_code: 'GENERAL' });
+    }
+  };
+
+  const getNavLabel = useCallback((link) => {
+    const href = (link?.href || '').toLowerCase();
+    if (href === '/' || href === '') return t('nav.home', {}, link?.label || 'Home');
+    if (href.includes('propert')) return t('nav.properties', {}, link?.label || 'Properties');
+    if (href.includes('develop')) return t('nav.developments', {}, link?.label || 'Developments');
+    if (href.includes('agenc')) return t('nav.agencies', {}, link?.label || 'Agencies');
+    if (href.includes('service')) return t('nav.services', {}, link?.label || 'Services');
+    if (href.includes('about')) return t('nav.about', {}, link?.label || 'About Us');
+    if (href.includes('testim')) return t('nav.testimonials', {}, link?.label || 'Testimonials');
+    if (href.includes('contact')) return t('nav.contact', {}, link?.label || 'Contact Us');
+    return link?.label;
+  }, [t]);
 
   // Filters
   const [listingType, setListingType] = useState('sale'); // 'sale' | 'rent' | 'sell'
@@ -56,6 +93,17 @@ export default function Portal() {
   const [inquiryModalProp, setInquiryModalProp] = useState(null);
   const [inquiryForm, setInquiryForm] = useState({ name: '', phone: '', email: '', message: '' });
   const [submittingInquiry, setSubmittingInquiry] = useState(false);
+  const [legalModal, setLegalModal] = useState(null); // 'privacy' | 'terms' | 'fair_housing' | null
+
+  const handleFilterPropertyType = (type) => {
+    setSelectedType(type);
+    const el = document.getElementById('properties');
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else {
+      window.location.href = '#properties';
+    }
+  };
 
   // Development Projects State
   const [publicProjects, setPublicProjects] = useState([]);
@@ -71,6 +119,97 @@ export default function Portal() {
   const PAGE_SIZE = 3;
   const [page, setPage] = useState(1);
   const [totalProperties, setTotalProperties] = useState(0);
+
+  // Helper for pagination pills with ellipses
+  const getVisiblePageNumbers = (currentPage, maxPages) => {
+    if (maxPages <= 5) {
+      return Array.from({ length: maxPages }, (_, i) => i + 1);
+    }
+    if (currentPage <= 3) {
+      return [1, 2, 3, 4, '...', maxPages];
+    }
+    if (currentPage >= maxPages - 2) {
+      return [1, '...', maxPages - 3, maxPages - 2, maxPages - 1, maxPages];
+    }
+    return [1, '...', currentPage - 1, currentPage, currentPage + 1, '...', maxPages];
+  };
+
+  // Featured Properties pagination (3 per page)
+  const FEATURED_PAGE_SIZE = 3;
+  const [featuredPage, setFeaturedPage] = useState(1);
+  const totalFeaturedPages = Math.max(1, Math.ceil((featuredList?.length || 0) / FEATURED_PAGE_SIZE));
+  const paginatedFeatured = useMemo(() => {
+    if (!featuredList || featuredList.length === 0) return [];
+    const start = (featuredPage - 1) * FEATURED_PAGE_SIZE;
+    return featuredList.slice(start, start + FEATURED_PAGE_SIZE);
+  }, [featuredList, featuredPage]);
+
+  const handleFeaturedPageChange = (newPage) => {
+    if (newPage === featuredPage || newPage < 1 || newPage > totalFeaturedPages) return;
+    setFeaturedPage(newPage);
+    document.getElementById('featured')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  useEffect(() => {
+    if (featuredPage > totalFeaturedPages && totalFeaturedPages > 0) {
+      setFeaturedPage(1);
+    }
+  }, [totalFeaturedPages, featuredPage]);
+
+  // Development Projects pagination (3 per page)
+  const PROJECT_PAGE_SIZE = 3;
+  const [projectPage, setProjectPage] = useState(1);
+
+  const filteredProjects = useMemo(() => {
+    return (publicProjects || []).filter(
+      (p) => projectFilterStatus === 'all' || p.status === projectFilterStatus
+    );
+  }, [publicProjects, projectFilterStatus]);
+
+  const totalProjectPages = Math.max(1, Math.ceil(filteredProjects.length / PROJECT_PAGE_SIZE));
+
+  const paginatedProjects = useMemo(() => {
+    const start = (projectPage - 1) * PROJECT_PAGE_SIZE;
+    return filteredProjects.slice(start, start + PROJECT_PAGE_SIZE);
+  }, [filteredProjects, projectPage]);
+
+  const handleProjectPageChange = (newPage) => {
+    if (newPage === projectPage || newPage < 1 || newPage > totalProjectPages) return;
+    setProjectPage(newPage);
+    document.getElementById('developments')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  useEffect(() => {
+    setProjectPage(1);
+  }, [projectFilterStatus]);
+
+  // Services Horizontal Scrolling
+  const servicesScrollRef = useRef(null);
+  const [canScrollServicesLeft, setCanScrollServicesLeft] = useState(false);
+  const [canScrollServicesRight, setCanScrollServicesRight] = useState(true);
+
+  const updateServicesScrollState = useCallback(() => {
+    const el = servicesScrollRef.current;
+    if (!el) return;
+    setCanScrollServicesLeft(el.scrollLeft > 8);
+    setCanScrollServicesRight(el.scrollLeft < el.scrollWidth - el.clientWidth - 8);
+  }, []);
+
+  const scrollServices = (direction) => {
+    const el = servicesScrollRef.current;
+    if (!el) return;
+    const scrollAmount = 330;
+    el.scrollBy({
+      left: direction === 'left' ? -scrollAmount : scrollAmount,
+      behavior: 'smooth',
+    });
+  };
+
+  useEffect(() => {
+    updateServicesScrollState();
+    window.addEventListener('resize', updateServicesScrollState);
+    return () => window.removeEventListener('resize', updateServicesScrollState);
+  }, [updateServicesScrollState, config]);
 
   // Maximum 3 persons displayed per page in Team section
   const TEAM_PAGE_SIZE = 3;
@@ -328,105 +467,314 @@ export default function Portal() {
       {/* ── Public Navbar ────────────────────────────────────────── */}
       <header className="portal-header">
         <div className="portal-header-inner">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-            <a href="/" style={{ display: 'flex', alignItems: 'center', gap: 11, textDecoration: 'none' }}>
-              <img src="/logo.png" alt="NATSTONE HOMES" style={{ height: 38, width: 38, objectFit: 'contain' }} />
-              <span style={{ fontWeight: 800, fontSize: 18.5, color: '#1e1b2e', letterSpacing: '-0.02em' }}>
-                NATSTONE HOMES
+          <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexShrink: 0, minWidth: 'max-content' }}>
+            <a href="/" style={{ display: 'flex', alignItems: 'center', gap: 11, textDecoration: 'none', whiteSpace: 'nowrap', flexShrink: 0 }}>
+              <img
+                src={config?.nav?.logo_url || config?.branding?.logoUrl || "/logo.png"}
+                alt={config?.nav?.brand_text || (config?.company_name || "NATSTONE HOMES")}
+                style={{ height: 38, width: 38, objectFit: 'contain', flexShrink: 0 }}
+              />
+              <span style={{ marginRight: 20,fontWeight: 800, fontSize: 18.5, color: '#1e1b2e', letterSpacing: '-0.02em', whiteSpace: 'nowrap' }}>
+                {config?.nav?.brand_text || (config?.company_name || "NATSTONE HOMES")}
               </span>
             </a>
           </div>
 
           {/* Desktop Navigation Links */}
           <nav className="portal-desktop-nav">
-            <a
-              href="/"
-              className="portal-nav-link"
-              style={{
-                borderBottom: '2px solid #5c6b8c',
-                color: '#5c6b8c',
-                fontWeight: 800,
-                paddingBottom: 4
-              }}
-            >
-              Home
-            </a>
-            <a href="#about" className="portal-nav-link">
-              About
-            </a>
-            <a href="#services" className="portal-nav-link">
-              Services
-            </a>
-            <a href="#properties" className="portal-nav-link">
-              Properties
-            </a>
-            <a href="#developments" className="portal-nav-link">
-              Developments
-            </a>
-            <a href="#testimonials" className="portal-nav-link">
-              Testimonials
-            </a>
-            <a href="#contact" className="portal-nav-link">
-              Contact
-            </a>
+            {config?.nav?.nav_links && Array.isArray(config.nav.nav_links) && config.nav.nav_links.length > 0 ? (
+              config.nav.nav_links
+                .filter((link) => {
+                  const href = (link.href || '').toLowerCase();
+                  return !href.includes('contact');
+                })
+                .map((link, idx) => (
+                  <a
+                    key={link.href || idx}
+                    href={link.href}
+                    className="portal-nav-link"
+                    style={{
+                      whiteSpace: 'nowrap',
+                      ...(link.href === '/' ? { borderBottom: '2px solid var(--purple)', color: 'var(--purple)', fontWeight: 800, paddingBottom: 4 } : {})
+                    }}
+                  >
+                    {getNavLabel(link)}
+                  </a>
+                ))
+            ) : (
+              <>
+                <a
+                  href="/"
+                  className="portal-nav-link"
+                  style={{
+                    borderBottom: '2px solid var(--purple)',
+                    color: 'var(--purple)',
+                    fontWeight: 800,
+                    paddingBottom: 4,
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {t('nav.home', {}, 'Home')}
+                </a>
+                <a href="#properties" className="portal-nav-link" style={{ whiteSpace: 'nowrap' }}>
+                  {t('nav.properties', {}, 'Properties')}
+                </a>
+                <a href="#developments" className="portal-nav-link" style={{ whiteSpace: 'nowrap' }}>
+                  {t('nav.developments', {}, 'Developments')}
+                </a>
+                <a href="/agencies" className="portal-nav-link" style={{ whiteSpace: 'nowrap' }}>
+                  {t('nav.agencies', {}, 'Agencies')}
+                </a>
+
+                {/* Dropdown for common secondary sections */}
+                <div ref={moreMenuRef} style={{ position: 'relative', display: 'inline-block' }}>
+                  <button
+                    type="button"
+                    onClick={() => setMoreMenuOpen((prev) => !prev)}
+                    className="portal-nav-link"
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 4,
+                      whiteSpace: 'nowrap',
+                      fontFamily: 'inherit',
+                      fontSize: 14,
+                      fontWeight: 700,
+                      color: moreMenuOpen ? 'var(--purple)' : '#475569',
+                      padding: '6px 4px',
+                    }}
+                    aria-expanded={moreMenuOpen}
+                    aria-haspopup="true"
+                  >
+                    <span>{t('nav.more', {}, 'More')}</span>
+                    <Icon
+                      name="chevronDown"
+                      size={13}
+                      style={{
+                        transform: moreMenuOpen ? 'rotate(180deg)' : 'none',
+                        transition: 'transform 0.15s ease',
+                      }}
+                    />
+                  </button>
+
+                  {moreMenuOpen && (
+                    <div
+                      className="portal-nav-dropdown"
+                      style={{
+                        position: 'absolute',
+                        top: 'calc(100% + 8px)',
+                        left: 0,
+                        minWidth: 220,
+                        background: '#ffffff',
+                        borderRadius: 12,
+                        boxShadow: '0 12px 32px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.04)',
+                        border: '1px solid #eeebf8',
+                        padding: '6px',
+                        zIndex: 250,
+                      }}
+                    >
+                      <a
+                        href="#services"
+                        onClick={() => setMoreMenuOpen(false)}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 10,
+                          padding: '9px 12px',
+                          borderRadius: 8,
+                          textDecoration: 'none',
+                          color: '#1e293b',
+                          fontSize: 13.5,
+                          fontWeight: 600,
+                          transition: 'background 0.15s ease',
+                        }}
+                        onMouseEnter={(e) => (e.currentTarget.style.background = '#f8f7fd')}
+                        onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+                      >
+                        <span
+                          style={{
+                            width: 28,
+                            height: 28,
+                            borderRadius: 6,
+                            background: '#f3e8ff',
+                            color: 'var(--purple)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                          }}
+                        >
+                          <Icon name="briefcase" size={14} />
+                        </span>
+                        <div>
+                          <div style={{ fontWeight: 700 }}>{t('nav.services', {}, 'Services')}</div>
+                          <div style={{ fontSize: 11, color: 'var(--muted)' }}>{t('nav.services_sub', {}, 'Our capabilities')}</div>
+                        </div>
+                      </a>
+
+                      <a
+                        href="#about"
+                        onClick={() => setMoreMenuOpen(false)}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 10,
+                          padding: '9px 12px',
+                          borderRadius: 8,
+                          textDecoration: 'none',
+                          color: '#1e293b',
+                          fontSize: 13.5,
+                          fontWeight: 600,
+                          transition: 'background 0.15s ease',
+                        }}
+                        onMouseEnter={(e) => (e.currentTarget.style.background = '#f8f7fd')}
+                        onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+                      >
+                        <span
+                          style={{
+                            width: 28,
+                            height: 28,
+                            borderRadius: 6,
+                            background: '#e0f2fe',
+                            color: '#0284c7',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                          }}
+                        >
+                          <Icon name="info" size={14} />
+                        </span>
+                        <div>
+                          <div style={{ fontWeight: 700 }}>{t('nav.about', {}, 'About Us')}</div>
+                          <div style={{ fontSize: 11, color: 'var(--muted)' }}>{t('nav.about_sub', {}, 'Company background')}</div>
+                        </div>
+                      </a>
+
+                      <a
+                        href="#testimonials"
+                        onClick={() => setMoreMenuOpen(false)}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 10,
+                          padding: '9px 12px',
+                          borderRadius: 8,
+                          textDecoration: 'none',
+                          color: '#1e293b',
+                          fontSize: 13.5,
+                          fontWeight: 600,
+                          transition: 'background 0.15s ease',
+                        }}
+                        onMouseEnter={(e) => (e.currentTarget.style.background = '#f8f7fd')}
+                        onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+                      >
+                        <span
+                          style={{
+                            width: 28,
+                            height: 28,
+                            borderRadius: 6,
+                            background: '#fef3c7',
+                            color: '#d97706',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                          }}
+                        >
+                          <Icon name="star" size={14} />
+                        </span>
+                        <div>
+                          <div style={{ fontWeight: 700 }}>{t('nav.testimonials', {}, 'Testimonials')}</div>
+                          <div style={{ fontSize: 11, color: 'var(--muted)' }}>{t('nav.testimonials_sub', {}, 'Client stories')}</div>
+                        </div>
+                      </a>
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
           </nav>
 
           {/* Desktop Action Buttons */}
           <div className="portal-desktop-actions">
             <button
               type="button"
-              onClick={() => {
-                setInquiryModalProp({ title: 'General Inquiries', ref_code: 'GENERAL' });
-              }}
+              onClick={handleContactClick}
+              className="portal-contact-btn"
               style={{
-                background: '#5c6b8c',
+                background: 'var(--purple)',
                 color: '#ffffff',
                 border: 'none',
-                padding: '10px 22px',
-                borderRadius: 4,
-                fontSize: 13,
+                borderRadius: 8,
                 fontWeight: 700,
                 cursor: 'pointer',
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: 6,
                 transition: 'background 0.2s ease',
+                whiteSpace: 'nowrap',
+                flexShrink: 0,
+                boxShadow: '0 2px 6px rgba(109, 40, 217, 0.2)',
               }}
+              onMouseOver={(e) => (e.currentTarget.style.background = '#581c87')}
+              onMouseOut={(e) => (e.currentTarget.style.background = 'var(--purple)')}
             >
-              Contact Us
+              <Icon name="mail" size={14} />
+              {t('nav.contact', {}, 'Contact Us')}
             </button>
+
+            <LocaleSelector compact={true} showLabels={true} />
+
             {user ? (
               <a
                 href={user.role === 'super_admin' ? '/admin' : '/dashboard'}
+                className="portal-crm-btn"
                 style={{
-                  background: 'var(--purple)',
+                  background: '#1e1b2e',
                   color: '#ffffff',
-                  fontSize: 13,
                   fontWeight: 700,
                   textDecoration: 'none',
-                  padding: '9px 18px',
-                  borderRadius: 4,
+                  borderRadius: 8,
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: 6,
                   transition: 'background 0.2s ease',
-                  marginLeft: 4,
+                  whiteSpace: 'nowrap',
+                  flexShrink: 0,
                 }}
               >
-                <Icon name="home" size={14} /> CRM Dashboard →
+                <Icon name="home" size={14} /> {t('nav.crm_dashboard', {}, 'CRM Dashboard')} →
               </a>
             ) : (
               <a
                 href="/login"
+                className="portal-staff-login-btn"
                 style={{
-                  color: '#64748b',
-                  fontSize: 13,
+                  color: '#1e1b2e',
+                  background: '#f1f5f9',
                   fontWeight: 700,
                   textDecoration: 'none',
-                  marginLeft: 4,
+                  borderRadius: 8,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  whiteSpace: 'nowrap',
+                  flexShrink: 0,
+                  border: '1px solid #e2e8f0',
+                  transition: 'all 0.15s ease',
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.background = '#e2e8f0';
+                  e.currentTarget.style.borderColor = '#cbd5e1';
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.background = '#f1f5f9';
+                  e.currentTarget.style.borderColor = '#e2e8f0';
                 }}
               >
-                Staff Login
+                <Icon name="user" size={13} />
+                {t('nav.staff_login', {}, 'Staff Login')}
               </a>
             )}
           </div>
@@ -452,10 +800,14 @@ export default function Portal() {
         />
         <div className={`portal-mobile-drawer ${mobileMenuOpen ? 'open' : ''}`}>
           <div className="portal-mobile-drawer-header">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <img src="/logo.png" alt="NATSTONE HOMES" style={{ height: 32, width: 32, objectFit: 'contain' }} />
-              <span style={{ fontWeight: 800, fontSize: 16.5, color: '#1e1b2e', letterSpacing: '-0.02em' }}>
-                NATSTONE HOMES
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0, minWidth: 'max-content' }}>
+              <img
+                src={config?.nav?.logo_url || config?.branding?.logoUrl || "/logo.png"}
+                alt={config?.nav?.brand_text || (config?.company_name || "NATSTONE HOMES")}
+                style={{ height: 32, width: 32, objectFit: 'contain', flexShrink: 0 }}
+              />
+              <span style={{ fontWeight: 800, fontSize: 16.5, color: '#1e1b2e', letterSpacing: '-0.02em', whiteSpace: 'nowrap' }}>
+                {config?.nav?.brand_text || (config?.company_name || "NATSTONE HOMES")}
               </span>
             </div>
             <button
@@ -468,63 +820,101 @@ export default function Portal() {
             </button>
           </div>
 
+          <div style={{ padding: '12px 16px', borderBottom: '1px solid #f1f0f7', display: 'flex', justifyContent: 'center' }}>
+            <LocaleSelector compact={true} showLabels={true} />
+          </div>
+
           <nav className="portal-mobile-nav-links">
-            <a
-              href="/"
-              onClick={() => setMobileMenuOpen(false)}
-              className="portal-mobile-nav-item active"
-            >
-              <Icon name="home" size={18} />
-              <span>Home</span>
-            </a>
-            <a
-              href="#about"
-              onClick={() => setMobileMenuOpen(false)}
-              className="portal-mobile-nav-item"
-            >
-              <Icon name="info" size={18} />
-              <span>About Us</span>
-            </a>
-            <a
-              href="#services"
-              onClick={() => setMobileMenuOpen(false)}
-              className="portal-mobile-nav-item"
-            >
-              <Icon name="briefcase" size={18} />
-              <span>Services</span>
-            </a>
-            <a
-              href="#properties"
-              onClick={() => setMobileMenuOpen(false)}
-              className="portal-mobile-nav-item"
-            >
-              <Icon name="building" size={18} />
-              <span>Properties</span>
-            </a>
-            <a
-              href="#developments"
-              onClick={() => setMobileMenuOpen(false)}
-              className="portal-mobile-nav-item"
-            >
-              <Icon name="layers" size={18} />
-              <span>Developments &amp; Off-Plan</span>
-            </a>
-            <a
-              href="#testimonials"
-              onClick={() => setMobileMenuOpen(false)}
-              className="portal-mobile-nav-item"
-            >
-              <Icon name="star" size={18} />
-              <span>Testimonials</span>
-            </a>
-            <a
-              href="#contact"
-              onClick={() => setMobileMenuOpen(false)}
-              className="portal-mobile-nav-item"
-            >
-              <Icon name="mail" size={18} />
-              <span>Contact</span>
-            </a>
+            {config?.nav?.nav_links && Array.isArray(config.nav.nav_links) && config.nav.nav_links.length > 0 ? (
+              config.nav.nav_links
+                .filter((link) => !(link.href || '').toLowerCase().includes('contact'))
+                .map((link, idx) => {
+                  const href = (link.href || '').toLowerCase();
+                  const iconName = href.includes('about')
+                    ? 'info'
+                    : href.includes('service')
+                    ? 'briefcase'
+                    : href.includes('propert')
+                    ? 'building'
+                    : href.includes('develop')
+                    ? 'layers'
+                    : href.includes('agenc')
+                    ? 'building'
+                    : href.includes('testim')
+                    ? 'star'
+                    : 'home';
+                  return (
+                    <a
+                      key={link.href || idx}
+                      href={link.href}
+                      onClick={() => setMobileMenuOpen(false)}
+                      className={`portal-mobile-nav-item ${link.href === '/' ? 'active' : ''}`}
+                    >
+                      <Icon name={iconName} size={18} />
+                      <span>{getNavLabel(link)}</span>
+                    </a>
+                  );
+                })
+            ) : (
+              <>
+                <a
+                  href="/"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="portal-mobile-nav-item active"
+                >
+                  <Icon name="home" size={18} />
+                  <span>{t('nav.home', {}, 'Home')}</span>
+                </a>
+                <a
+                  href="#about"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="portal-mobile-nav-item"
+                >
+                  <Icon name="info" size={18} />
+                  <span>{t('nav.about', {}, 'About Us')}</span>
+                </a>
+                <a
+                  href="#services"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="portal-mobile-nav-item"
+                >
+                  <Icon name="briefcase" size={18} />
+                  <span>{t('nav.services', {}, 'Services')}</span>
+                </a>
+                <a
+                  href="#properties"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="portal-mobile-nav-item"
+                >
+                  <Icon name="building" size={18} />
+                  <span>{t('nav.properties', {}, 'Properties')}</span>
+                </a>
+                <a
+                  href="#developments"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="portal-mobile-nav-item"
+                >
+                  <Icon name="layers" size={18} />
+                  <span>{t('nav.developments_offplan', {}, 'Developments & Off-Plan')}</span>
+                </a>
+                <a
+                  href="/agencies"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="portal-mobile-nav-item"
+                >
+                  <Icon name="building" size={18} />
+                  <span>{t('nav.agencies_directory', {}, 'Agencies Directory')}</span>
+                </a>
+                <a
+                  href="#testimonials"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="portal-mobile-nav-item"
+                >
+                  <Icon name="star" size={18} />
+                  <span>{t('nav.testimonials', {}, 'Testimonials')}</span>
+                </a>
+              </>
+            )}
           </nav>
 
           <div className="portal-mobile-drawer-actions">
@@ -534,20 +924,20 @@ export default function Portal() {
               style={{
                 width: '100%',
                 justifyContent: 'center',
-                background: '#5c6b8c',
+                background: 'var(--purple)',
                 color: '#ffffff',
                 fontWeight: 700,
                 padding: '12px 18px',
                 borderRadius: 8,
                 fontSize: 14,
                 marginBottom: 10,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
               }}
-              onClick={() => {
-                setMobileMenuOpen(false);
-                setInquiryModalProp({ title: 'General Inquiries', ref_code: 'GENERAL' });
-              }}
+              onClick={handleContactClick}
             >
-              <Icon name="messageCircle" size={16} /> Contact Us
+              <Icon name="mail" size={16} /> {t('nav.contact', {}, 'Contact Us')}
             </button>
             {user ? (
               <a
@@ -569,7 +959,7 @@ export default function Portal() {
                 }}
                 onClick={() => setMobileMenuOpen(false)}
               >
-                <Icon name="home" size={16} /> CRM Dashboard →
+                <Icon name="home" size={16} /> {t('nav.crm_dashboard', {}, 'CRM Dashboard')} →
               </a>
             ) : (
               <a
@@ -589,7 +979,7 @@ export default function Portal() {
                 }}
                 onClick={() => setMobileMenuOpen(false)}
               >
-                <Icon name="user" size={16} /> Staff Login
+                <Icon name="user" size={16} /> {t('nav.staff_login', {}, 'Staff Login')}
               </a>
             )}
           </div>
@@ -610,7 +1000,9 @@ export default function Portal() {
       {/* ── Hero Section with Background Building Image ───── */}
       <section
         style={{
-          backgroundImage: "url('/hero-building-bg.png'), url('/her section background building image.png')",
+          backgroundImage: config?.hero?.background_image_url
+            ? `url('${config.hero.background_image_url}')`
+            : "url('/hero-building-bg.png'), url('/her section background building image.png')",
           backgroundPosition: 'center bottom',
           backgroundSize: 'cover',
           backgroundRepeat: 'no-repeat',
@@ -633,230 +1025,292 @@ export default function Portal() {
         >
           {/* Glassmorphic Central Box */}
           <div className="hero-glass-box">
-            <h1 className="hero-heading">
-              The Best Home<br />for You &amp; Your Family
+            <h1 className="hero-heading" style={{ whiteSpace: 'pre-line' }}>
+              {config?.hero?.headline || config?.hero?.heading || t('portal.hero_title', {}, 'Find Your Dream Property in Ethiopia & Beyond')}
             </h1>
 
             <p className="hero-subtext">
-              Discover verified premium residences, luxury apartments, and prime investment properties with transparent pricing and dedicated real estate advisors.
+              {config?.hero?.subheadline || config?.hero?.description || t('portal.hero_subtitle', {}, 'Discover verified premium residences, luxury apartments, and prime investment properties with transparent pricing and dedicated real estate advisors.')}
             </p>
 
-            {/* Clean White Floating Search Bar */}
-            <div className="hero-filter-bar">
-              {/* Left 3-tier vertical tabs: Rent / Buy / Sell */}
-              <div className="hero-filter-tabs">
-                {[
-                  { key: 'rent', label: 'Rent' },
-                  { key: 'sale', label: 'Buy' },
-                  { key: 'sell', label: 'Sell' },
-                ].map((tab) => {
-                  const isActive = listingType === tab.key;
-                  return (
-                    <button
-                      key={tab.key}
-                      type="button"
-                      onClick={() => {
-                        setListingType(tab.key);
-                        if (tab.key === 'sell') {
-                          toast.info('Selected Sell. Click Get Valuation or enter details to list your property.');
-                        }
+            {config?.hero?.search_bar_enabled !== false ? (
+              /* Clean White Floating Search Bar */
+              <div className="hero-filter-bar">
+                {/* Left 3-tier vertical tabs: Rent / Buy / Sell */}
+                <div className="hero-filter-tabs">
+                  {[
+                    { key: 'rent', label: t('portal.rent', {}, 'Rent') },
+                    { key: 'sale', label: t('portal.buy', {}, 'Buy') },
+                    { key: 'sell', label: t('portal.sell', {}, 'Sell') },
+                  ].map((tab) => {
+                    const isActive = listingType === tab.key;
+                    return (
+                      <button
+                        key={tab.key}
+                        type="button"
+                        onClick={() => {
+                          setListingType(tab.key);
+                          if (tab.key === 'sell') {
+                            toast.info('Selected Sell. Click Get Valuation or enter details to list your property.');
+                          }
+                        }}
+                        className={`hero-tab-btn ${isActive ? 'active' : ''}`}
+                      >
+                        {tab.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Location Section */}
+                <div className="hero-filter-field hero-field-location">
+                  <div className="hero-field-label">{t('portal.location', {}, 'LOCATION')}</div>
+                  <div className="hero-field-input-wrap">
+                    <span className="hero-field-icon">📍</span>
+                    <input
+                      type="text"
+                      list="hero-locations-list"
+                      placeholder={t('portal.search_placeholder', {}, 'Mirpur Dohs, Dhaka')}
+                      value={q}
+                      onChange={(e) => setQ(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') handleHeroSearch(e);
                       }}
-                      className={`hero-tab-btn ${isActive ? 'active' : ''}`}
+                      className="hero-field-input"
+                    />
+                    <datalist id="hero-locations-list">
+                      <option value="Mirpur Dohs, Dhaka" />
+                      <option value="Downtown" />
+                      <option value="Midtown" />
+                      <option value="Westend" />
+                      <option value="Lakeside" />
+                      <option value="Hillcrest" />
+                      <option value="Century City, CA" />
+                    </datalist>
+                  </div>
+                </div>
+
+                {/* Property Type Section */}
+                <div className="hero-filter-field hero-field-type">
+                  <div className="hero-field-label">{t('portal.property_type', {}, 'PROPERTY TYPE')}</div>
+                  <div className="hero-field-input-wrap">
+                    <span className="hero-field-icon">🏠</span>
+                    <select
+                      value={selectedType}
+                      onChange={(e) => setSelectedType(e.target.value)}
+                      className="hero-field-select"
                     >
-                      {tab.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Location Section */}
-              <div className="hero-filter-field hero-field-location">
-                <div className="hero-field-label">LOCATION</div>
-                <div className="hero-field-input-wrap">
-                  <span className="hero-field-icon">📍</span>
-                  <input
-                    type="text"
-                    list="hero-locations-list"
-                    placeholder="Mirpur Dohs, Dhaka"
-                    value={q}
-                    onChange={(e) => setQ(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') handleHeroSearch(e);
-                    }}
-                    className="hero-field-input"
-                  />
-                  <datalist id="hero-locations-list">
-                    <option value="Mirpur Dohs, Dhaka" />
-                    <option value="Downtown" />
-                    <option value="Midtown" />
-                    <option value="Westend" />
-                    <option value="Lakeside" />
-                    <option value="Hillcrest" />
-                    <option value="Century City, CA" />
-                  </datalist>
+                      <option value="">{t('portal.all_types', {}, 'All Types')}</option>
+                      <option value="apartment">{t('property.apartment', {}, 'Apartment')}</option>
+                      <option value="house">{t('property.house', {}, 'Residential House')}</option>
+                      <option value="villa">{t('property.villa', {}, 'Luxury Villa')}</option>
+                      <option value="commercial">{t('property.commercial', {}, 'Commercial Space')}</option>
+                      <option value="land">{t('property.land', {}, 'Land & Plot')}</option>
+                    </select>
+                  </div>
                 </div>
-              </div>
 
-              {/* Property Type Section */}
-              <div className="hero-filter-field hero-field-type">
-                <div className="hero-field-label">PROPERTY TYPE</div>
-                <div className="hero-field-input-wrap">
-                  <span className="hero-field-icon">🏠</span>
-                  <select
-                    value={selectedType}
-                    onChange={(e) => setSelectedType(e.target.value)}
-                    className="hero-field-select"
-                  >
-                    <option value="">All Types</option>
-                    <option value="apartment">Apartment</option>
-                    <option value="house">Residential House</option>
-                    <option value="villa">Luxury Villa</option>
-                    <option value="commercial">Commercial Space</option>
-                    <option value="land">Land &amp; Plot</option>
-                  </select>
+                {/* Price Range Section with $ and 150.00 - 200.00 */}
+                <div className="hero-filter-field hero-field-price">
+                  <div className="hero-field-label">{t('portal.budget', {}, 'PRICE RANGE')}</div>
+                  <div className="hero-field-input-wrap">
+                    <span className="hero-field-icon font-bold">$</span>
+                    <select
+                      value={priceRange}
+                      onChange={(e) => setPriceRange(e.target.value)}
+                      className="hero-field-select"
+                    >
+                      <option value="">{t('portal.any_budget', {}, 'All Prices')}</option>
+                      <option value="150-200">150.00 - 200.00</option>
+                      <option value="200-500">200.00 - 500.00</option>
+                      <option value="500-1000">500.00 - 1,000.00</option>
+                      <option value="1000+">1,000.00+</option>
+                    </select>
+                  </div>
                 </div>
-              </div>
 
-              {/* Price Range Section with $ and 150.00 - 200.00 */}
-              <div className="hero-filter-field hero-field-price">
-                <div className="hero-field-label">PRICE RANGE</div>
-                <div className="hero-field-input-wrap">
-                  <span className="hero-field-icon font-bold">$</span>
-                  <select
-                    value={priceRange}
-                    onChange={(e) => setPriceRange(e.target.value)}
-                    className="hero-field-select"
-                  >
-                    <option value="">All Prices</option>
-                    <option value="150-200">150.00 - 200.00</option>
-                    <option value="200-500">200.00 - 500.00</option>
-                    <option value="500-1000">500.00 - 1,000.00</option>
-                    <option value="1000+">1,000.00+</option>
-                  </select>
-                </div>
+                {/* Search / Action Button */}
+                <button
+                  type="button"
+                  onClick={handleHeroSearch}
+                  className="hero-search-btn"
+                >
+                  {listingType === 'sell' ? t('portal.sell', {}, 'Get Valuation') : t('portal.search_btn', {}, 'Search')}
+                </button>
               </div>
-
-              {/* Search / Action Button */}
-              <button
-                type="button"
-                onClick={handleHeroSearch}
-                className="hero-search-btn"
-              >
-                {listingType === 'sell' ? 'Get Valuation' : 'Search'}
-              </button>
-            </div>
+            ) : (
+              /* If search bar is disabled, display CTAs */
+              <div style={{ display: 'flex', gap: 14, justifyContent: 'center', marginTop: 24, flexWrap: 'wrap' }}>
+                <a
+                  href={config?.hero?.primary_cta?.href || '#properties'}
+                  className="btn btn-primary"
+                  style={{ padding: '14px 32px', fontSize: 15, borderRadius: 10, background: 'var(--purple)', color: '#fff', textDecoration: 'none', fontWeight: 700 }}
+                >
+                  {config?.hero?.primary_cta?.label || 'Explore Properties'}
+                </a>
+                <a
+                  href={config?.hero?.secondary_cta?.href || '#contact'}
+                  className="btn btn-outline"
+                  style={{ padding: '14px 32px', fontSize: 15, borderRadius: 10, background: '#fff', color: 'var(--ink)', textDecoration: 'none', fontWeight: 700, border: '1px solid #d1d5db' }}
+                >
+                  {config?.hero?.secondary_cta?.label || 'Contact Broker'}
+                </a>
+              </div>
+            )}
           </div>
         </div>
       </section>
 
       {/* ── Stats & Trust Proof Bar ─────────────────────────────── */}
-      <section className="portal-stats-section">
-        <div className="portal-stats-grid">
-          {/* Stat 1 */}
-          <div className="portal-stat-item">
-            <div className="portal-stat-num">
-              <AnimatedCounter value={heroReviews} suffix="k+" duration={1800} />
-            </div>
-            <div className="portal-stat-lbl">Reviews</div>
-          </div>
-
-          {/* Stat 2 */}
-          <div className="portal-stat-item">
-            <div className="portal-stat-num">
-              <AnimatedCounter value={heroProjects} suffix="k" duration={1800} />
-            </div>
-            <div className="portal-stat-lbl">Projects</div>
-          </div>
-
-          {/* Stat 3 */}
-          <div className="portal-stat-item">
-            <div className="portal-stat-num">
-              <AnimatedCounter value={heroRating} suffix="%" duration={1800} />
-            </div>
-            <div className="portal-stat-lbl">Positive Rating</div>
-          </div>
-
-          {/* Trusted By */}
-          <div className="portal-trusted-stat">
-            <div className="portal-trusted-title">Trusted By</div>
-            <div className="portal-trusted-sub">
-              <AnimatedCounter value={heroBrands} suffix="+" duration={1800} /> Famous brands
-            </div>
-          </div>
-        </div>
-
-        {/* Brand Logos Bar: Continuous Infinite Marquee Loop (Exiting Left, Entering Right) */}
-        <div style={{ background: '#ffffff', borderTop: '1px solid #e2e8f0', padding: '18px 0', overflow: 'hidden' }}>
-          <div className="hero-marquee-container">
-            <div className="hero-marquee-track">
-              {[...HERO_BRANDS_LIST, ...HERO_BRANDS_LIST, ...HERO_BRANDS_LIST, ...HERO_BRANDS_LIST].map((brand, idx) => (
-                <div key={`${brand.id}-${idx}`} className="hero-brand-item">
-                  {brand.type === 'icon_text' ? (
-                    <span style={{ fontSize: 17.5, fontWeight: 700, color: '#475569', display: 'inline-flex', alignItems: 'center', gap: 7 }}>
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
-                        <path d="M12 2L2 19.5h20L12 2zm0 3.8L18.5 17H5.5L12 5.8z"/>
-                      </svg>
-                      {brand.name}
-                    </span>
-                  ) : brand.name === 'umbraco' ? (
-                    <span style={{ fontSize: 18.5, fontWeight: 800, color: '#475569', letterSpacing: '-0.01em' }}>
-                      {brand.name}
-                    </span>
-                  ) : brand.name === 'Brightpearl' ? (
-                    <span style={{ fontSize: 17.5, fontWeight: 800, color: '#475569' }}>
-                      {brand.name}
-                    </span>
-                  ) : (
-                    <span style={{ fontSize: 18.5, fontWeight: 800, color: '#475569', letterSpacing: '-0.02em' }}>
-                      {brand.name}
-                    </span>
-                  )}
+      {config?.stats?.enabled !== false && (
+        <section className="portal-stats-section">
+          <div className="portal-stats-grid">
+            {config?.stats?.items && Array.isArray(config.stats.items) && config.stats.items.length > 0 ? (
+              config.stats.items.map((item, idx) => {
+                const val = item.manual_value || (idx === 0 ? heroReviews : idx === 1 ? heroProjects : idx === 2 ? heroRating : heroBrands);
+                return (
+                  <div key={idx} className="portal-stat-item">
+                    <div className="portal-stat-num">
+                      {item.prefix || ''}<AnimatedCounter value={Number(val) || 0} suffix={item.suffix || ''} duration={1800} />
+                    </div>
+                    <div className="portal-stat-lbl">{item.label}</div>
+                  </div>
+                );
+              })
+            ) : (
+              <>
+                {/* Stat 1 */}
+                <div className="portal-stat-item">
+                  <div className="portal-stat-num">
+                    <AnimatedCounter value={heroReviews} suffix="k+" duration={1800} />
+                  </div>
+                  <div className="portal-stat-lbl">Reviews</div>
                 </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      </section>
 
-      {/* ── Dedicated Market Analytics & Telemetry Section ───────── */}
-      {config?.analytics?.enabled !== false && heroView !== 'analytics' && (
-        <section id="analytics" style={{ maxWidth: 1240, margin: '85px auto 70px', padding: '0 24px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: 20 }}>
-            <div>
-              <div style={{ color: 'var(--purple)', fontWeight: 800, fontSize: 12, letterSpacing: '0.06em', textTransform: 'uppercase' }}>
-                Market Telemetry &amp; Geographic Distribution
+                {/* Stat 2 */}
+                <div className="portal-stat-item">
+                  <div className="portal-stat-num">
+                    <AnimatedCounter value={heroProjects} suffix="k" duration={1800} />
+                  </div>
+                  <div className="portal-stat-lbl">Projects</div>
+                </div>
+
+                {/* Stat 3 */}
+                <div className="portal-stat-item">
+                  <div className="portal-stat-num">
+                    <AnimatedCounter value={heroRating} suffix="%" duration={1800} />
+                  </div>
+                  <div className="portal-stat-lbl">Positive Rating</div>
+                </div>
+
+                {/* Trusted By */}
+                <div className="portal-trusted-stat">
+                  <div className="portal-trusted-title">Trusted By</div>
+                  <div className="portal-trusted-sub">
+                    <AnimatedCounter value={heroBrands} suffix="+" duration={1800} /> Famous brands
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+
+          {/* Brand Logos Bar: Continuous Infinite Marquee Loop (Exiting Left, Entering Right) */}
+          <div style={{ background: '#ffffff', borderTop: '1px solid #e2e8f0', padding: '18px 0', overflow: 'hidden' }}>
+            <div className="hero-marquee-container" style={{ direction: 'ltr' }}>
+              <div className="hero-marquee-track">
+                <div className="hero-marquee-group">
+                  {[...HERO_BRANDS_LIST, ...HERO_BRANDS_LIST].map((brand, idx) => (
+                    <div key={`g1-${brand.id}-${idx}`} className="hero-brand-item">
+                      {brand.type === 'icon_text' ? (
+                        <span style={{ fontSize: 17.5, fontWeight: 700, color: '#475569', display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+                            <path d="M12 2L2 19.5h20L12 2zm0 3.8L18.5 17H5.5L12 5.8z"/>
+                          </svg>
+                          {brand.name}
+                        </span>
+                      ) : brand.name === 'umbraco' ? (
+                        <span style={{ fontSize: 18.5, fontWeight: 800, color: '#475569', letterSpacing: '-0.01em' }}>
+                          {brand.name}
+                        </span>
+                      ) : brand.name === 'Brightpearl' ? (
+                        <span style={{ fontSize: 17.5, fontWeight: 800, color: '#475569' }}>
+                          {brand.name}
+                        </span>
+                      ) : (
+                        <span style={{ fontSize: 18.5, fontWeight: 800, color: '#475569', letterSpacing: '-0.02em' }}>
+                          {brand.name}
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+                <div className="hero-marquee-group" aria-hidden="true">
+                  {[...HERO_BRANDS_LIST, ...HERO_BRANDS_LIST].map((brand, idx) => (
+                    <div key={`g2-${brand.id}-${idx}`} className="hero-brand-item">
+                      {brand.type === 'icon_text' ? (
+                        <span style={{ fontSize: 17.5, fontWeight: 700, color: '#475569', display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+                            <path d="M12 2L2 19.5h20L12 2zm0 3.8L18.5 17H5.5L12 5.8z"/>
+                          </svg>
+                          {brand.name}
+                        </span>
+                      ) : brand.name === 'umbraco' ? (
+                        <span style={{ fontSize: 18.5, fontWeight: 800, color: '#475569', letterSpacing: '-0.01em' }}>
+                          {brand.name}
+                        </span>
+                      ) : brand.name === 'Brightpearl' ? (
+                        <span style={{ fontSize: 17.5, fontWeight: 800, color: '#475569' }}>
+                          {brand.name}
+                        </span>
+                      ) : (
+                        <span style={{ fontSize: 18.5, fontWeight: 800, color: '#475569', letterSpacing: '-0.02em' }}>
+                          {brand.name}
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                </div>
               </div>
-              <h2 style={{ fontSize: 28, fontWeight: 800, margin: '4px 0 0' }}>Real Estate Market Activity</h2>
-            </div>
-            <div style={{ fontSize: 13, color: 'var(--muted)', fontWeight: 600 }}>
-              Live real-time intelligence from CRM database
             </div>
           </div>
-          <MarketAnalyticsSection
-            analyticsConfig={config?.analytics || {}}
-            onSelectProperty={openPropertyDetails}
-            isHeroLayer={false}
-          />
         </section>
       )}
 
       {/* ── Featured Listings ──────────────────────────────────── */}
-      {featuredList.length > 0 && (
-        <section id="featured" style={{ maxWidth: 1240, margin: '90px auto 70px', padding: '0 24px' }}>
+      {featuredList.length > 0 && config?.featured_listings?.enabled !== false && (
+        <section
+          id="featured"
+          style={{
+            maxWidth: 1240,
+            margin: '90px auto 70px',
+            padding: '0 24px',
+            ...(config?.featured_listings?.background_image_url
+              ? {
+                  backgroundImage: `linear-gradient(rgba(255,255,255,0.92), rgba(255,255,255,0.92)), url('${config.featured_listings.background_image_url}')`,
+                  backgroundSize: 'cover',
+                  backgroundPosition: 'center',
+                  borderRadius: 24,
+                  padding: '40px 24px',
+                }
+              : {}),
+          }}
+        >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: 24 }}>
             <div>
               <div style={{ color: 'var(--purple)', fontWeight: 800, fontSize: 12, letterSpacing: '0.06em', textTransform: 'uppercase' }}>
-                Exclusive Selections
+                {config?.featured_listings?.subheading || t('portal.exclusive_selections', {}, 'Exclusive Selections')}
               </div>
-              <h2 style={{ fontSize: 28, fontWeight: 800, margin: '4px 0 0' }}>Featured Properties</h2>
+              <h2 style={{ fontSize: 28, fontWeight: 800, margin: '4px 0 0' }}>
+                {config?.featured_listings?.heading || t('portal.featured_title', {}, 'Featured Properties')}
+              </h2>
             </div>
             <a href="#properties" className="portal-nav-link" style={{ fontSize: 13, padding: '4px 8px' }}>
-              View all properties →
+              {t('portal.view_all_properties', {}, 'View all properties')} →
             </a>
           </div>
 
           <div className="portal-card-grid">
-            {featuredList.map((p) => (
+            {paginatedFeatured.map((p) => (
               <div
                 key={p.id}
                 onClick={() => openPropertyDetails(p)}
@@ -895,7 +1349,7 @@ export default function Portal() {
                       zIndex: 2,
                     }}
                   >
-                    {money(p.price)}
+                    {money(p.price, { fromCurrency: p.currency, showOriginal: true })}
                     {p.listing_type === 'rent' ? '/mo' : ''}
                   </div>
                 </div>
@@ -915,18 +1369,141 @@ export default function Portal() {
               </div>
             ))}
           </div>
+
+          {/* Featured Properties Pagination */}
+          {totalFeaturedPages > 1 && (
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                marginTop: 28,
+                flexWrap: 'wrap',
+                gap: 14,
+                paddingTop: 18,
+                borderTop: '1px solid #eeebf8',
+              }}
+            >
+              <div style={{ fontSize: 13, color: 'var(--muted)', fontWeight: 600 }}>
+                Showing {(featuredPage - 1) * FEATURED_PAGE_SIZE + 1} to{' '}
+                {Math.min(featuredPage * FEATURED_PAGE_SIZE, featuredList.length)} of {featuredList.length} featured properties
+              </div>
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <button
+                  type="button"
+                  onClick={() => handleFeaturedPageChange(featuredPage - 1)}
+                  disabled={featuredPage <= 1}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    padding: '7px 14px',
+                    borderRadius: 8,
+                    border: '1px solid #cbd5e1',
+                    background: featuredPage <= 1 ? '#f1f5f9' : '#ffffff',
+                    color: featuredPage <= 1 ? '#94a3b8' : '#334155',
+                    fontSize: 12.5,
+                    fontWeight: 700,
+                    cursor: featuredPage <= 1 ? 'not-allowed' : 'pointer',
+                    transition: 'all 0.15s ease',
+                  }}
+                >
+                  ← Prev
+                </button>
+
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  {getVisiblePageNumbers(featuredPage, totalFeaturedPages).map((pNum, idx) => {
+                    if (pNum === '...') {
+                      return (
+                        <span key={`f-ellipsis-${idx}`} style={{ padding: '0 4px', color: '#94a3b8', fontWeight: 700 }}>
+                          …
+                        </span>
+                      );
+                    }
+                    const isActive = pNum === featuredPage;
+                    return (
+                      <button
+                        key={pNum}
+                        type="button"
+                        onClick={() => handleFeaturedPageChange(pNum)}
+                        style={{
+                          width: 34,
+                          height: 34,
+                          borderRadius: 8,
+                          border: isActive ? 'none' : '1px solid #e2e8f0',
+                          background: isActive ? 'var(--purple)' : '#ffffff',
+                          color: isActive ? '#ffffff' : '#475569',
+                          fontSize: 12.5,
+                          fontWeight: 800,
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          transition: 'all 0.15s ease',
+                          boxShadow: isActive ? '0 4px 10px rgba(109, 40, 217, 0.25)' : 'none',
+                        }}
+                      >
+                        {pNum}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => handleFeaturedPageChange(featuredPage + 1)}
+                  disabled={featuredPage >= totalFeaturedPages}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    padding: '7px 14px',
+                    borderRadius: 8,
+                    border: '1px solid #cbd5e1',
+                    background: featuredPage >= totalFeaturedPages ? '#f1f5f9' : '#ffffff',
+                    color: featuredPage >= totalFeaturedPages ? '#94a3b8' : '#334155',
+                    fontSize: 12.5,
+                    fontWeight: 700,
+                    cursor: featuredPage >= totalFeaturedPages ? 'not-allowed' : 'pointer',
+                    transition: 'all 0.15s ease',
+                  }}
+                >
+                  Next →
+                </button>
+              </div>
+            </div>
+          )}
         </section>
       )}
 
       {/* ── Main Properties Directory ───────────────────────────── */}
-      <section id="properties" style={{ maxWidth: 1240, margin: '0 auto 80px', padding: '0 24px' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20, flexWrap: 'wrap', gap: 14 }}>
-          <div>
-            <div style={{ color: 'var(--purple)', fontWeight: 800, fontSize: 12, letterSpacing: '0.06em', textTransform: 'uppercase' }}>
-              Portfolio Catalog
+      {config?.properties_directory?.enabled !== false && (
+        <section
+          id="properties"
+          style={{
+            maxWidth: 1240,
+            margin: '0 auto 80px',
+            padding: '0 24px',
+            ...(config?.properties_directory?.background_image_url
+              ? {
+                  backgroundImage: `linear-gradient(rgba(255,255,255,0.94), rgba(255,255,255,0.94)), url('${config.properties_directory.background_image_url}')`,
+                  backgroundSize: 'cover',
+                  backgroundPosition: 'center',
+                  borderRadius: 24,
+                  padding: '40px 24px',
+                }
+              : {}),
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20, flexWrap: 'wrap', gap: 14 }}>
+            <div>
+              <div style={{ color: 'var(--purple)', fontWeight: 800, fontSize: 12, letterSpacing: '0.06em', textTransform: 'uppercase' }}>
+                {config?.properties_directory?.subheading || t('portal.portfolio_catalog', {}, 'Portfolio Catalog')}
+              </div>
+              <h2 style={{ fontSize: 28, fontWeight: 800, margin: '4px 0 0' }}>
+                {config?.properties_directory?.heading || t('portal.available_properties', {}, 'Available Properties')}
+              </h2>
             </div>
-            <h2 style={{ fontSize: 28, fontWeight: 800, margin: '4px 0 0' }}>Available Properties</h2>
-          </div>
 
           <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
             <select
@@ -934,9 +1511,9 @@ export default function Portal() {
               onChange={(e) => setSort(e.target.value)}
               style={{ padding: '8px 14px', borderRadius: 10, border: '1px solid #e0dced', background: '#fff', fontSize: 13 }}
             >
-              <option value="created_at">Sort: Newest First</option>
-              <option value="price">Sort: Price</option>
-              <option value="views">Sort: Most Popular</option>
+              <option value="created_at">{t('portal.sort_newest', {}, 'Sort: Newest First')}</option>
+              <option value="price">{t('portal.sort_price', {}, 'Sort: Price')}</option>
+              <option value="views">{t('portal.sort_popular', {}, 'Sort: Most Popular')}</option>
             </select>
           </div>
         </div>
@@ -1014,7 +1591,7 @@ export default function Portal() {
 
                 <div style={{ padding: 18, display: 'flex', flexDirection: 'column', flex: 1 }}>
                   <div style={{ fontSize: 20, fontWeight: 800, color: 'var(--purple)', marginBottom: 4 }}>
-                    {money(p.price)}
+                    {money(p.price, { fromCurrency: p.currency, showOriginal: true })}
                     {p.listing_type === 'rent' ? '/mo' : ''}
                   </div>
                   <div style={{ fontWeight: 800, fontSize: 16, marginBottom: 4 }}>{p.title}</div>
@@ -1177,24 +1754,44 @@ export default function Portal() {
         </>
       )}
       </section>
+      )}
 
       {/* ── Off-Plan & New Developments Section ────────────────── */}
-      <section id="developments" style={{ maxWidth: 1240, margin: '0 auto 80px', padding: '0 24px' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: 16, marginBottom: 24 }}>
-          <div>
-            <div style={{ color: 'var(--purple)', fontWeight: 800, fontSize: 12, letterSpacing: '0.06em', textTransform: 'uppercase' }}>
-              OFF-PLAN &amp; UNDER CONSTRUCTION
+      {config?.developments?.enabled !== false && (
+        <section
+          id="developments"
+          style={{
+            maxWidth: 1240,
+            margin: '0 auto 80px',
+            padding: '0 24px',
+            ...(config?.developments?.background_image_url
+              ? {
+                  backgroundImage: `linear-gradient(rgba(255,255,255,0.92), rgba(255,255,255,0.92)), url('${config.developments.background_image_url}')`,
+                  backgroundSize: 'cover',
+                  backgroundPosition: 'center',
+                  borderRadius: 24,
+                  padding: '40px 24px',
+                }
+              : {}),
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: 16, marginBottom: 24 }}>
+            <div>
+              <div style={{ color: 'var(--purple)', fontWeight: 800, fontSize: 12, letterSpacing: '0.06em', textTransform: 'uppercase' }}>
+                {config?.developments?.subheading || t('nav.developments_offplan', {}, 'OFF-PLAN & UNDER CONSTRUCTION')}
+              </div>
+              <h2 style={{ fontSize: 28, fontWeight: 800, margin: '4px 0 0' }}>
+                {config?.developments?.heading || t('portal.developments_heading', {}, 'Featured Development Projects')}
+              </h2>
             </div>
-            <h2 style={{ fontSize: 28, fontWeight: 800, margin: '4px 0 0' }}>Featured Development Projects</h2>
-          </div>
 
           {/* Status Filter Tabs */}
           <div style={{ display: 'flex', gap: 6, background: '#edeaf6', padding: 3, borderRadius: 8 }}>
             {[
-              { id: 'all', label: 'All' },
-              { id: 'under_development', label: 'Under Construction' },
-              { id: 'pre_launch', label: 'Pre-Launch' },
-              { id: 'completed', label: 'Completed' },
+              { id: 'all', label: t('common.all', {}, 'All') },
+              { id: 'under_development', label: t('portal.under_construction', {}, 'Under Construction') },
+              { id: 'pre_launch', label: t('portal.pre_launch', {}, 'Pre-Launch') },
+              { id: 'completed', label: t('portal.completed', {}, 'Completed') },
             ].map((tab) => {
               const isActive = projectFilterStatus === tab.id;
               return (
@@ -1229,11 +1826,16 @@ export default function Portal() {
             <div style={{ fontSize: 15, fontWeight: 700, color: '#1e1b2e' }}>No development projects currently listed</div>
             <div style={{ fontSize: 12.5, color: 'var(--muted)', marginTop: 4 }}>Check back soon for upcoming pre-launch and master-planned projects.</div>
           </div>
+        ) : filteredProjects.length === 0 ? (
+          <div style={{ textAlign: 'center', padding: '50px 20px', background: '#fff', borderRadius: 16, border: '1px solid var(--line)' }}>
+            <Icon name="layers" size={32} style={{ color: 'var(--muted)', marginBottom: 10 }} />
+            <div style={{ fontSize: 15, fontWeight: 700, color: '#1e1b2e' }}>No projects match this status filter</div>
+            <div style={{ fontSize: 12.5, color: 'var(--muted)', marginTop: 4 }}>Try selecting another filter or "All" to view developments.</div>
+          </div>
         ) : (
-          <div className="portal-card-grid">
-            {publicProjects
-              .filter(p => projectFilterStatus === 'all' || p.status === projectFilterStatus)
-              .map((proj) => {
+          <>
+            <div className="portal-card-grid">
+              {paginatedProjects.map((proj) => {
                 const progress = Number(proj.construction_progress) || 0;
                 const availableUnits = proj.available_units_count ?? 0;
                 const totalUnits = proj.total_units || proj.total_units_recorded || 0;
@@ -1375,89 +1977,325 @@ export default function Portal() {
                   </div>
                 );
               })}
-          </div>
-        )}
-      </section>
-
-      {/* ── Services Section ────────────────────────────────────── */}
-      <section id="services" style={{ background: '#ffffff', padding: '70px 24px', borderTop: '1px solid var(--line)', borderBottom: '1px solid var(--line)' }}>
-        <div style={{ maxWidth: 1240, margin: '0 auto' }}>
-          <div style={{ textAlign: 'center', marginBottom: 40 }}>
-            <div style={{ color: 'var(--purple)', fontWeight: 800, fontSize: 12, letterSpacing: '0.06em', textTransform: 'uppercase' }}>
-              Our Capabilities
             </div>
-            <h2 style={{ fontSize: 32, fontWeight: 800, margin: '6px 0 10px' }}>Comprehensive Real Estate Services</h2>
-            <p style={{ maxWidth: 580, margin: '0 auto', color: 'var(--muted)', fontSize: 14.5 }}>
-              NATSTONE HOMES delivers high-touch representation across residential sales, commercial leasing, and portfolio management.
-            </p>
-          </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 24 }}>
-            {[
-              {
-                icon: 'home',
-                title: 'Property Sales',
-                desc: 'Strategic marketing, realistic valuation, and skilled negotiation to secure maximum value for sellers and buyers.',
-              },
-              {
-                icon: 'key',
-                title: 'Residential Rentals',
-                desc: 'Matching vetted tenants with quality homes, complete with lease compliance and security deposit management.',
-              },
-              {
-                icon: 'building',
-                title: 'Commercial Leasing',
-                desc: 'Prime corporate offices, retail spaces, and warehouses tailored for growing enterprises and investors.',
-              },
-              {
-                icon: 'briefcase',
-                title: 'Property Management',
-                desc: 'End-to-end landlord representation: rent collection, maintenance dispatch, inspections, and tenant relations.',
-              },
-            ].map((s) => (
+            {/* Development Projects Pagination */}
+            {totalProjectPages > 1 && (
               <div
-                key={s.title}
                 style={{
-                  background: '#f9f8fd',
-                  borderRadius: 18,
-                  padding: 24,
-                  border: '1px solid #eeebf8',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  marginTop: 28,
+                  flexWrap: 'wrap',
+                  gap: 14,
+                  paddingTop: 18,
+                  borderTop: '1px solid #eeebf8',
                 }}
               >
-                <div
+                <div style={{ fontSize: 13, color: 'var(--muted)', fontWeight: 600 }}>
+                  Showing {(projectPage - 1) * PROJECT_PAGE_SIZE + 1} to{' '}
+                  {Math.min(projectPage * PROJECT_PAGE_SIZE, filteredProjects.length)} of {filteredProjects.length} development projects
+                </div>
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <button
+                    type="button"
+                    onClick={() => handleProjectPageChange(projectPage - 1)}
+                    disabled={projectPage <= 1}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      padding: '7px 14px',
+                      borderRadius: 8,
+                      border: '1px solid #cbd5e1',
+                      background: projectPage <= 1 ? '#f1f5f9' : '#ffffff',
+                      color: projectPage <= 1 ? '#94a3b8' : '#334155',
+                      fontSize: 12.5,
+                      fontWeight: 700,
+                      cursor: projectPage <= 1 ? 'not-allowed' : 'pointer',
+                      transition: 'all 0.15s ease',
+                    }}
+                  >
+                    ← Prev
+                  </button>
+
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                    {getVisiblePageNumbers(projectPage, totalProjectPages).map((pNum, idx) => {
+                      if (pNum === '...') {
+                        return (
+                          <span key={`p-ellipsis-${idx}`} style={{ padding: '0 4px', color: '#94a3b8', fontWeight: 700 }}>
+                            …
+                          </span>
+                        );
+                      }
+                      const isActive = pNum === projectPage;
+                      return (
+                        <button
+                          key={pNum}
+                          type="button"
+                          onClick={() => handleProjectPageChange(pNum)}
+                          style={{
+                            width: 34,
+                            height: 34,
+                            borderRadius: 8,
+                            border: isActive ? 'none' : '1px solid #e2e8f0',
+                            background: isActive ? 'var(--purple)' : '#ffffff',
+                            color: isActive ? '#ffffff' : '#475569',
+                            fontSize: 12.5,
+                            fontWeight: 800,
+                            cursor: 'pointer',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            transition: 'all 0.15s ease',
+                            boxShadow: isActive ? '0 4px 10px rgba(109, 40, 217, 0.25)' : 'none',
+                          }}
+                        >
+                          {pNum}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => handleProjectPageChange(projectPage + 1)}
+                    disabled={projectPage >= totalProjectPages}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      padding: '7px 14px',
+                      borderRadius: 8,
+                      border: '1px solid #cbd5e1',
+                      background: projectPage >= totalProjectPages ? '#f1f5f9' : '#ffffff',
+                      color: projectPage >= totalProjectPages ? '#94a3b8' : '#334155',
+                      fontSize: 12.5,
+                      fontWeight: 700,
+                      cursor: projectPage >= totalProjectPages ? 'not-allowed' : 'pointer',
+                      transition: 'all 0.15s ease',
+                    }}
+                  >
+                    Next →
+                  </button>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </section>
+      )}
+
+      {/* ── Services Section ────────────────────────────────────── */}
+      {config?.services?.enabled !== false && (
+        <section
+          id="services"
+          style={{
+            background: config?.services?.background_image_url
+              ? `linear-gradient(rgba(255,255,255,0.92), rgba(255,255,255,0.92)), url('${config.services.background_image_url}') center/cover no-repeat`
+              : '#ffffff',
+            padding: '70px 24px',
+            borderTop: '1px solid var(--line)',
+            borderBottom: '1px solid var(--line)',
+          }}
+        >
+          <div style={{ maxWidth: 1240, margin: '0 auto' }}>
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'flex-end',
+                marginBottom: 28,
+                flexWrap: 'wrap',
+                gap: 16,
+              }}
+            >
+              <div>
+                <div style={{ color: 'var(--purple)', fontWeight: 800, fontSize: 12, letterSpacing: '0.06em', textTransform: 'uppercase' }}>
+                  {config?.services?.subheading || 'Our Capabilities'}
+                </div>
+                <h2 style={{ fontSize: 32, fontWeight: 800, margin: '6px 0 10px' }}>
+                  {config?.services?.heading || 'Comprehensive Real Estate Services'}
+                </h2>
+                <p style={{ maxWidth: 640, margin: 0, color: 'var(--muted)', fontSize: 14.5, lineHeight: 1.6 }}>
+                  {config?.services?.description || (config?.company_name ? `${config.company_name} delivers high-touch representation across residential sales, commercial leasing, off-plan developments, and asset management.` : 'NATSTONE HOMES delivers high-touch representation across residential sales, commercial leasing, off-plan developments, and asset management.')}
+                </p>
+              </div>
+
+              {/* Scroll Controls */}
+              <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+                <button
+                  type="button"
+                  onClick={() => scrollServices('left')}
+                  disabled={!canScrollServicesLeft}
+                  aria-label="Scroll services left"
+                  title="Previous service"
                   style={{
-                    width: 44,
-                    height: 44,
-                    borderRadius: 12,
-                    background: 'var(--purple)',
-                    color: '#fff',
+                    width: 40,
+                    height: 40,
+                    borderRadius: 10,
+                    border: '1px solid #e2e8f0',
+                    background: canScrollServicesLeft ? '#ffffff' : '#f8fafc',
+                    color: canScrollServicesLeft ? '#1e1b2e' : '#cbd5e1',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    marginBottom: 16,
+                    cursor: canScrollServicesLeft ? 'pointer' : 'not-allowed',
+                    boxShadow: canScrollServicesLeft ? '0 2px 6px rgba(0,0,0,0.06)' : 'none',
+                    transition: 'all 0.15s ease',
                   }}
                 >
-                  <Icon name={s.icon} size={22} />
-                </div>
-                <h3 style={{ margin: '0 0 8px', fontSize: 18, fontWeight: 800 }}>{s.title}</h3>
-                <p style={{ margin: 0, color: '#5a556d', fontSize: 13.5, lineHeight: 1.6 }}>{s.desc}</p>
+                  <Icon name="chevronLeft" size={20} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => scrollServices('right')}
+                  disabled={!canScrollServicesRight}
+                  aria-label="Scroll services right"
+                  title="Next service"
+                  style={{
+                    width: 40,
+                    height: 40,
+                    borderRadius: 10,
+                    border: '1px solid #e2e8f0',
+                    background: canScrollServicesRight ? '#ffffff' : '#f8fafc',
+                    color: canScrollServicesRight ? '#1e1b2e' : '#cbd5e1',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: canScrollServicesRight ? 'pointer' : 'not-allowed',
+                    boxShadow: canScrollServicesRight ? '0 2px 6px rgba(0,0,0,0.06)' : 'none',
+                    transition: 'all 0.15s ease',
+                  }}
+                >
+                  <Icon name="chevronRight" size={20} />
+                </button>
               </div>
-            ))}
+            </div>
+
+            <div
+              ref={servicesScrollRef}
+              onScroll={updateServicesScrollState}
+              className="portal-services-scroller"
+              style={{
+                display: 'flex',
+                gap: 20,
+                overflowX: 'auto',
+                scrollSnapType: 'x mandatory',
+                scrollBehavior: 'smooth',
+                padding: '6px 4px 18px',
+                margin: '0 -4px',
+                WebkitOverflowScrolling: 'touch',
+              }}
+            >
+              {(config?.services?.items && Array.isArray(config.services.items) && config.services.items.length > 0
+                ? config.services.items
+                : [
+                    {
+                      icon: 'home',
+                      title: 'Property Sales & Acquisitions',
+                      desc: 'Strategic marketing, certified valuation, and expert negotiation to secure maximum value for buyers and sellers of prime properties.',
+                    },
+                    {
+                      icon: 'key',
+                      title: 'Residential Rentals & Leasing',
+                      desc: 'Connecting vetted tenants with quality homes, backed by digital lease agreements, tenant screening, and deposit management.',
+                    },
+                    {
+                      icon: 'building',
+                      title: 'Commercial & Corporate Leasing',
+                      desc: 'Prime corporate offices, retail spaces, and logistics warehouses tailored for expanding enterprises, businesses, and investors.',
+                    },
+                    {
+                      icon: 'layers',
+                      title: 'Developments & Off-Plan Advisory',
+                      desc: 'Direct master-developer access with unit allocations, architectural plans, construction milestone tracking, and staged payments.',
+                    },
+                    {
+                      icon: 'briefcase',
+                      title: 'Property & Asset Management',
+                      desc: 'End-to-end landlord representation: automated rent collection, preventive maintenance dispatch, routine inspections, and owner reports.',
+                    },
+                    {
+                      icon: 'globe',
+                      title: 'Diaspora & Cross-Border Advisory',
+                      desc: 'Specialized concierge for diaspora and international buyers, offering transparent multi-currency transactions, legal escrow, and site tours.',
+                    },
+                  ]
+              ).map((s) => (
+                <div
+                  key={s.title}
+                  style={{
+                    flex: '0 0 300px',
+                    width: 300,
+                    maxWidth: '85vw',
+                    scrollSnapAlign: 'start',
+                    background: '#f9f8fd',
+                    borderRadius: 16,
+                    padding: '22px 24px',
+                    border: '1px solid #eeebf8',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    boxSizing: 'border-box',
+                    transition: 'border-color 0.2s, box-shadow 0.2s',
+                  }}
+                >
+                  <div
+                    style={{
+                      width: 42,
+                      height: 42,
+                      borderRadius: 12,
+                      background: 'var(--purple)',
+                      color: '#fff',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      marginBottom: 14,
+                      flexShrink: 0,
+                    }}
+                  >
+                    <Icon name={s.icon || 'home'} size={20} />
+                  </div>
+                  <h3 style={{ margin: '0 0 8px', fontSize: 16.5, fontWeight: 800, letterSpacing: '-0.01em', color: 'var(--ink, #0f172a)' }}>{s.title}</h3>
+                  <p style={{ margin: 0, color: '#5a556d', fontSize: 13, lineHeight: 1.55 }}>{s.desc || s.description}</p>
+                </div>
+              ))}
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
+      )}
 
       {/* ── Meet Our Agents ─────────────────────────────────────── */}
-      <section id="agents" style={{ maxWidth: 1240, margin: '80px auto', padding: '0 24px' }}>
-        <div style={{ textAlign: 'center', marginBottom: 40 }}>
-          <div style={{ color: 'var(--purple)', fontWeight: 800, fontSize: 12, letterSpacing: '0.06em', textTransform: 'uppercase' }}>
-            Trusted Professionals
+      {config?.agents_section?.enabled !== false && (
+        <section
+          id="agents"
+          style={{
+            maxWidth: 1240,
+            margin: '80px auto',
+            padding: '0 24px',
+            ...(config?.agents_section?.background_image_url
+              ? {
+                  backgroundImage: `linear-gradient(rgba(255,255,255,0.92), rgba(255,255,255,0.92)), url('${config.agents_section.background_image_url}')`,
+                  backgroundSize: 'cover',
+                  backgroundPosition: 'center',
+                  borderRadius: 24,
+                  padding: '40px 24px',
+                }
+              : {}),
+          }}
+        >
+          <div style={{ textAlign: 'center', marginBottom: 40 }}>
+            <div style={{ color: 'var(--purple)', fontWeight: 800, fontSize: 12, letterSpacing: '0.06em', textTransform: 'uppercase' }}>
+              {config?.agents_section?.subheading || 'Trusted Professionals'}
+            </div>
+            <h2 style={{ fontSize: 32, fontWeight: 800, margin: '6px 0 10px' }}>
+              {config?.agents_section?.heading || 'Meet Our Real Estate Team'}
+            </h2>
+            <p style={{ maxWidth: 580, margin: '0 auto', color: 'var(--muted)', fontSize: 14.5 }}>
+              {config?.agents_section?.description || 'Our licensed advisors bring deep neighborhood knowledge, unmatched integrity, and dedicated client service.'}
+            </p>
           </div>
-          <h2 style={{ fontSize: 32, fontWeight: 800, margin: '6px 0 10px' }}>Meet Our Real Estate Team</h2>
-          <p style={{ maxWidth: 580, margin: '0 auto', color: 'var(--muted)', fontSize: 14.5 }}>
-            Our licensed advisors bring deep neighborhood knowledge, unmatched integrity, and dedicated client service.
-          </p>
-        </div>
 
         {/* Paginated Auto-Scrolling Looping Carousel (Max 3 persons per page) */}
         <div
@@ -1629,56 +2467,65 @@ export default function Portal() {
           )}
         </div>
       </section>
+      )}
 
       {/* ── About NATSTONE HOMES ─────────────────────────────────── */}
-      <section id="about" className="portal-about-section">
-        <div className="portal-about-grid">
-          <div>
-            <div style={{ color: 'var(--purple)', fontWeight: 800, fontSize: 12, letterSpacing: '0.06em', textTransform: 'uppercase' }}>
-              About NATSTONE HOMES
-            </div>
-            <h2 style={{ fontSize: 34, fontWeight: 800, margin: '8px 0 16px', lineHeight: 1.25 }}>
-              Dedicated to Building Long-Term Real Estate Value
-            </h2>
-            <p style={{ color: '#555', fontSize: 15, lineHeight: 1.7, marginBottom: 18 }}>
-              At <strong>NATSTONE HOMES</strong>, we believe every property decision is an important milestone. Our
-              firm combines local neighborhood expertise, cutting-edge market analytics, and customer-first advisory
-              services to help you find, purchase, lease, or manage real estate smoothly.
-            </p>
-            <div className="portal-about-badges-grid">
-              <div style={{ background: '#f9f8fd', padding: 16, borderRadius: 14 }}>
-                <div style={{ fontWeight: 800, fontSize: 15, color: 'var(--ink)' }}>✓ 100% Vetted Listings</div>
-                <div style={{ fontSize: 12.5, color: 'var(--muted)', marginTop: 4 }}>
-                  Every property title and amenity is verified prior to marketing.
+      {config?.about?.enabled !== false && (
+        <section
+          id="about"
+          className="portal-about-section"
+          style={config?.about?.background_image_url ? {
+            backgroundImage: `linear-gradient(rgba(255,255,255,0.92), rgba(255,255,255,0.92)), url('${config.about.background_image_url}')`,
+            backgroundSize: 'cover',
+            backgroundPosition: 'center',
+          } : undefined}
+        >
+          <div className="portal-about-grid">
+            <div>
+              <div style={{ color: 'var(--purple)', fontWeight: 800, fontSize: 12, letterSpacing: '0.06em', textTransform: 'uppercase' }}>
+                {config?.about?.label || ('About ' + (config?.company_name || 'NATSTONE HOMES'))}
+              </div>
+              <h2 style={{ fontSize: 34, fontWeight: 800, margin: '8px 0 16px', lineHeight: 1.25 }}>
+                {config?.about?.heading || 'Dedicated to Building Long-Term Real Estate Value'}
+              </h2>
+              <p style={{ color: '#555', fontSize: 15, lineHeight: 1.7, marginBottom: 18 }}>
+                {config?.about?.body_text || (config?.company_name ? `At ${config.company_name}, we believe every property decision is an important milestone. Our firm combines local neighborhood expertise, cutting-edge market analytics, and customer-first advisory services to help you find, purchase, lease, or manage real estate smoothly.` : 'At NATSTONE HOMES, we believe every property decision is an important milestone. Our firm combines local neighborhood expertise, cutting-edge market analytics, and customer-first advisory services to help you find, purchase, lease, or manage real estate smoothly.')}
+              </p>
+              <div className="portal-about-badges-grid">
+                <div style={{ background: '#f9f8fd', padding: 16, borderRadius: 14 }}>
+                  <div style={{ fontWeight: 800, fontSize: 15, color: 'var(--ink)' }}>✓ 100% Vetted Listings</div>
+                  <div style={{ fontSize: 12.5, color: 'var(--muted)', marginTop: 4 }}>
+                    Every property title and amenity is verified prior to marketing.
+                  </div>
+                </div>
+                <div style={{ background: '#f9f8fd', padding: 16, borderRadius: 14 }}>
+                  <div style={{ fontWeight: 800, fontSize: 15, color: 'var(--ink)' }}>✓ Seamless Closings</div>
+                  <div style={{ fontSize: 12.5, color: 'var(--muted)', marginTop: 4 }}>
+                    In-house contract generation, negotiation, and handover support.
+                  </div>
                 </div>
               </div>
-              <div style={{ background: '#f9f8fd', padding: 16, borderRadius: 14 }}>
-                <div style={{ fontWeight: 800, fontSize: 15, color: 'var(--ink)' }}>✓ Seamless Closings</div>
-                <div style={{ fontSize: 12.5, color: 'var(--muted)', marginTop: 4 }}>
-                  In-house contract generation, negotiation, and handover support.
-                </div>
-              </div>
             </div>
-          </div>
 
-          <div style={{ position: 'relative' }}>
-            <div
-              style={{
-                borderRadius: 24,
-                overflow: 'hidden',
-                boxShadow: 'var(--shadow-lg)',
-                border: '4px solid #fff',
-              }}
-            >
-              <img
-                src="https://images.unsplash.com/photo-1600585154340-be6161a56a0c?auto=format&fit=crop&w=900&q=80"
-                alt="NATSTONE HOMES Architecture"
-                style={{ width: '100%', height: 380, objectFit: 'cover' }}
-              />
+            <div style={{ position: 'relative' }}>
+              <div
+                style={{
+                  borderRadius: 24,
+                  overflow: 'hidden',
+                  boxShadow: 'var(--shadow-lg)',
+                  border: '4px solid #fff',
+                }}
+              >
+                <img
+                  src={config?.about?.image_url || "https://images.unsplash.com/photo-1600585154340-be6161a56a0c?auto=format&fit=crop&w=900&q=80"}
+                  alt={config?.company_name ? `${config.company_name} Architecture` : "NATSTONE HOMES Architecture"}
+                  style={{ width: '100%', height: 380, objectFit: 'cover' }}
+                />
+              </div>
             </div>
           </div>
-        </div>
-      </section>
+        </section>
+      )}
 
       {/* ── Section 1: Multi-Tenant Real Estate Agency Solution ──── */}
       <MultiTenantSection
@@ -1698,78 +2545,84 @@ export default function Portal() {
       <TestimonialsSection config={config} />
 
       {/* ── Contact & Inquiry Form ───────────────────────────────── */}
-      <section id="contact" style={{ maxWidth: 1000, margin: '80px auto', padding: '0 24px' }}>
-        <div
-          style={{
-            background: '#ffffff',
-            borderRadius: 24,
-            padding: 40,
-            border: '1px solid var(--line)',
-            boxShadow: 'var(--shadow-lg)',
-          }}
-        >
-          <div style={{ textAlign: 'center', marginBottom: 30 }}>
-            <div style={{ color: 'var(--purple)', fontWeight: 800, fontSize: 12, letterSpacing: '0.06em', textTransform: 'uppercase' }}>
-              Connect with Our Advisors
+      {config?.contact_section?.enabled !== false && (
+        <section id="contact" style={{ maxWidth: 1000, margin: '80px auto', padding: '0 24px' }}>
+          <div
+            style={{
+              background: config?.contact_section?.background_image_url
+                ? `linear-gradient(rgba(255,255,255,0.94), rgba(255,255,255,0.94)), url('${config.contact_section.background_image_url}') center/cover no-repeat`
+                : '#ffffff',
+              borderRadius: 24,
+              padding: 40,
+              border: '1px solid var(--line)',
+              boxShadow: 'var(--shadow-lg)',
+            }}
+          >
+            <div style={{ textAlign: 'center', marginBottom: 30 }}>
+              <div style={{ color: 'var(--purple)', fontWeight: 800, fontSize: 12, letterSpacing: '0.06em', textTransform: 'uppercase' }}>
+                {config?.contact_section?.subheading || 'Connect with Our Advisors'}
+              </div>
+              <h2 style={{ fontSize: 30, fontWeight: 800, margin: '6px 0 8px' }}>
+                {config?.contact_section?.heading || 'Send Us a Message'}
+              </h2>
+              <p style={{ color: 'var(--muted)', fontSize: 14 }}>
+                {config?.contact_section?.description || 'Looking to buy, rent, or list your property? Complete the form below and an agent will follow up today.'}
+              </p>
             </div>
-            <h2 style={{ fontSize: 30, fontWeight: 800, margin: '6px 0 8px' }}>Send Us a Message</h2>
-            <p style={{ color: 'var(--muted)', fontSize: 14 }}>
-              Looking to buy, rent, or list your property? Complete the form below and an agent will follow up today.
-            </p>
+
+            <form onSubmit={handleInquirySubmit} className="portal-contact-form-grid">
+              <div>
+                <label style={{ display: 'block', fontSize: 12.5, fontWeight: 700, marginBottom: 6 }}>Full Name *</label>
+                <input
+                  required
+                  placeholder="e.g. Alexander Stone"
+                  value={inquiryForm.name}
+                  onChange={(e) => setInquiryForm({ ...inquiryForm, name: e.target.value })}
+                  style={{ width: '100%', padding: '12px', borderRadius: 10, border: '1px solid #e2dfec', fontSize: 13.5, boxSizing: 'border-box' }}
+                />
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: 12.5, fontWeight: 700, marginBottom: 6 }}>Phone Number</label>
+                <input
+                  placeholder="+1 (555) 000-0000"
+                  value={inquiryForm.phone}
+                  onChange={(e) => setInquiryForm({ ...inquiryForm, phone: e.target.value })}
+                  style={{ width: '100%', padding: '12px', borderRadius: 10, border: '1px solid #e2dfec', fontSize: 13.5, boxSizing: 'border-box' }}
+                />
+              </div>
+
+              <div style={{ gridColumn: '1 / -1' }}>
+                <label style={{ display: 'block', fontSize: 12.5, fontWeight: 700, marginBottom: 6 }}>Email Address</label>
+                <input
+                  type="email"
+                  placeholder="alexander@example.com"
+                  value={inquiryForm.email}
+                  onChange={(e) => setInquiryForm({ ...inquiryForm, email: e.target.value })}
+                  style={{ width: '100%', padding: '12px', borderRadius: 10, border: '1px solid #e2dfec', fontSize: 13.5, boxSizing: 'border-box' }}
+                />
+              </div>
+
+              <div style={{ gridColumn: '1 / -1' }}>
+                <label style={{ display: 'block', fontSize: 12.5, fontWeight: 700, marginBottom: 6 }}>How can we help you?</label>
+                <textarea
+                  rows={4}
+                  placeholder="Tell us about the property type, budget, or timeframe you have in mind…"
+                  value={inquiryForm.message}
+                  onChange={(e) => setInquiryForm({ ...inquiryForm, message: e.target.value })}
+                  style={{ width: '100%', padding: '12px', borderRadius: 10, border: '1px solid #e2dfec', fontSize: 13.5, boxSizing: 'border-box' }}
+                />
+              </div>
+
+              <div style={{ gridColumn: '1 / -1', textAlign: 'center', marginTop: 8 }}>
+                <Button variant="primary" type="submit" disabled={submittingInquiry} style={{ padding: '12px 36px', fontSize: 14 }}>
+                  {submittingInquiry ? 'Sending…' : 'Submit Inquiry'}
+                </Button>
+              </div>
+            </form>
           </div>
-
-          <form onSubmit={handleInquirySubmit} className="portal-contact-form-grid">
-            <div>
-              <label style={{ display: 'block', fontSize: 12.5, fontWeight: 700, marginBottom: 6 }}>Full Name *</label>
-              <input
-                required
-                placeholder="e.g. Alexander Stone"
-                value={inquiryForm.name}
-                onChange={(e) => setInquiryForm({ ...inquiryForm, name: e.target.value })}
-                style={{ width: '100%', padding: '12px', borderRadius: 10, border: '1px solid #e2dfec', fontSize: 13.5, boxSizing: 'border-box' }}
-              />
-            </div>
-
-            <div>
-              <label style={{ display: 'block', fontSize: 12.5, fontWeight: 700, marginBottom: 6 }}>Phone Number</label>
-              <input
-                placeholder="+1 (555) 000-0000"
-                value={inquiryForm.phone}
-                onChange={(e) => setInquiryForm({ ...inquiryForm, phone: e.target.value })}
-                style={{ width: '100%', padding: '12px', borderRadius: 10, border: '1px solid #e2dfec', fontSize: 13.5, boxSizing: 'border-box' }}
-              />
-            </div>
-
-            <div style={{ gridColumn: '1 / -1' }}>
-              <label style={{ display: 'block', fontSize: 12.5, fontWeight: 700, marginBottom: 6 }}>Email Address</label>
-              <input
-                type="email"
-                placeholder="alexander@example.com"
-                value={inquiryForm.email}
-                onChange={(e) => setInquiryForm({ ...inquiryForm, email: e.target.value })}
-                style={{ width: '100%', padding: '12px', borderRadius: 10, border: '1px solid #e2dfec', fontSize: 13.5, boxSizing: 'border-box' }}
-              />
-            </div>
-
-            <div style={{ gridColumn: '1 / -1' }}>
-              <label style={{ display: 'block', fontSize: 12.5, fontWeight: 700, marginBottom: 6 }}>How can we help you?</label>
-              <textarea
-                rows={4}
-                placeholder="Tell us about the property type, budget, or timeframe you have in mind…"
-                value={inquiryForm.message}
-                onChange={(e) => setInquiryForm({ ...inquiryForm, message: e.target.value })}
-                style={{ width: '100%', padding: '12px', borderRadius: 10, border: '1px solid #e2dfec', fontSize: 13.5, boxSizing: 'border-box' }}
-              />
-            </div>
-
-            <div style={{ gridColumn: '1 / -1', textAlign: 'center', marginTop: 8 }}>
-              <Button variant="primary" type="submit" disabled={submittingInquiry} style={{ padding: '12px 36px', fontSize: 14 }}>
-                {submittingInquiry ? 'Sending…' : 'Submit Inquiry'}
-              </Button>
-            </div>
-          </form>
-        </div>
-      </section>
+        </section>
+      )}
 
       {/* ── Public Property Details Modal ──────────────────────── */}
       {selectedProp && (
@@ -1846,7 +2699,7 @@ export default function Portal() {
               </div>
               <div style={{ textAlign: 'right' }}>
                 <div style={{ fontSize: 26, fontWeight: 800, color: 'var(--purple)' }}>
-                  {money(selectedProp.price)}
+                  {money(selectedProp.price, { fromCurrency: selectedProp.currency, showOriginal: true })}
                   {selectedProp.listing_type === 'rent' ? '/mo' : ''}
                 </div>
                 <div style={{ fontSize: 11, color: 'var(--muted)', fontWeight: 700 }}>REF: {selectedProp.ref_code}</div>
@@ -2497,86 +3350,343 @@ export default function Portal() {
         </Modal>
       )}
 
-      {/* ── Professional Footer ─────────────────────────────────── */}
-      <footer style={{ background: '#181528', color: '#fff', padding: '60px 24px 30px' }}>
+      {/* ── Legal Disclosures Modal (Privacy Policy, Terms of Service, Fair Housing) ── */}
+      {legalModal && (
+        <Modal
+          title={
+            legalModal === 'privacy'
+              ? 'Privacy Policy & Data Protection'
+              : legalModal === 'terms'
+              ? 'Terms of Service & Advisory Representation'
+              : 'Equal Housing Opportunity & Fair Housing Pledge'
+          }
+          onClose={() => setLegalModal(null)}
+          size="md"
+          footer={
+            <Button variant="primary" onClick={() => setLegalModal(null)}>
+              Understood
+            </Button>
+          }
+        >
+          {legalModal === 'privacy' && (
+            <div style={{ fontSize: 13.5, lineHeight: 1.7, color: '#334155' }}>
+              <h4 style={{ margin: '0 0 8px', fontWeight: 700, color: '#1e293b' }}>
+                Commitment to Client Privacy &amp; Data Security
+              </h4>
+              <p style={{ margin: '0 0 14px' }}>
+                NATSTONE HOMES operates as a multi-tenant enterprise real estate platform. We are dedicated to safeguarding the personal, financial, and contractual confidentiality of property buyers, sellers, landlords, tenants, and affiliated agencies.
+              </p>
+              <h4 style={{ margin: '14px 0 8px', fontWeight: 700, color: '#1e293b' }}>Information We Collect</h4>
+              <p style={{ margin: '0 0 14px' }}>
+                When you submit an inquiry, book a private tour, or engage an advisor, we collect your contact information (name, email, phone number) and property preferences solely to facilitate advisory services, escrow discussions, and inspection bookings.
+              </p>
+              <h4 style={{ margin: '14px 0 8px', fontWeight: 700, color: '#1e293b' }}>Tenant Isolation &amp; Zero Selling</h4>
+              <p style={{ margin: '0 0 14px' }}>
+                Inquiries are encrypted and dispatched directly to the designated brokerage or developer. We do not sell, rent, or trade your personal information to third-party telemarketers or advertisers.
+              </p>
+            </div>
+          )}
+
+          {legalModal === 'terms' && (
+            <div style={{ fontSize: 13.5, lineHeight: 1.7, color: '#334155' }}>
+              <h4 style={{ margin: '0 0 8px', fontWeight: 700, color: '#1e293b' }}>Platform Terms of Service</h4>
+              <p style={{ margin: '0 0 14px' }}>
+                By accessing the NATSTONE HOMES portal and associated agency listings, you agree to these Terms of Service and all applicable local and international real estate regulations.
+              </p>
+              <h4 style={{ margin: '14px 0 8px', fontWeight: 700, color: '#1e293b' }}>Listing Information &amp; Accuracy</h4>
+              <p style={{ margin: '0 0 14px' }}>
+                Property specifications, pricing, architectural floor plans, and availability are verified directly with member agencies and master developers. All offerings remain subject to prior sale, lease, or price modification without prior notice. Buyers and tenants are encouraged to conduct independent physical surveys and legal title verifications.
+              </p>
+              <h4 style={{ margin: '14px 0 8px', fontWeight: 700, color: '#1e293b' }}>Advisory &amp; Agency Representation</h4>
+              <p style={{ margin: '0 0 14px' }}>
+                Submitting an inquiry through this portal facilitates communication with a licensed advisor. Official broker-client fiduciary representation is established through formal written agency agreements in accordance with statutory licensing bodies.
+              </p>
+            </div>
+          )}
+
+          {legalModal === 'fair_housing' && (
+            <div style={{ fontSize: 13.5, lineHeight: 1.7, color: '#334155' }}>
+              <h4 style={{ margin: '0 0 8px', fontWeight: 700, color: '#1e293b' }}>Equal Housing Opportunity</h4>
+              <p style={{ margin: '0 0 14px' }}>
+                NATSTONE HOMES and all member agencies conduct business in full compliance with the Fair Housing Act and international equal opportunity housing covenants.
+              </p>
+              <p style={{ margin: '0 0 14px' }}>
+                We do not discriminate against any prospective client on the basis of race, color, religion, sex, handicap, familial status, elderliness, or national origin in the marketing, sale, rental, lease, or financing of real estate.
+              </p>
+              <h4 style={{ margin: '14px 0 8px', fontWeight: 700, color: '#1e293b' }}>Our Fair Housing Pledge</h4>
+              <p style={{ margin: '0 0 14px' }}>
+                Every prospective buyer, tenant, and investor has the right to choose their home without impediment and is entitled to identical fiduciary diligence, professional respect, and uncompromised market transparency from all affiliated brokers and agents.
+              </p>
+            </div>
+          )}
+        </Modal>
+      )}
+
+      {/* ── Professional Standardized Footer ─────────────────────── */}
+      <footer
+        style={{
+          background: config?.footer?.background_image_url
+            ? `linear-gradient(rgba(24, 21, 40, 0.94), rgba(24, 21, 40, 0.94)), url('${config.footer.background_image_url}') center/cover no-repeat`
+            : (config?.footer?.background_color || '#181528'),
+          color: '#fff',
+          padding: '64px 24px 32px',
+        }}
+      >
         <div
           className="portal-footer-grid"
           style={{
             maxWidth: 1240,
             margin: '0 auto',
             paddingBottom: 40,
-            borderBottom: '1px solid rgba(255,255,255,0.1)',
+            borderBottom: '1px solid rgba(255,255,255,0.12)',
           }}
         >
+          {/* Column 1: Brand, Identity & Accreditations */}
           <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14 }}>
-              <img src="/logo.png" alt="NATSTONE HOMES" style={{ height: 38, width: 38, objectFit: 'contain' }} />
-              <div style={{ fontWeight: 800, fontSize: 18, letterSpacing: '-0.02em' }}>NATSTONE HOMES</div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 14 }}>
+              <img
+                src={config?.footer?.logo_url || config?.nav?.logo_url || config?.branding?.logoUrl || "/logo.png"}
+                alt={config?.nav?.brand_text || (config?.company_name || "NATSTONE HOMES")}
+                style={{ height: 40, width: 40, objectFit: 'contain' }}
+              />
+              <div>
+                <div style={{ fontWeight: 800, fontSize: 18, letterSpacing: '-0.02em', color: '#fff' }}>
+                  {config?.nav?.brand_text || (config?.company_name || "NATSTONE HOMES")}
+                </div>
+                <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.55)', letterSpacing: '0.04em', textTransform: 'uppercase', fontWeight: 600 }}>
+                  Real Estate &amp; Advisory
+                </div>
+              </div>
             </div>
-            <p style={{ color: 'rgba(255,255,255,0.7)', fontSize: 13.5, lineHeight: 1.7, maxWidth: 340, marginBottom: 18 }}>
-              NATSTONE HOMES is a premier real estate advisory and property management agency committed to transparent
-              representation and long-term asset value.
+
+            <p style={{ color: 'rgba(255,255,255,0.7)', fontSize: 13.5, lineHeight: 1.7, maxWidth: 360, marginBottom: 16 }}>
+              {config?.footer?.tagline || (config?.company_name
+                ? `${config.company_name} is a premier multi-tenant real estate network connecting verified agencies, master developers, and buyers with full transparency and institutional excellence.`
+                : 'NATSTONE HOMES is a premier multi-tenant real estate network connecting verified agencies, master developers, and buyers with full transparency and institutional excellence.')}
             </p>
 
-            {/* Social Media Channels with Brand-Aware Hover Interactions */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-              {socialLinks.map((s) => {
-                const platformKey = (s.platform || '').toLowerCase();
-                return (
-                  <a
-                    key={s.platform || s.url}
-                    href={s.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className={`portal-social-btn ${platformKey}`}
-                    aria-label={`Visit our ${s.name || platformKey} page`}
-                    title={`Follow NATSTONE HOMES on ${s.name || platformKey}`}
-                  >
-                    <Icon name={platformKey} size={16} />
+            {/* Verified Brokerage Badge */}
+            <div
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 8,
+                background: 'rgba(255, 255, 255, 0.05)',
+                border: '1px solid rgba(255, 255, 255, 0.12)',
+                borderRadius: 20,
+                padding: '6px 14px',
+                fontSize: 12,
+                color: 'rgba(255, 255, 255, 0.85)',
+                marginBottom: 20,
+              }}
+            >
+              <span style={{ color: '#10b981', fontSize: 13, fontWeight: 900 }}>✓</span>
+              <span>Licensed Brokerage &amp; Multi-Tenant CRM</span>
+            </div>
+
+            {/* Social Media Channels */}
+            <div>
+              <div style={{ fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'rgba(255,255,255,0.45)', marginBottom: 8, fontWeight: 700 }}>
+                Connect With Us
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                {socialLinks.map((s) => {
+                  const platformKey = (s.platform || '').toLowerCase();
+                  return (
+                    <a
+                      key={s.platform || s.url}
+                      href={s.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className={`portal-social-btn ${platformKey}`}
+                      aria-label={`Visit our ${s.name || platformKey} page`}
+                      title={`Follow ${config?.nav?.brand_text || (config?.company_name || "NATSTONE HOMES")} on ${s.name || platformKey}`}
+                    >
+                      <Icon name={platformKey} size={16} />
+                    </a>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {config?.footer?.columns && Array.isArray(config.footer.columns) && config.footer.columns.length > 0 ? (
+            config.footer.columns.map((col, idx) => (
+              <div key={idx}>
+                <div style={{ fontWeight: 800, fontSize: 14, marginBottom: 16, color: '#fff', textTransform: 'uppercase', letterSpacing: '0.06em' }}>{col.heading}</div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 11, fontSize: 13.5 }}>
+                  {(col.links || []).map((link, lidx) => (
+                    <a
+                      key={lidx}
+                      href={link.href}
+                      className="portal-footer-link"
+                    >
+                      {link.label}
+                    </a>
+                  ))}
+                </div>
+              </div>
+            ))
+          ) : (
+            <>
+              {/* Column 2: Discover & Properties */}
+              <div>
+                <div style={{ fontWeight: 800, fontSize: 14, marginBottom: 16, color: '#fff', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                  Discover Properties
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 11, fontSize: 13.5 }}>
+                  <a href="#featured" className="portal-footer-link">
+                    ★ Featured Listings
                   </a>
-                );
-              })}
-            </div>
-          </div>
+                  <a href="#properties" className="portal-footer-link">
+                    All Available Properties
+                  </a>
+                  <a href="#developments" className="portal-footer-link">
+                    New Off-Plan Developments
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => handleFilterPropertyType('house')}
+                    className="portal-footer-link"
+                  >
+                    Houses &amp; Luxury Estates
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleFilterPropertyType('apartment')}
+                    className="portal-footer-link"
+                  >
+                    Apartments &amp; Penthouses
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleFilterPropertyType('commercial')}
+                    className="portal-footer-link"
+                  >
+                    Commercial &amp; Office Spaces
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleFilterPropertyType('land')}
+                    className="portal-footer-link"
+                  >
+                    Prime Land &amp; Plots
+                  </button>
+                </div>
+              </div>
 
+              {/* Column 3: Platform & Company */}
+              <div>
+                <div style={{ fontWeight: 800, fontSize: 14, marginBottom: 16, color: '#fff', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                  Platform &amp; Services
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 11, fontSize: 13.5 }}>
+                  <a href="#about" className="portal-footer-link">
+                    About NATSTONE HOMES
+                  </a>
+                  <a href="#services" className="portal-footer-link">
+                    Advisory &amp; Services
+                  </a>
+                  <a href="/agencies" className="portal-footer-link">
+                    Agencies Directory
+                  </a>
+                  <a href="#agents" className="portal-footer-link">
+                    Licensed Advisors &amp; Team
+                  </a>
+                  <a href="#testimonials" className="portal-footer-link">
+                    Client Reviews &amp; Ratings
+                  </a>
+                  <button
+                    type="button"
+                    onClick={handleContactClick}
+                    className="portal-footer-link"
+                  >
+                    Book Private Consultation
+                  </button>
+                  <a
+                    href="/login"
+                    className="portal-footer-link"
+                    style={{ color: '#a78bfa', fontWeight: 600 }}
+                  >
+                    Agency CRM Partner Portal →
+                  </a>
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* Column 4: Headquarters & Direct Contact */}
           <div>
-            <div style={{ fontWeight: 800, fontSize: 14, marginBottom: 16, color: '#fff' }}>Quick Links</div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: 13 }}>
-              <a href="#properties" className="portal-nav-link" style={{ color: 'rgba(255,255,255,0.75)', textDecoration: 'none', width: 'fit-content' }}>All Properties</a>
-              <a href="#developments" className="portal-nav-link" style={{ color: 'rgba(255,255,255,0.75)', textDecoration: 'none', width: 'fit-content' }}>New Developments</a>
-              <a href="#featured" className="portal-nav-link" style={{ color: 'rgba(255,255,255,0.75)', textDecoration: 'none', width: 'fit-content' }}>Featured Listings</a>
-              <a href="#services" className="portal-nav-link" style={{ color: 'rgba(255,255,255,0.75)', textDecoration: 'none', width: 'fit-content' }}>Our Services</a>
-              <a href="#agents" className="portal-nav-link" style={{ color: 'rgba(255,255,255,0.75)', textDecoration: 'none', width: 'fit-content' }}>Meet the Team</a>
-              <a href="#about" className="portal-nav-link" style={{ color: 'rgba(255,255,255,0.75)', textDecoration: 'none', width: 'fit-content' }}>About Us</a>
-              <a href="#multi-tenant" className="portal-nav-link" style={{ color: 'rgba(255,255,255,0.75)', textDecoration: 'none', width: 'fit-content' }}>Agency Solutions</a>
-              <a href="#partners" className="portal-nav-link" style={{ color: 'rgba(255,255,255,0.75)', textDecoration: 'none', width: 'fit-content' }}>Our Partners</a>
-              <a href="#testimonials" className="portal-nav-link" style={{ color: 'rgba(255,255,255,0.75)', textDecoration: 'none', width: 'fit-content' }}>Client Reviews</a>
+            <div style={{ fontWeight: 800, fontSize: 14, marginBottom: 16, color: '#fff', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+              Headquarters &amp; Inquiries
             </div>
-          </div>
-
-
-          <div>
-            <div style={{ fontWeight: 800, fontSize: 14, marginBottom: 16, color: '#fff' }}>Property Types</div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: 13 }}>
-              <span onClick={() => { setSelectedType('house'); window.location.href='#properties'; }} className="portal-nav-link" style={{ cursor: 'pointer', width: 'fit-content', color: 'rgba(255,255,255,0.85)' }}>Houses &amp; Estates</span>
-              <span onClick={() => { setSelectedType('apartment'); window.location.href='#properties'; }} className="portal-nav-link" style={{ cursor: 'pointer', width: 'fit-content', color: 'rgba(255,255,255,0.85)' }}>Luxury Apartments</span>
-              <span onClick={() => { setSelectedType('villa'); window.location.href='#properties'; }} className="portal-nav-link" style={{ cursor: 'pointer', width: 'fit-content', color: 'rgba(255,255,255,0.85)' }}>Villas</span>
-              <span onClick={() => { setSelectedType('commercial'); window.location.href='#properties'; }} className="portal-nav-link" style={{ cursor: 'pointer', width: 'fit-content', color: 'rgba(255,255,255,0.85)' }}>Commercial Spaces</span>
-              <span onClick={() => { setSelectedType('land'); window.location.href='#properties'; }} className="portal-nav-link" style={{ cursor: 'pointer', width: 'fit-content', color: 'rgba(255,255,255,0.85)' }}>Land &amp; Plots</span>
+            <div style={{ fontSize: 13, color: 'rgba(255,255,255,0.75)', lineHeight: 1.8, marginBottom: 14 }}>
+              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, marginBottom: 6 }}>
+                <span style={{ fontSize: 14, opacity: 0.9 }}>📍</span>
+                <span style={{ color: 'rgba(255,255,255,0.85)' }}>{agencyLocation.address || '1 Market Street, Downtown'}</span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+                <span style={{ fontSize: 14, opacity: 0.9 }}>📞</span>
+                <a
+                  href={`tel:${(agencyLocation.phone || '+1 (202) 555-0100').replace(/[^+\d]/g, '')}`}
+                  style={{ color: 'rgba(255,255,255,0.85)', textDecoration: 'none' }}
+                  onMouseEnter={(e) => (e.currentTarget.style.color = '#fff')}
+                  onMouseLeave={(e) => (e.currentTarget.style.color = 'rgba(255,255,255,0.85)')}
+                >
+                  {agencyLocation.phone || '+1 (202) 555-0100'}
+                </a>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+                <span style={{ fontSize: 14, opacity: 0.9 }}>✉️</span>
+                <a
+                  href={`mailto:${agencyLocation.email || 'contact@natstonehomes.com'}`}
+                  style={{ color: 'rgba(255,255,255,0.85)', textDecoration: 'none' }}
+                  onMouseEnter={(e) => (e.currentTarget.style.color = '#fff')}
+                  onMouseLeave={(e) => (e.currentTarget.style.color = 'rgba(255,255,255,0.85)')}
+                >
+                  {agencyLocation.email || 'contact@natstonehomes.com'}
+                </a>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
+                <span style={{ fontSize: 14, opacity: 0.9 }}>🕒</span>
+                <span>{agencyLocation.hours || 'Mon – Sat: 8:30 AM – 6:00 PM'}</span>
+              </div>
             </div>
-          </div>
 
-          <div>
-            <div style={{ fontWeight: 800, fontSize: 14, marginBottom: 16, color: '#fff' }}>Contact &amp; Headquarters</div>
-            <div style={{ fontSize: 13, color: 'rgba(255,255,255,0.75)', lineHeight: 1.8, marginBottom: 12 }}>
-              <div>📍 {agencyLocation.address || '1 Market Street, Downtown'}</div>
-              <div>📞 {agencyLocation.phone || '+1 (202) 555-0100'}</div>
-              <div>✉️ {agencyLocation.email || 'contact@natstonehomes.com'}</div>
-              <div>🕒 {agencyLocation.hours || 'Mon – Sat: 8:30 AM – 6:00 PM'}</div>
-            </div>
+            <button
+              type="button"
+              onClick={handleContactClick}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 8,
+                background: 'linear-gradient(135deg, #7c3aed 0%, #6366f1 100%)',
+                color: '#fff',
+                border: 'none',
+                borderRadius: 8,
+                padding: '8px 16px',
+                fontSize: 12.5,
+                fontWeight: 700,
+                cursor: 'pointer',
+                marginBottom: 14,
+                boxShadow: '0 4px 12px rgba(124, 58, 237, 0.25)',
+                transition: 'opacity 0.2s, transform 0.2s',
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.opacity = '0.92';
+                e.currentTarget.style.transform = 'translateY(-1px)';
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.opacity = '1';
+                e.currentTarget.style.transform = 'translateY(0)';
+              }}
+            >
+              <Icon name="mail" size={14} />
+              <span>Send Us an Inquiry</span>
+            </button>
 
             {agencyLocation.show_map !== false && (
-              <div style={{ borderRadius: 12, overflow: 'hidden', border: '1px solid rgba(255,255,255,0.15)', height: 140, marginTop: 10 }}>
+              <div style={{ borderRadius: 10, overflow: 'hidden', border: '1px solid rgba(255,255,255,0.15)', height: 130 }}>
                 <LeafletMap
                   markers={[
                     {
@@ -2591,31 +3701,120 @@ export default function Portal() {
                     Number(agencyLocation.longitude) || -77.0369,
                   ]}
                   zoom={14}
-                  height={140}
+                  height={130}
                 />
               </div>
             )}
           </div>
         </div>
 
+        {/* Sub-footer Bottom Bar */}
         <div
           style={{
             maxWidth: 1240,
-            margin: '24px auto 0',
+            margin: '28px auto 0',
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
-            fontSize: 12,
-            color: 'rgba(255,255,255,0.5)',
+            flexWrap: 'wrap',
+            gap: 16,
+            fontSize: 12.5,
+            color: 'rgba(255,255,255,0.6)',
           }}
         >
-          <div>© {new Date().getFullYear()} NATSTONE HOMES. All rights reserved.</div>
-          <div style={{ display: 'flex', gap: 16 }}>
+          <div>
+            <div>{config?.footer?.copyright_text || `© ${new Date().getFullYear()} ${config?.company_name || 'NATSTONE HOMES'}. All rights reserved.`}</div>
+            <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.45)', marginTop: 3 }}>
+              Equal Housing Opportunity. Verified Brokerage &amp; Multi-Agency Network.
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 20, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              onClick={() => setLegalModal('privacy')}
+              style={{
+                background: 'none',
+                border: 'none',
+                padding: 0,
+                color: 'rgba(255,255,255,0.65)',
+                fontSize: 12.5,
+                cursor: 'pointer',
+                textDecoration: 'underline',
+                textUnderlineOffset: 3,
+                transition: 'color 0.18s ease',
+              }}
+              onMouseEnter={(e) => (e.currentTarget.style.color = '#fff')}
+              onMouseLeave={(e) => (e.currentTarget.style.color = 'rgba(255,255,255,0.65)')}
+            >
+              Privacy Policy
+            </button>
+            <button
+              type="button"
+              onClick={() => setLegalModal('terms')}
+              style={{
+                background: 'none',
+                border: 'none',
+                padding: 0,
+                color: 'rgba(255,255,255,0.65)',
+                fontSize: 12.5,
+                cursor: 'pointer',
+                textDecoration: 'underline',
+                textUnderlineOffset: 3,
+                transition: 'color 0.18s ease',
+              }}
+              onMouseEnter={(e) => (e.currentTarget.style.color = '#fff')}
+              onMouseLeave={(e) => (e.currentTarget.style.color = 'rgba(255,255,255,0.65)')}
+            >
+              Terms of Service
+            </button>
+            <button
+              type="button"
+              onClick={() => setLegalModal('fair_housing')}
+              style={{
+                background: 'none',
+                border: 'none',
+                padding: 0,
+                color: 'rgba(255,255,255,0.65)',
+                fontSize: 12.5,
+                cursor: 'pointer',
+                textDecoration: 'underline',
+                textUnderlineOffset: 3,
+                transition: 'color 0.18s ease',
+              }}
+              onMouseEnter={(e) => (e.currentTarget.style.color = '#fff')}
+              onMouseLeave={(e) => (e.currentTarget.style.color = 'rgba(255,255,255,0.65)')}
+            >
+              Fair Housing Pledge
+            </button>
+
             <a
               href={user ? (user.role === 'super_admin' ? '/admin' : '/dashboard') : '/login'}
-              style={{ color: 'rgba(255,255,255,0.7)', textDecoration: 'none' }}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                padding: '6px 14px',
+                borderRadius: 20,
+                background: 'rgba(255, 255, 255, 0.08)',
+                border: '1px solid rgba(255, 255, 255, 0.16)',
+                color: 'rgba(255, 255, 255, 0.9)',
+                textDecoration: 'none',
+                fontSize: 12,
+                fontWeight: 600,
+                transition: 'all 0.2s',
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.background = 'rgba(255, 255, 255, 0.16)';
+                e.currentTarget.style.color = '#fff';
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.background = 'rgba(255, 255, 255, 0.08)';
+                e.currentTarget.style.color = 'rgba(255, 255, 255, 0.9)';
+              }}
             >
-              {user ? 'Go to CRM Dashboard' : 'CRM Staff Access'}
+              <Icon name="lock" size={12} />
+              <span>{user ? t('nav.crm_dashboard', {}, 'CRM Dashboard') : t('nav.staff_login', {}, 'Staff Login')}</span>
             </a>
           </div>
         </div>

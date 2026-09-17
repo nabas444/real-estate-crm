@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import Layout from '../components/Layout.jsx';
-import { Card, CardHead, StatCard, Button, Badge, Tabs, Modal, PageLoading, EmptyState } from '../components/ui.jsx';
+import { Card, CardHead, StatCard, Button, Badge, Tabs, Modal, PageLoading, EmptyState, Printable, printSection } from '../components/ui.jsx';
 import Icon from '../components/Icon.jsx';
 import { AreaChart, DonutChart } from '../components/charts.jsx';
 import { api } from '../api.js';
@@ -91,7 +91,7 @@ export default function Finance() {
         tab === 'payments'
           ? <Button variant="primary" icon="plus" onClick={() => setPayModal({ client_id: '', property_id: '', deal_id: '', amount: '', method: 'bank_transfer', due_date: '', status: 'pending', reference: '', notes: '' })}>Record Payment</Button>
           : tab === 'reports'
-          ? <Button variant="primary" icon="printer" onClick={() => window.print()}>Print Statement</Button>
+          ? <Button variant="primary" icon="printer" onClick={() => printSection('finance-pnl')}>Print Statement</Button>
           : <Button variant="primary" icon="plus" onClick={() => setTxModal({ kind: 'income', category: 'commission', amount: '', date: toInputDate(new Date()), description: '', property_id: '', agent_id: '', deal_id: '' })}>New Transaction</Button>
       }
     >
@@ -147,7 +147,7 @@ export default function Finance() {
                       <td className="cell-sub">{tx.description || '—'}</td>
                       <td className="cell-sub">{tx.agent_name || '—'}</td>
                       <td><Badge status={tx.kind === 'income' ? 'available' : 'lost'}>{fmtLabel(tx.kind)}</Badge></td>
-                      <td className="right cell-title" style={{ color: tx.kind === 'income' ? 'var(--green)' : 'var(--red)' }}>{tx.kind === 'income' ? '+' : '−'}{money(tx.amount)}</td>
+                      <td className="right cell-title" style={{ color: tx.kind === 'income' ? 'var(--green)' : 'var(--red)' }}>{tx.kind === 'income' ? '+' : '−'}{money(tx.amount, { fromCurrency: tx.currency, showOriginal: true })}</td>
                       <td className="right"><button className="icon-btn sm" onClick={(e) => { e.stopPropagation(); delTx(tx.id); }} title="Delete"><Icon name="trash" size={15} /></button></td>
                     </tr>
                   ))}
@@ -172,7 +172,7 @@ export default function Finance() {
                       <td className="cell-sub">{fmtLabel(p.method || '—')}</td>
                       <td className="cell-sub">{p.due_date ? dateShort(p.due_date) : '—'}</td>
                       <td><Badge status={p.status} /></td>
-                      <td className="right cell-title">{money(p.amount)}</td>
+                      <td className="right cell-title">{money(p.amount, { fromCurrency: p.currency, showOriginal: true })}</td>
                       <td className="right" onClick={(e) => e.stopPropagation()}>
                         {p.status !== 'paid' && <button className="icon-btn sm" onClick={() => markPaid(p)} title="Mark paid" style={{ color: 'var(--green)' }}><Icon name="check" size={15} /></button>}
                         <button className="icon-btn sm" onClick={() => delPay(p.id)} title="Delete"><Icon name="trash" size={15} /></button>
@@ -195,51 +195,53 @@ export default function Finance() {
             <StatCard icon="briefcase" tone="teal" label="12-Mo Net Income" value={money(finReport.reduce((s, m) => s + Number(m.net_profit || 0), 0), { compact: true })} />
           </div>
 
-          <Card>
-            <CardHead title="Monthly Profit &amp; Loss Statement (P&amp;L)">
-              <Button variant="ghost" size="sm" icon="printer" onClick={() => window.print()}>Print P&amp;L</Button>
-            </CardHead>
-            <div className="table-wrap">
-              <table className="tbl">
-                <thead>
-                  <tr>
-                    <th>Month</th>
-                    <th className="right">Gross Revenue</th>
-                    <th className="right">Operating Expenses</th>
-                    <th className="right">Commission Earned</th>
-                    <th className="right">Net Profit / Loss</th>
-                    <th className="right">Profit Margin</th>
-                    <th>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {finReport.map((m) => {
-                    const rev = Number(m.revenue || 0);
-                    const exp = Number(m.expenses || 0);
-                    const net = Number(m.net_profit || 0);
-                    const margin = rev > 0 ? ((net / rev) * 100).toFixed(1) + '%' : '—';
-                    return (
-                      <tr key={m.month}>
-                        <td className="cell-title">{m.label}</td>
-                        <td className="right cell-title" style={{ color: '#16a34a' }}>{money(rev)}</td>
-                        <td className="right cell-sub" style={{ color: '#dc2626' }}>{money(exp)}</td>
-                        <td className="right cell-sub">{money(m.commission)}</td>
-                        <td className="right cell-title" style={{ color: net >= 0 ? 'var(--purple)' : '#dc2626', fontWeight: 800 }}>
-                          {net >= 0 ? '+' : ''}{money(net)}
-                        </td>
-                        <td className="right cell-sub" style={{ fontWeight: 700 }}>{margin}</td>
-                        <td>
-                          <Badge status={net >= 0 ? 'available' : 'lost'}>
-                            {net >= 0 ? 'Profitable' : 'Deficit'}
-                          </Badge>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </Card>
+          <Printable id="finance-pnl">
+            <Card>
+              <CardHead title="Monthly Profit &amp; Loss Statement (P&amp;L)">
+                <Button variant="ghost" size="sm" icon="printer" onClick={() => printSection('finance-pnl')}>Print P&amp;L</Button>
+              </CardHead>
+              <div className="table-wrap">
+                <table className="tbl">
+                  <thead>
+                    <tr>
+                      <th>Month</th>
+                      <th className="right">Gross Revenue</th>
+                      <th className="right">Operating Expenses</th>
+                      <th className="right">Commission Earned</th>
+                      <th className="right">Net Profit / Loss</th>
+                      <th className="right">Profit Margin</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {finReport.map((m) => {
+                      const rev = Number(m.revenue || 0);
+                      const exp = Number(m.expenses || 0);
+                      const net = Number(m.net_profit || 0);
+                      const margin = rev > 0 ? ((net / rev) * 100).toFixed(1) + '%' : '—';
+                      return (
+                        <tr key={m.month}>
+                          <td className="cell-title">{m.label}</td>
+                          <td className="right cell-title" style={{ color: '#16a34a' }}>{money(rev)}</td>
+                          <td className="right cell-sub" style={{ color: '#dc2626' }}>{money(exp)}</td>
+                          <td className="right cell-sub">{money(m.commission)}</td>
+                          <td className="right cell-title" style={{ color: net >= 0 ? 'var(--purple)' : '#dc2626', fontWeight: 800 }}>
+                            {net >= 0 ? '+' : ''}{money(net)}
+                          </td>
+                          <td className="right cell-sub" style={{ fontWeight: 700 }}>{margin}</td>
+                          <td>
+                            <Badge status={net >= 0 ? 'available' : 'lost'}>
+                              {net >= 0 ? 'Profitable' : 'Deficit'}
+                            </Badge>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </Card>
+          </Printable>
         </>
       ))}
 
@@ -258,7 +260,7 @@ function TxModal({ data, refs, onClose, onSaved }) {
 
   const save = async () => {
     if (!form.category) return toast.error('Category is required');
-    const body = { ...form, amount: form.amount === '' ? 0 : Number(form.amount), date: form.date || null, property_id: form.property_id === '' ? null : Number(form.property_id), agent_id: form.agent_id === '' ? null : Number(form.agent_id), deal_id: form.deal_id === '' ? null : Number(form.deal_id) };
+    const body = { ...form, amount: form.amount === '' ? 0 : Number(form.amount), currency: form.currency || 'ETB', date: form.date || null, property_id: form.property_id === '' ? null : Number(form.property_id), agent_id: form.agent_id === '' ? null : Number(form.agent_id), deal_id: form.deal_id === '' ? null : Number(form.deal_id) };
     try {
       if (editing) await api.put(`/finance/transactions/${form.id}`, body);
       else await api.post('/finance/transactions', body);
@@ -276,7 +278,8 @@ function TxModal({ data, refs, onClose, onSaved }) {
       <div className="form-grid">
         <div className="field"><label>Type</label><select value={form.kind} onChange={(e) => { const kind = e.target.value; setForm((f) => ({ ...f, kind, category: (kind === 'income' ? TX_INCOME_CATS : TX_EXPENSE_CATS)[0] })); }}><option value="income">Income</option><option value="expense">Expense</option></select></div>
         <div className="field"><label>Category</label><select value={form.category} onChange={(e) => set('category', e.target.value)}>{cats.map((c) => <option key={c} value={c}>{fmtLabel(c)}</option>)}</select></div>
-        <div className="field"><label>Amount</label><input type="number" value={form.amount} onChange={(e) => set('amount', e.target.value)} /></div>
+        <div className="field"><label>Currency</label><select value={form.currency || 'ETB'} onChange={(e) => set('currency', e.target.value)}><option value="ETB">ETB — Birr (ብር)</option><option value="USD">USD ($)</option><option value="EUR">EUR (€)</option><option value="GBP">GBP (£)</option><option value="AED">AED (د.إ)</option><option value="SAR">SAR (﷼)</option></select></div>
+        <div className="field"><label>Amount ({form.currency || 'ETB'})</label><input type="number" value={form.amount} onChange={(e) => set('amount', e.target.value)} /></div>
         <div className="field"><label>Date</label><input type="date" value={form.date || ''} onChange={(e) => set('date', e.target.value)} /></div>
         <div className="field"><label>Agent</label><select value={form.agent_id} onChange={(e) => set('agent_id', e.target.value)}><option value="">—</option>{refs.agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></div>
         <div className="field"><label>Property</label><select value={form.property_id} onChange={(e) => set('property_id', e.target.value)}><option value="">—</option>{refs.properties.map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}</select></div>

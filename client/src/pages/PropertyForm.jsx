@@ -13,7 +13,7 @@ const TYPES = ['house', 'apartment', 'condo', 'villa', 'townhouse', 'land', 'com
 const STATUSES = ['available', 'reserved', 'pending', 'sold', 'rented', 'off_market'];
 
 const EMPTY = {
-  title: '', type: 'house', listing_type: 'sale', price: '', status: 'available',
+  title: '', type: 'house', listing_type: 'sale', price: '', currency: 'ETB', status: 'available',
   location: '', address: '', neighborhood: '', bedrooms: '', bathrooms: '', floor: '',
   parking: '', size_sqft: '', year_built: '', furnished: false, featured: false, published: true,
   lead_source: '', latitude: '', longitude: '', agent_id: '', description: '', features: [],
@@ -41,6 +41,7 @@ export default function PropertyForm() {
           ...EMPTY,
           ...p,
           price: p.price ?? '',
+          currency: p.currency || 'ETB',
           bedrooms: p.bedrooms ?? '',
           bathrooms: p.bathrooms ?? '',
           floor: p.floor ?? '',
@@ -71,6 +72,7 @@ export default function PropertyForm() {
   const payload = () => ({
     ...form,
     price: form.price === '' ? 0 : Number(form.price),
+    currency: form.currency || 'ETB',
     bedrooms: form.bedrooms === '' ? 0 : Number(form.bedrooms),
     bathrooms: form.bathrooms === '' ? 0 : Number(form.bathrooms),
     floor: form.floor === '' ? null : Number(form.floor),
@@ -143,7 +145,18 @@ export default function PropertyForm() {
                 </select>
               </div>
               <div className="field">
-                <label>Price (USD)</label>
+                <label>Currency</label>
+                <select value={form.currency || 'ETB'} onChange={(e) => set('currency', e.target.value)}>
+                  <option value="ETB">ETB — Ethiopian Birr (ብር)</option>
+                  <option value="USD">USD — US Dollar ($)</option>
+                  <option value="EUR">EUR — Euro (€)</option>
+                  <option value="GBP">GBP — British Pound (£)</option>
+                  <option value="AED">AED — UAE Dirham (د.إ)</option>
+                  <option value="SAR">SAR — Saudi Riyal (﷼)</option>
+                </select>
+              </div>
+              <div className="field">
+                <label>Listing Price ({form.currency || 'ETB'})</label>
                 <input type="number" value={form.price} onChange={(e) => set('price', e.target.value)} placeholder="0" />
               </div>
               <div className="field">

@@ -119,7 +119,7 @@ router.get(
 router.get(
   '/organizations',
   asyncHandler(async (req, res) => {
-    const { q, status, billing_model, plan_id } = req.query;
+    const { q, status, billing_model, plan_id, account_type } = req.query;
     const conds = [];
     const vals = [];
 
@@ -138,6 +138,10 @@ router.get(
     if (plan_id) {
       vals.push(plan_id);
       conds.push(`ts.plan_id = $${vals.length}`);
+    }
+    if (account_type && account_type !== 'all') {
+      vals.push(account_type);
+      conds.push(`o.account_type = $${vals.length}`);
     }
 
     const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
@@ -168,11 +172,17 @@ router.post(
   asyncHandler(async (req, res) => {
     const {
       name, slug, email, phone, city, address, website,
-      billing_model = 'subscription', plan_id = 2,
+      billing_model = 'subscription', plan_id,
       custom_price = null, custom_commission_rate = null,
       max_users = null, max_properties = null,
       admin_name, admin_email, admin_password,
+      account_type = 'agency',
     } = req.body;
+
+    const validAccountType = (account_type || 'agency').trim().toLowerCase();
+    if (!['individual', 'agency'].includes(validAccountType)) {
+      return res.status(400).json({ error: "account_type must be either 'individual' or 'agency'" });
+    }
 
     if (!name || !email) {
       return res.status(400).json({ error: 'Agency name and contact email are required' });
@@ -201,18 +211,24 @@ router.post(
         INSERT INTO organizations (
           name, slug, email, phone, city, address, website,
           billing_model, status, custom_price, custom_commission_rate,
-          max_users, max_properties
+          max_users, max_properties, account_type
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'active', $9, $10, $11, $12)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'active', $9, $10, $11, $12, $13)
         RETURNING *
       `, [
         name, cleanSlug, email, phone || null, city || null, address || null, website || null,
-        billing_model, custom_price, custom_commission_rate, max_users, max_properties
+        billing_model, custom_price, custom_commission_rate, max_users, max_properties, validAccountType
       ]);
       const org = orgRes.rows[0];
 
       // 2. Insert subscription
-      const chosenPlanId = plan_id || 2;
+      let chosenPlanId = plan_id;
+      if (!chosenPlanId) {
+        const defaultPlan = validAccountType === 'individual'
+          ? await one("SELECT id FROM plans WHERE code = 'solo'")
+          : await one("SELECT id FROM plans WHERE code = 'starter' OR code = 'professional'");
+        chosenPlanId = defaultPlan?.id || 2;
+      }
       const subRes = await client.query(`
         INSERT INTO tenant_subscriptions (
           tenant_id, plan_id, status, billing_cycle,
@@ -327,7 +343,7 @@ router.put(
     const allowed = [
       'name', 'slug', 'domain', 'logo_url', 'email', 'phone', 'city', 'address', 'website',
       'billing_model', 'status', 'custom_price', 'custom_commission_rate',
-      'max_users', 'max_properties', 'notes'
+      'max_users', 'max_properties', 'notes', 'account_type'
     ];
     const { clause, values, nextIndex } = buildUpdate(req.body, allowed);
     if (!clause) return res.status(400).json({ error: 'No update fields provided' });
@@ -369,12 +385,24 @@ router.put(
 router.get(
   '/plans',
   asyncHandler(async (req, res) => {
+    const { audience } = req.query;
+    let cond = '';
+    const vals = [];
+    if (audience === 'individual') {
+      vals.push('individual', 'both');
+      cond = 'WHERE p.audience = $1 OR p.audience = $2';
+    } else if (audience === 'agency') {
+      vals.push('agency', 'both');
+      cond = 'WHERE p.audience = $1 OR p.audience = $2';
+    }
+
     const rows = await many(`
       SELECT p.*,
              (SELECT COUNT(*)::int FROM tenant_subscriptions ts WHERE ts.plan_id = p.id AND ts.status = 'active') AS active_subscriptions
       FROM plans p
+      ${cond}
       ORDER BY p.price_monthly ASC
-    `);
+    `, vals);
     res.json(rows);
   })
 );
@@ -383,19 +411,20 @@ router.get(
 router.post(
   '/plans',
   asyncHandler(async (req, res) => {
-    const { name, code, description, price_monthly, price_annual, max_users, max_properties, features, is_active } = req.body;
+    const { name, code, description, price_monthly, price_annual, max_users, max_properties, features, is_active, audience = 'agency' } = req.body;
     if (!name || !code) return res.status(400).json({ error: 'Plan name and code are required' });
 
     const created = await one(`
-      INSERT INTO plans (name, code, description, price_monthly, price_annual, max_users, max_properties, features, is_active)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, COALESCE($9, true))
+      INSERT INTO plans (name, code, description, price_monthly, price_annual, max_users, max_properties, features, is_active, audience)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, COALESCE($9, true), $10)
       RETURNING *
     `, [
       name, code.toLowerCase(), description || null,
       price_monthly || 0, price_annual || 0,
       max_users || 5, max_properties || 50,
       JSON.stringify(features || []),
-      is_active
+      is_active,
+      audience
     ]);
 
     await logActivity(req.user.id, 'create', 'plan', created.id, `Created plan tier: ${created.name}`);
@@ -569,6 +598,157 @@ router.get(
     `, vals);
 
     res.json(logs);
+  })
+);
+
+// ── 7. AGENCY APPLICATION APPROVAL (Phase 3) ───────────────────────────────
+// POST /api/platform/organizations/:id/approve
+router.post(
+  '/organizations/:id/approve',
+  asyncHandler(async (req, res) => {
+    const org = await one('SELECT * FROM organizations WHERE id = $1', [req.params.id]);
+    if (!org) return res.status(404).json({ error: 'Organization not found' });
+
+    // Update status to active
+    const updated = await one(
+      `UPDATE organizations
+       SET status = 'active', updated_at = now()
+       WHERE id = $1
+       RETURNING *`,
+      [req.params.id]
+    );
+
+    // Ensure subscription exists
+    const sub = await one('SELECT id FROM tenant_subscriptions WHERE tenant_id = $1', [org.id]);
+    if (!sub) {
+      await query(
+        `INSERT INTO tenant_subscriptions (tenant_id, plan_id, status, billing_cycle, current_period_start, current_period_end)
+         VALUES ($1, 2, 'trial', 'monthly', now(), now() + INTERVAL '30 days')`,
+        [org.id]
+      );
+    }
+
+    // Activate admin user if any
+    await query('UPDATE users SET active = true WHERE tenant_id = $1', [org.id]);
+
+    await logActivity(
+      req.user.id,
+      'update',
+      'organization',
+      org.id,
+      `Super Admin approved agency application for "${org.name}"`,
+      null,
+      org.id
+    );
+
+    res.json({ ok: true, message: `Agency "${org.name}" has been approved and activated!`, organization: updated });
+  })
+);
+
+// ── 8. FEATURED PLACEMENTS & MONETIZATION (Phase 5) ────────────────────────
+// GET /api/platform/featured
+router.get(
+  '/featured',
+  asyncHandler(async (req, res) => {
+    const placements = await many(`
+      SELECT fp.*,
+             o.name AS tenant_name, o.slug AS tenant_slug,
+             u.name AS created_by_name,
+             CASE
+               WHEN fp.target_type = 'property' THEN (SELECT title FROM properties WHERE id = fp.target_id)
+               WHEN fp.target_type = 'organization' THEN (SELECT name FROM organizations WHERE id = fp.target_id)
+               ELSE NULL
+             END AS target_title
+      FROM featured_placements fp
+      LEFT JOIN organizations o ON o.id = fp.tenant_id
+      LEFT JOIN users u ON u.id = fp.created_by
+      ORDER BY fp.created_at DESC
+    `);
+    res.json({ items: placements });
+  })
+);
+
+// POST /api/platform/featured — grant featured placement
+router.post(
+  '/featured',
+  asyncHandler(async (req, res) => {
+    const { target_type, target_id, tenant_id, duration_days = 30, amount = 0 } = req.body;
+    if (!target_type || !target_id) {
+      return res.status(400).json({ error: 'target_type and target_id are required' });
+    }
+
+    const days = Math.max(1, parseInt(duration_days, 10) || 30);
+    const endsAt = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
+
+    let resolvedTenantId = tenant_id;
+
+    if (target_type === 'property') {
+      const prop = await one('SELECT id, tenant_id, title FROM properties WHERE id = $1', [target_id]);
+      if (!prop) return res.status(404).json({ error: 'Property not found' });
+      resolvedTenantId = resolvedTenantId || prop.tenant_id;
+      await query(
+        'UPDATE properties SET featured_until = $1, featured = true WHERE id = $2',
+        [endsAt, target_id]
+      );
+    } else if (target_type === 'organization') {
+      const org = await one('SELECT id, name FROM organizations WHERE id = $1', [target_id]);
+      if (!org) return res.status(404).json({ error: 'Organization not found' });
+      resolvedTenantId = resolvedTenantId || org.id;
+      await query(
+        'UPDATE organizations SET featured_until = $1 WHERE id = $2',
+        [endsAt, target_id]
+      );
+    } else {
+      return res.status(400).json({ error: 'Invalid target_type. Use "property" or "organization".' });
+    }
+
+    const placement = await one(
+      `INSERT INTO featured_placements (tenant_id, target_type, target_id, ends_at, amount, status, created_by)
+       VALUES ($1, $2, $3, $4, $5, 'active', $6)
+       RETURNING *`,
+      [resolvedTenantId, target_type, target_id, endsAt, amount || 0, req.user.id]
+    );
+
+    await logActivity(
+      req.user.id,
+      'create',
+      'featured_placement',
+      placement.id,
+      `Super Admin granted ${days}-day featured placement for ${target_type} #${target_id}`,
+      null,
+      resolvedTenantId
+    );
+
+    res.status(201).json(placement);
+  })
+);
+
+// DELETE /api/platform/featured/:id — cancel featured placement
+router.delete(
+  '/featured/:id',
+  asyncHandler(async (req, res) => {
+    const placement = await one('SELECT * FROM featured_placements WHERE id = $1', [req.params.id]);
+    if (!placement) return res.status(404).json({ error: 'Featured placement not found' });
+
+    if (placement.target_type === 'property') {
+      await query('UPDATE properties SET featured_until = NULL WHERE id = $1', [placement.target_id]);
+    } else if (placement.target_type === 'organization') {
+      await query('UPDATE organizations SET featured_until = NULL WHERE id = $1', [placement.target_id]);
+    }
+
+    await query("UPDATE featured_placements SET status = 'cancelled' WHERE id = $1", [placement.id]);
+
+    await logActivity(
+      req.user.id,
+      'delete',
+      'featured_placement',
+      placement.id,
+      `Super Admin cancelled featured placement #${placement.id}`,
+      null,
+      placement.tenant_id
+    );
+
+    res.json({ ok: true, message: 'Featured placement cancelled' });
   })
 );
 

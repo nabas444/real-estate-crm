@@ -1,4 +1,6 @@
 import { Router } from 'express';
+import bcrypt from 'bcryptjs';
+import config from '../config.js';
 import { one, many, query } from '../db.js';
 import { asyncHandler, logActivity } from '../util/helpers.js';
 
@@ -9,7 +11,7 @@ router.get(
   '/properties',
   asyncHandler(async (req, res) => {
     const {
-      q, type, listing_type, min_price, max_price, bedrooms, featured,
+      q, type, listing_type, min_price, max_price, bedrooms, featured, agency,
       sort = 'created_at', order = 'desc', limit = 50, offset = 0,
     } = req.query;
 
@@ -35,6 +37,9 @@ router.get(
     if (max_price) add('p.price <= ?', Number(max_price));
     if (bedrooms) add('p.bedrooms >= ?', Number(bedrooms));
     if (featured !== undefined) add('p.featured = ?', featured === 'true');
+    if (agency) {
+      add("p.tenant_id = (SELECT id FROM organizations WHERE slug = ? AND status = 'active')", agency);
+    }
 
     const where = `WHERE ${conds.join(' AND ')}`;
     const sortCol = ['created_at', 'price', 'views'].includes(sort) ? sort : 'created_at';
@@ -44,17 +49,21 @@ router.get(
     vals.push(Number(offset) || 0); const offIdx = vals.length;
 
     const items = await many(
-      `SELECT p.id, p.ref_code, p.title, p.type, p.listing_type, p.price, p.location,
+      `SELECT p.id, p.slug, p.ref_code, p.title, p.type, p.listing_type, p.price, p.currency, p.location,
               p.address, p.neighborhood, p.bedrooms, p.bathrooms, p.floor, p.size_sqft,
               p.year_built, p.parking, p.furnished, p.description, p.features, p.status,
-              p.featured, p.views, p.inquiries, p.created_at,
+              p.featured, p.featured_until,
+              (p.featured_until IS NOT NULL AND p.featured_until > now()) AS has_featured_placement,
+              p.views, p.inquiries, p.created_at,
               u.name AS agent_name, u.avatar_url AS agent_avatar, u.phone AS agent_phone, u.email AS agent_email,
+              o.name AS agency_name, o.slug AS agency_slug, o.logo_url AS agency_logo,
               (SELECT url FROM files f WHERE f.entity_type='property' AND f.entity_id=p.id AND f.category='photo'
                ORDER BY f.sort_order LIMIT 1) AS cover
        FROM properties p
        LEFT JOIN users u ON u.id = p.agent_id
+       LEFT JOIN organizations o ON o.id = p.tenant_id
        ${where}
-       ORDER BY p.featured DESC, p.${sortCol} ${sortDir}
+       ORDER BY (p.featured_until IS NOT NULL AND p.featured_until > now()) DESC, p.featured DESC, p.${sortCol} ${sortDir}
        LIMIT $${limIdx} OFFSET $${offIdx}`,
       vals
     );
@@ -69,17 +78,31 @@ router.get(
 router.get(
   '/featured',
   asyncHandler(async (req, res) => {
+    const { agency } = req.query;
+    const conds = ['p.published = true', 'p.featured = true'];
+    const vals = [];
+
+    if (agency) {
+      vals.push(agency);
+      conds.push("p.tenant_id = (SELECT id FROM organizations WHERE slug = $1 AND status = 'active')");
+    }
+
+    const where = `WHERE ${conds.join(' AND ')}`;
     const items = await many(
-      `SELECT p.id, p.ref_code, p.title, p.type, p.listing_type, p.price, p.location,
-              p.bedrooms, p.bathrooms, p.size_sqft, p.status, p.featured,
+      `SELECT p.id, p.slug, p.ref_code, p.title, p.type, p.listing_type, p.price, p.currency, p.location,
+              p.bedrooms, p.bathrooms, p.size_sqft, p.status, p.featured, p.featured_until,
+              (p.featured_until IS NOT NULL AND p.featured_until > now()) AS has_featured_placement,
               u.name AS agent_name, u.avatar_url AS agent_avatar,
+              o.name AS agency_name, o.slug AS agency_slug, o.logo_url AS agency_logo,
               (SELECT url FROM files f WHERE f.entity_type='property' AND f.entity_id=p.id AND f.category='photo'
                ORDER BY f.sort_order LIMIT 1) AS cover
        FROM properties p
        LEFT JOIN users u ON u.id = p.agent_id
-       WHERE p.published = true AND p.featured = true
-       ORDER BY p.created_at DESC
-       LIMIT 6`
+       LEFT JOIN organizations o ON o.id = p.tenant_id
+       ${where}
+       ORDER BY (p.featured_until IS NOT NULL AND p.featured_until > now()) DESC, p.created_at DESC
+       LIMIT 6`,
+      vals
     );
     res.json({ items });
   })
@@ -90,14 +113,18 @@ router.get(
   '/properties/:id',
   asyncHandler(async (req, res) => {
     const property = await one(
-      `SELECT p.id, p.ref_code, p.title, p.type, p.listing_type, p.price, p.location,
+      `SELECT p.id, p.slug, p.ref_code, p.title, p.type, p.listing_type, p.price, p.currency, p.location,
               p.address, p.neighborhood, p.bedrooms, p.bathrooms, p.floor, p.size_sqft,
               p.year_built, p.parking, p.furnished, p.description, p.features, p.status,
-              p.featured, p.views, p.inquiries, p.latitude, p.longitude, p.created_at,
-              u.name AS agent_name, u.avatar_url AS agent_avatar, u.phone AS agent_phone, u.email AS agent_email
+              p.featured, p.featured_until, p.views, p.inquiries, p.latitude, p.longitude, p.created_at,
+              u.name AS agent_name, u.avatar_url AS agent_avatar, u.phone AS agent_phone, u.email AS agent_email,
+              o.id AS agency_id, o.name AS agency_name, o.slug AS agency_slug, o.logo_url AS agency_logo,
+              o.phone AS agency_phone, o.email AS agency_email, o.city AS agency_city, o.address AS agency_address,
+              o.website AS agency_website
        FROM properties p
        LEFT JOIN users u ON u.id = p.agent_id
-       WHERE p.id = $1 AND p.published = true`,
+       LEFT JOIN organizations o ON o.id = p.tenant_id
+       WHERE (p.id::text = $1 OR p.slug = $1) AND p.published = true`,
       [req.params.id]
     );
 
@@ -106,7 +133,7 @@ router.get(
     }
 
     // Increment public view count silently
-    await query('UPDATE properties SET views = views + 1 WHERE id = $1', [req.params.id]).catch(() => {});
+    await query('UPDATE properties SET views = views + 1 WHERE id = $1', [property.id]).catch(() => {});
 
     // Only load public media files (photos, floorplans, videos). Exclude private contracts/documents.
     const files = await many(
@@ -114,7 +141,7 @@ router.get(
        FROM files
        WHERE entity_type='property' AND entity_id=$1 AND category IN ('photo', 'floorplan', 'video')
        ORDER BY category, sort_order, created_at`,
-      [req.params.id]
+      [property.id]
     );
 
     property.photos = files.filter((f) => f.category === 'photo');
@@ -129,12 +156,25 @@ router.get(
 router.get(
   '/agents',
   asyncHandler(async (req, res) => {
+    const { agency } = req.query;
+    const conds = ["u.role IN ('agent', 'manager')", "u.active = true"];
+    const vals = [];
+
+    if (agency) {
+      vals.push(agency);
+      conds.push("u.tenant_id = (SELECT id FROM organizations WHERE slug = $1 AND status = 'active')");
+    }
+
+    const where = `WHERE ${conds.join(' AND ')}`;
     const agents = await many(
       `SELECT u.id, u.name, u.title, u.avatar_url, u.phone, u.email,
+              o.name AS agency_name, o.slug AS agency_slug, o.logo_url AS agency_logo,
               (SELECT COUNT(*)::int FROM properties p WHERE p.agent_id = u.id AND p.published = true) AS active_listings
        FROM users u
-       WHERE u.role IN ('agent', 'manager') AND u.active = true
-       ORDER BY u.role = 'manager' DESC, u.name ASC`
+       LEFT JOIN organizations o ON o.id = u.tenant_id
+       ${where}
+       ORDER BY u.role = 'manager' DESC, u.name ASC`,
+      vals
     );
     res.json({ items: agents });
   })
@@ -295,36 +335,151 @@ const DEFAULT_LANDING_CONFIG = {
     rotation_interval_ms: 6000,
     allow_public_submission: true,
   },
+  services: {
+    enabled: true,
+    heading: 'Comprehensive Real Estate Services',
+    subheading: 'Our Capabilities',
+    description:
+      'NATSTONE HOMES delivers high-touch representation across residential sales, commercial leasing, off-plan developments, and asset management.',
+    items: [
+      {
+        icon: 'home',
+        title: 'Property Sales & Acquisitions',
+        description:
+          'Strategic marketing, certified valuation, and expert negotiation to secure maximum value for buyers and sellers of prime properties.',
+      },
+      {
+        icon: 'key',
+        title: 'Residential Rentals & Leasing',
+        description:
+          'Connecting vetted tenants with quality homes, backed by digital lease agreements, tenant screening, and deposit management.',
+      },
+      {
+        icon: 'building',
+        title: 'Commercial & Corporate Leasing',
+        description:
+          'Prime corporate offices, retail spaces, and logistics warehouses tailored for expanding enterprises, businesses, and investors.',
+      },
+      {
+        icon: 'layers',
+        title: 'Developments & Off-Plan Advisory',
+        description:
+          'Direct master-developer access with unit allocations, architectural plans, construction milestone tracking, and phased payment plans.',
+      },
+      {
+        icon: 'briefcase',
+        title: 'Property & Asset Management',
+        description:
+          'End-to-end landlord representation: automated rent collection, preventive maintenance dispatch, routine inspections, and owner reports.',
+      },
+      {
+        icon: 'globe',
+        title: 'Diaspora & Cross-Border Advisory',
+        description:
+          'Specialized concierge for diaspora and international buyers, offering transparent multi-currency transactions, legal escrow, and site tours.',
+      },
+    ],
+  },
 };
 
-// GET /api/public/config — landing page configuration
+// GET /api/public/config — landing page configuration (tenant scoped or global default)
 router.get(
   '/config',
   asyncHandler(async (req, res) => {
-    const landingRow = await one("SELECT value FROM settings WHERE key = 'landing_page'");
-    const companyRow = await one("SELECT value FROM settings WHERE key = 'company'");
+    const { agency } = req.query;
+    let org = null;
+    if (agency) {
+      org = await one("SELECT * FROM organizations WHERE slug = $1 AND status = 'active'", [agency]);
+    }
+
+    // 1. Fetch all global settings
+    const globalSettingsRows = await many('SELECT key, value FROM settings WHERE tenant_id IS NULL');
+    const settingsMap = {};
+    for (const r of globalSettingsRows) {
+      settingsMap[r.key] = r.value;
+    }
+
+    // 2. Fetch all tenant settings and overlay
+    if (org) {
+      const tenantSettingsRows = await many('SELECT key, value FROM settings WHERE tenant_id = $1', [org.id]);
+      for (const r of tenantSettingsRows) {
+        settingsMap[r.key] = r.value;
+      }
+    }
 
     let config = { ...DEFAULT_LANDING_CONFIG };
-    if (landingRow?.value && typeof landingRow.value === 'object') {
+
+    // Backward compatibility with monolithic 'landing_page' setting
+    const landingVal = settingsMap['landing_page'];
+    if (landingVal && typeof landingVal === 'object') {
       config = {
         ...config,
-        ...landingRow.value,
-        hero: { ...config.hero, ...(landingRow.value.hero || {}) },
-        analytics: { ...config.analytics, ...(landingRow.value.analytics || {}) },
-        agency_location: { ...config.agency_location, ...(landingRow.value.agency_location || {}) },
-        multi_tenant: { ...config.multi_tenant, ...(landingRow.value.multi_tenant || {}) },
-        partners_section: { ...config.partners_section, ...(landingRow.value.partners_section || {}) },
-        testimonials_section: { ...config.testimonials_section, ...(landingRow.value.testimonials_section || {}) },
-        stats: landingRow.value.stats || config.stats,
-        social: landingRow.value.social || config.social,
+        ...landingVal,
+        hero: { ...config.hero, ...(landingVal.hero || {}) },
+        analytics: { ...config.analytics, ...(landingVal.analytics || {}) },
+        agency_location: { ...config.agency_location, ...(landingVal.agency_location || {}) },
+        multi_tenant: { ...config.multi_tenant, ...(landingVal.multi_tenant || {}) },
+        partners_section: { ...config.partners_section, ...(landingVal.partners_section || {}) },
+        testimonials_section: { ...config.testimonials_section, ...(landingVal.testimonials_section || {}) },
+        stats: landingVal.stats || config.stats,
+        social: landingVal.social || config.social,
       };
     }
 
-
-    if (companyRow?.value && typeof companyRow.value === 'object') {
-      if (companyRow.value.address && !landingRow?.value?.agency_location?.address) {
-        config.agency_location.address = companyRow.value.address;
+    // Company info fallback
+    const compVal = settingsMap['company'];
+    if (compVal && typeof compVal === 'object') {
+      if (compVal.address && !config.agency_location?.address) {
+        config.agency_location.address = compVal.address;
       }
+    }
+
+    // Granular section keys (Step 1 Schema)
+    if (settingsMap['nav']) config.nav = settingsMap['nav'];
+    if (settingsMap['hero']) config.hero = { ...config.hero, ...settingsMap['hero'] };
+    if (settingsMap['stats']) config.stats = settingsMap['stats'];
+    if (settingsMap['analytics']) config.analytics = { ...config.analytics, ...settingsMap['analytics'] };
+    if (settingsMap['featured_listings']) config.featured_listings = settingsMap['featured_listings'];
+    if (settingsMap['properties_directory']) config.properties_directory = settingsMap['properties_directory'];
+    if (settingsMap['developments']) config.developments = settingsMap['developments'];
+    if (settingsMap['services']) config.services = settingsMap['services'];
+    if (settingsMap['agents_section']) config.agents_section = settingsMap['agents_section'];
+    if (settingsMap['about']) config.about = settingsMap['about'];
+    if (settingsMap['multi_tenant_pitch']) {
+      config.multi_tenant = settingsMap['multi_tenant_pitch'];
+    } else if (org) {
+      config.multi_tenant = { enabled: false };
+    }
+    if (settingsMap['testimonials_section']) config.testimonials_section = { ...config.testimonials_section, ...settingsMap['testimonials_section'] };
+    if (settingsMap['partners_section']) config.partners_section = { ...config.partners_section, ...settingsMap['partners_section'] };
+    if (settingsMap['contact_section']) config.contact_section = settingsMap['contact_section'];
+    if (settingsMap['social']) config.social = settingsMap['social'];
+    if (settingsMap['footer']) config.footer = settingsMap['footer'];
+    if (settingsMap['theme']) config.theme = settingsMap['theme'];
+    if (settingsMap['branding']) config.branding = settingsMap['branding'];
+
+    if (org) {
+      config.agency = {
+        id: org.id,
+        name: org.name,
+        slug: org.slug,
+        logo_url: org.logo_url,
+        phone: org.phone,
+        email: org.email,
+        address: org.address,
+        city: org.city,
+        website: org.website,
+        featured_until: org.featured_until,
+        is_featured: Boolean(org.featured_until && new Date(org.featured_until) > new Date()),
+      };
+      config.company_name = org.name;
+      if (org.name && !settingsMap['hero']?.headline && !settingsMap['hero']?.heading) {
+        config.hero.heading = `Find Your Next Home with ${org.name}`;
+      }
+      if (org.address && !config.agency_location?.address) config.agency_location.address = org.address;
+      if (org.phone && !config.agency_location?.phone) config.agency_location.phone = org.phone;
+      if (org.email && !config.agency_location?.email) config.agency_location.email = org.email;
+      if (org.name && !config.agency_location?.name) config.agency_location.name = `${org.name} Headquarters`;
     }
 
     res.json(config);
@@ -531,16 +686,35 @@ router.get(
   })
 );
 
-// GET /api/public/partners — list visible partners for carousel
+// GET /api/public/partners — list visible partners for carousel (supports ?agency=<slug>)
 router.get(
   '/partners',
   asyncHandler(async (req, res) => {
-    const items = await many(
-      `SELECT id, name, logo_url, website_url, category, display_order
-       FROM partners
-       WHERE visible = true
-       ORDER BY display_order ASC, id ASC`
-    );
+    const { agency } = req.query;
+    let items = [];
+
+    if (agency) {
+      const org = await one("SELECT id FROM organizations WHERE slug = $1 AND status = 'active'", [agency]);
+      if (org) {
+        items = await many(
+          `SELECT id, name, logo_url, website_url, category, display_order
+           FROM partners
+           WHERE tenant_id = $1 AND visible = true
+           ORDER BY display_order ASC, id ASC`,
+          [org.id]
+        );
+      }
+    }
+
+    // Fallback to global partners if none defined for agency or if no agency specified
+    if (items.length === 0) {
+      items = await many(
+        `SELECT id, name, logo_url, website_url, category, display_order
+         FROM partners
+         WHERE tenant_id IS NULL AND visible = true
+         ORDER BY display_order ASC, id ASC`
+      );
+    }
     res.json({ items });
   })
 );
@@ -684,7 +858,7 @@ router.get(
   '/projects',
   asyncHandler(async (req, res) => {
     const {
-      q, location, project_type, status, min_price, max_price, sort = 'featured', limit = 20, offset = 0
+      q, location, project_type, status, min_price, max_price, agency, sort = 'featured', limit = 20, offset = 0
     } = req.query;
 
     const conds = ['p.published = true'];
@@ -708,6 +882,9 @@ router.get(
     if (status && status !== 'all') add('p.status = ?', status);
     if (min_price) add('p.starting_price >= ?', Number(min_price));
     if (max_price) add('p.starting_price <= ?', Number(max_price));
+    if (agency) {
+      add("p.tenant_id = (SELECT id FROM organizations WHERE slug = ? AND status = 'active')", agency);
+    }
 
     const where = `WHERE ${conds.join(' AND ')}`;
     const sortClause = sort === 'price_asc' ? 'p.starting_price ASC'
@@ -725,14 +902,16 @@ router.get(
         p.start_date, p.expected_completion_date, p.starting_price, p.currency, p.featured,
         p.amenities, p.cover_image, p.created_at,
         u.name AS lead_agent_name, u.avatar_url AS lead_agent_avatar, u.phone AS lead_agent_phone,
+        o.name AS agency_name, o.slug AS agency_slug, o.logo_url AS agency_logo,
         COUNT(u_prop.id) FILTER (WHERE u_prop.status = 'available')::int AS available_units_count,
         COUNT(u_prop.id)::int AS total_units_recorded,
         (SELECT COUNT(*)::int FROM development_buildings b WHERE b.project_id = p.id) AS buildings_count
        FROM development_projects p
        LEFT JOIN users u ON u.id = p.lead_agent_id
+       LEFT JOIN organizations o ON o.id = p.tenant_id
        LEFT JOIN properties u_prop ON u_prop.project_id = p.id
        ${where}
-       GROUP BY p.id, u.name, u.avatar_url, u.phone
+       GROUP BY p.id, u.name, u.avatar_url, u.phone, o.name, o.slug, o.logo_url
        ORDER BY ${sortClause}
        LIMIT $${limIdx} OFFSET $${offIdx}`,
       vals
@@ -895,6 +1074,291 @@ router.post(
       ok: true,
       message: 'Thank you! Your project inquiry has been received. Our sales advisory team will contact you shortly.'
     });
+  })
+);
+
+// ----------------------------------------------------------------------------
+// GET /api/public/agencies — public agency directory / marketplace (Phase 2 & 5)
+// ----------------------------------------------------------------------------
+router.get(
+  '/agencies',
+  asyncHandler(async (req, res) => {
+    const { q, city } = req.query;
+    const conds = ["o.status = 'active'"];
+    const vals = [];
+
+    if (q) {
+      vals.push(`%${q}%`);
+      conds.push(`(o.name ILIKE $${vals.length} OR o.address ILIKE $${vals.length} OR o.city ILIKE $${vals.length})`);
+    }
+    if (city) {
+      vals.push(city);
+      conds.push(`o.city = $${vals.length}`);
+    }
+
+    const where = `WHERE ${conds.join(' AND ')}`;
+    const items = await many(
+      `SELECT o.id, o.name, o.slug, o.logo_url, o.city, o.address, o.phone, o.email, o.website,
+              o.featured_until,
+              (o.featured_until IS NOT NULL AND o.featured_until > now()) AS is_featured,
+              (SELECT COUNT(*)::int FROM properties p WHERE p.tenant_id = o.id AND p.published = true) AS active_listings,
+              (SELECT COUNT(*)::int FROM development_projects dp WHERE dp.tenant_id = o.id AND dp.published = true) AS active_projects,
+              (SELECT COUNT(*)::int FROM users u WHERE u.tenant_id = o.id AND u.active = true AND u.role IN ('agent', 'manager')) AS agents_count
+       FROM organizations o
+       ${where}
+       ORDER BY (o.featured_until IS NOT NULL AND o.featured_until > now()) DESC, active_listings DESC, o.name ASC`,
+      vals
+    );
+
+    res.json({ items });
+  })
+);
+
+// ----------------------------------------------------------------------------
+// GET /api/public/agencies/:slug — single agency details & branding for public page
+// ----------------------------------------------------------------------------
+router.get(
+  '/agencies/:slug',
+  asyncHandler(async (req, res) => {
+    const org = await one(
+      `SELECT o.id, o.name, o.slug, o.logo_url, o.city, o.address, o.phone, o.email, o.website,
+              o.created_at, o.featured_until,
+              (o.featured_until IS NOT NULL AND o.featured_until > now()) AS is_featured,
+              (SELECT COUNT(*)::int FROM properties p WHERE p.tenant_id = o.id AND p.published = true) AS total_properties,
+              (SELECT COUNT(*)::int FROM development_projects dp WHERE dp.tenant_id = o.id AND dp.published = true) AS total_projects,
+              (SELECT COUNT(*)::int FROM users u WHERE u.tenant_id = o.id AND u.active = true AND u.role IN ('agent', 'manager')) AS total_agents
+       FROM organizations o
+       WHERE o.slug = $1 AND o.status = 'active'`,
+      [req.params.slug]
+    );
+
+    if (!org) {
+      return res.status(404).json({ error: 'Agency not found or is currently inactive' });
+    }
+
+    // Load agency custom branding settings (with fallback to global defaults)
+    const [landingRow, brandingRow, statsRow] = await Promise.all([
+      one("SELECT value FROM settings WHERE tenant_id = $1 AND key = 'landing_page'", [org.id]),
+      one("SELECT value FROM settings WHERE tenant_id = $1 AND key = 'branding'", [org.id]),
+      one(`
+        SELECT
+          (SELECT COUNT(*)::int FROM properties WHERE tenant_id = $1 AND published = true AND status = 'available') AS active_listings,
+          (SELECT COUNT(*)::int FROM properties WHERE tenant_id = $1 AND status IN ('sold', 'rented')) AS properties_transacted,
+          (SELECT COUNT(*)::int FROM users WHERE tenant_id = $1 AND role IN ('agent', 'manager') AND active = true) AS active_agents,
+          (SELECT COUNT(*)::int FROM reviews WHERE tenant_id = $1 AND status = 'approved') AS total_reviews,
+          (SELECT COALESCE(ROUND(AVG(rating)::numeric, 1), 5.0)::float FROM reviews WHERE tenant_id = $1 AND status = 'approved') AS average_rating
+      `, [org.id])
+    ]);
+
+    const defaultBranding = {
+      primaryColor: '#0066ff',
+      secondaryColor: '#5c6b8c',
+      tagline: 'Premier Real Estate Brokerage',
+      aboutText: `${org.name} is a leading real estate advisory and brokerage firm specializing in residential and commercial properties.`,
+    };
+
+    res.json({
+      agency: org,
+      branding: brandingRow?.value || defaultBranding,
+      landing_page: landingRow?.value || DEFAULT_LANDING_CONFIG,
+      stats: statsRow || { active_listings: 0, properties_transacted: 0, active_agents: 0, total_reviews: 0, average_rating: 5.0 }
+    });
+  })
+);
+
+// ----------------------------------------------------------------------------
+// GET /api/public/plans — public plan listing filtered by audience (Step 2)
+// ----------------------------------------------------------------------------
+router.get(
+  '/plans',
+  asyncHandler(async (req, res) => {
+    const { audience } = req.query;
+    const conds = ['is_active = true'];
+    const vals = [];
+
+    if (audience === 'individual') {
+      vals.push('individual', 'both');
+      conds.push('(audience = $1 OR audience = $2)');
+    } else if (audience === 'agency') {
+      vals.push('agency', 'both');
+      conds.push('(audience = $1 OR audience = $2)');
+    }
+
+    const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
+    const plans = await many(`
+      SELECT id, name, code, description, price_monthly, price_annual,
+             billing_cycle, commission_rate, max_users, max_properties,
+             lead_limit, storage_gb, features, audience, display_order
+      FROM plans
+      ${where}
+      ORDER BY price_monthly ASC
+    `, vals);
+    res.json(plans);
+  })
+);
+
+// ----------------------------------------------------------------------------
+// POST /api/public/agencies/apply — self-service onboarding application
+// ----------------------------------------------------------------------------
+router.post(
+  '/agencies/apply',
+  asyncHandler(async (req, res) => {
+    const {
+      agency_name, name, email, phone, city, address, website, notes,
+      admin_name, admin_email, admin_password,
+      account_type = 'agency', plan_id, plan_code,
+    } = req.body;
+
+    const validAccountType = (account_type || 'agency').trim().toLowerCase();
+    if (!['individual', 'agency'].includes(validAccountType)) {
+      return res.status(400).json({ error: "account_type must be either 'individual' or 'agency'" });
+    }
+
+    const orgName = (agency_name || name || '').trim();
+    const contactEmail = (admin_email || email || '').trim();
+
+    if (!orgName || !contactEmail) {
+      return res.status(400).json({ error: 'Name and primary email are required' });
+    }
+
+    // Plan validation & selection
+    let targetPlan = null;
+    if (plan_id) {
+      targetPlan = await one('SELECT * FROM plans WHERE id = $1 AND is_active = true', [plan_id]);
+    } else if (plan_code) {
+      targetPlan = await one('SELECT * FROM plans WHERE code = $1 AND is_active = true', [plan_code]);
+    }
+
+    if (targetPlan) {
+      if (validAccountType === 'individual' && targetPlan.audience === 'agency') {
+        return res.status(400).json({ error: 'Individual accounts cannot select an agency-tier plan.' });
+      }
+      if (validAccountType === 'agency' && targetPlan.audience === 'individual') {
+        return res.status(400).json({ error: 'Agency accounts cannot select a solo agent plan.' });
+      }
+    } else {
+      if (validAccountType === 'individual') {
+        targetPlan = await one("SELECT * FROM plans WHERE code = 'solo' AND is_active = true");
+      } else {
+        targetPlan = await one("SELECT * FROM plans WHERE code = 'starter' AND is_active = true")
+                  || await one("SELECT * FROM plans WHERE code = 'professional' AND is_active = true");
+      }
+    }
+
+    const baseSlug = orgName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+    const countExisting = await one('SELECT COUNT(*)::int AS count FROM organizations WHERE slug LIKE $1', [`${baseSlug}%`]);
+    const slug = countExisting?.count > 0 ? `${baseSlug}-${countExisting.count + 1}` : baseSlug;
+
+    const existingEmail = await one('SELECT id FROM users WHERE lower(email) = lower($1)', [contactEmail]);
+    if (existingEmail) {
+      return res.status(409).json({ error: 'A user account with this email address is already registered.' });
+    }
+
+    // Insert organization with status 'prospect' and specified account_type
+    const maxUsers = targetPlan?.max_users || (validAccountType === 'individual' ? 1 : 5);
+    const maxProps = targetPlan?.max_properties || 50;
+
+    const org = await one(
+      `INSERT INTO organizations (
+        name, slug, email, phone, city, address, website, notes, status, billing_model,
+        account_type, max_users, max_properties
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'prospect', 'subscription', $9, $10, $11)
+      RETURNING *`,
+      [
+        orgName, slug, contactEmail, phone?.trim() || null, city?.trim() || null,
+        address?.trim() || null, website?.trim() || null,
+        notes ? `Application notes: ${notes}` : `Self-service ${validAccountType} registration application`,
+        validAccountType, maxUsers, maxProps
+      ]
+    );
+
+    // If initial admin password provided, create initial user account (inactive until approval)
+    if (admin_password) {
+      const hash = await bcrypt.hash(admin_password, 10);
+      await query(
+        `INSERT INTO users (
+          name, email, password_hash, role, title, tenant_id, active, permissions
+        ) VALUES ($1, $2, $3, 'admin', $4, $5, false, $6)`,
+        [
+          admin_name || `${orgName} Admin`,
+          contactEmail,
+          hash,
+          validAccountType === 'individual' ? 'Solo Real Estate Agent' : 'Agency Principal / Applicant',
+          org.id,
+          ['*']
+        ]
+      );
+    }
+
+    // Attach initial subscription
+    if (targetPlan) {
+      await query(
+        `INSERT INTO tenant_subscriptions (
+          tenant_id, plan_id, status, billing_cycle, current_period_start, current_period_end
+        ) VALUES ($1, $2, 'trial', 'monthly', now(), now() + interval '14 days')`,
+        [org.id, targetPlan.id]
+      );
+    }
+
+    await logActivity(
+      null,
+      'agency.applied',
+      'organization',
+      org.id,
+      `New ${validAccountType} application received from "${org.name}" (${contactEmail})`,
+      null,
+      org.id
+    );
+
+    res.status(201).json({
+      ok: true,
+      message: `Application submitted successfully! Your ${validAccountType === 'individual' ? 'solo agent' : 'agency'} account is pending platform approval.`,
+      agency: {
+        id: org.id,
+        name: org.name,
+        slug: org.slug,
+        status: org.status,
+        account_type: org.account_type,
+        plan_name: targetPlan?.name || null,
+      }
+    });
+  })
+);
+
+// ----------------------------------------------------------------------------
+// GET /api/public/sitemap.xml — dynamic XML sitemap for SEO (Phase 7)
+// ----------------------------------------------------------------------------
+router.get(
+  '/sitemap.xml',
+  asyncHandler(async (req, res) => {
+    const baseUrl = config.clientUrl || 'http://localhost:5174';
+
+    const [props, projects, agencies] = await Promise.all([
+      many('SELECT id, slug, updated_at FROM properties WHERE published = true ORDER BY updated_at DESC LIMIT 1000'),
+      many('SELECT id, slug, updated_at FROM development_projects WHERE published = true ORDER BY updated_at DESC LIMIT 500'),
+      many("SELECT id, slug, updated_at FROM organizations WHERE status = 'active' ORDER BY updated_at DESC LIMIT 200"),
+    ]);
+
+    const urls = [
+      { loc: `${baseUrl}/`, priority: '1.0', changefreq: 'daily' },
+      { loc: `${baseUrl}/agencies`, priority: '0.9', changefreq: 'daily' },
+      ...agencies.map((a) => ({ loc: `${baseUrl}/agency/${a.slug}`, priority: '0.8', changefreq: 'weekly', lastmod: a.updated_at })),
+      ...props.map((p) => ({ loc: `${baseUrl}/properties/${p.slug || p.id}`, priority: '0.8', changefreq: 'daily', lastmod: p.updated_at })),
+      ...projects.map((pr) => ({ loc: `${baseUrl}/projects/${pr.slug || pr.id}`, priority: '0.8', changefreq: 'weekly', lastmod: pr.updated_at })),
+    ];
+
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${urls.map((u) => `  <url>
+    <loc>${u.loc}</loc>
+    ${u.lastmod ? `<lastmod>${new Date(u.lastmod).toISOString().split('T')[0]}</lastmod>` : ''}
+    <changefreq>${u.changefreq}</changefreq>
+    <priority>${u.priority}</priority>
+  </url>`).join('\n')}
+</urlset>`;
+
+    res.set('Content-Type', 'application/xml');
+    res.send(xml);
   })
 );
 

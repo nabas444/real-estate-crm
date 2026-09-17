@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import Layout from '../components/Layout.jsx';
-import { Card, CardHead, Button, Badge, Avatar, PageLoading, EmptyState } from '../components/ui.jsx';
+import { Card, CardHead, Button, Badge, Avatar, PageLoading, EmptyState, Printable, printSection } from '../components/ui.jsx';
 import Icon from '../components/Icon.jsx';
 import { api, assetUrl } from '../api.js';
 import { useToast } from '../components/Toast.jsx';
@@ -59,7 +59,7 @@ export default function Compare() {
       subtitle="Compare specifications, pricing, and features side-by-side"
       actions={
         <div style={{ display: 'flex', gap: 10 }}>
-          <Button variant="ghost" icon="printer" onClick={() => window.print()}>Print Comparison</Button>
+          <Button variant="ghost" icon="printer" onClick={() => printSection('compare-matrix')}>Print Comparison</Button>
           {properties.length < 4 && (
             <Button variant="primary" icon="plus" onClick={() => setAddModal(true)}>Add Property</Button>
           )}
@@ -76,8 +76,9 @@ export default function Compare() {
           />
         </Card>
       ) : (
-        <Card style={{ overflowX: 'auto', padding: 0 }}>
-          <table className="tbl" style={{ minWidth: 700, borderCollapse: 'collapse' }}>
+        <Printable id="compare-matrix">
+          <Card style={{ overflowX: 'auto', padding: 0 }}>
+            <table className="tbl" style={{ minWidth: 700, borderCollapse: 'collapse' }}>
             <thead>
               <tr style={{ background: '#f8f7fd' }}>
                 <th style={{ width: 180, padding: '16px 20px', fontSize: 13, textTransform: 'uppercase', color: 'var(--muted)' }}>
@@ -286,6 +287,7 @@ export default function Compare() {
             </tbody>
           </table>
         </Card>
+      </Printable>
       )}
 
       {addModal && (

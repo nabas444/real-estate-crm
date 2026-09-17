@@ -7,7 +7,7 @@ const router = Router();
 router.use(authRequired);
 
 const UPDATABLE = [
-  'ref_code', 'title', 'type', 'listing_type', 'price', 'location', 'address', 'neighborhood',
+  'ref_code', 'title', 'type', 'listing_type', 'price', 'currency', 'location', 'address', 'neighborhood',
   'bedrooms', 'bathrooms', 'floor', 'size_sqft', 'year_built', 'parking', 'furnished',
   'description', 'features', 'status', 'featured', 'published', 'listing_expiry',
   'lead_source', 'latitude', 'longitude', 'agent_id', 'owner_id',
@@ -169,13 +169,13 @@ router.post(
     const ownerId = b.owner_id || null;
     const created = await one(
       `INSERT INTO properties
-        (title,type,listing_type,price,location,address,neighborhood,bedrooms,bathrooms,floor,
+        (title,type,listing_type,price,currency,location,address,neighborhood,bedrooms,bathrooms,floor,
          size_sqft,year_built,parking,furnished,description,features,status,featured,published,
          listing_expiry,lead_source,latitude,longitude,agent_id,owner_id,tenant_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)
        RETURNING id`,
       [
-        b.title, b.type || 'house', b.listing_type || 'sale', b.price || 0, b.location, b.address,
+        b.title, b.type || 'house', b.listing_type || 'sale', b.price || 0, b.currency || 'ETB', b.location, b.address,
         b.neighborhood, b.bedrooms || 0, b.bathrooms || 0, b.floor || null, b.size_sqft || null,
         b.year_built || null, b.parking || 0, b.furnished || false, b.description,
         Array.isArray(b.features) ? b.features : [], b.status || 'available', b.featured || false,

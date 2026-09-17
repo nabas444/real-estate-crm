@@ -111,7 +111,9 @@ export default function TestimonialsSection({ config = {} }) {
     <section
       id="testimonials"
       style={{
-        background: '#ffffff',
+        background: testConfig.background_image_url
+          ? `url('${testConfig.background_image_url}') center/cover no-repeat`
+          : '#ffffff',
         padding: '96px 24px 80px',
         textAlign: 'center',
       }}

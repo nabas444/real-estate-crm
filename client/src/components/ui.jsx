@@ -135,3 +135,38 @@ export function Button({ children, icon, variant = '', size = '', ...rest }) {
     </button>
   );
 }
+
+export function Printable({ id, children, className = '', style = {} }) {
+  return (
+    <div id={`printable-${id}`} className={`printable-area ${className}`} style={style}>
+      {children}
+    </div>
+  );
+}
+
+export function printSection(id) {
+  const className = `printing-${id}`;
+  document.body.classList.add(className);
+  window.print();
+  setTimeout(() => {
+    document.body.classList.remove(className);
+  }, 1000);
+}
+
+export function SEO({ title, description }) {
+  useEffect(() => {
+    if (title) {
+      document.title = title.includes('NATSTONE') ? title : `${title} | NATSTONE HOMES`;
+    }
+    if (description) {
+      let metaDesc = document.querySelector('meta[name="description"]');
+      if (!metaDesc) {
+        metaDesc = document.createElement('meta');
+        metaDesc.name = 'description';
+        document.head.appendChild(metaDesc);
+      }
+      metaDesc.content = description;
+    }
+  }, [title, description]);
+  return null;
+}

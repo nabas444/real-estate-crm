@@ -46,11 +46,11 @@ router.post(
     if (!b.kind || !b.category) return res.status(400).json({ error: 'kind and category are required' });
     const tenantId = req.tenantId || b.tenant_id;
     const tx = await one(
-      `INSERT INTO transactions (kind, category, amount, date, description, deal_id, property_id, agent_id, created_by, tenant_id)
-       VALUES ($1,$2,$3,COALESCE($4, CURRENT_DATE),$5,$6,$7,$8,$9,$10) RETURNING *`,
-      [b.kind, b.category, b.amount || 0, b.date || null, b.description, b.deal_id || null, b.property_id || null, b.agent_id || null, req.user.id, tenantId]
+      `INSERT INTO transactions (kind, category, amount, currency, date, description, deal_id, property_id, agent_id, created_by, tenant_id)
+       VALUES ($1,$2,$3,$4,COALESCE($5, CURRENT_DATE),$6,$7,$8,$9,$10,$11) RETURNING *`,
+      [b.kind, b.category, b.amount || 0, b.currency || 'ETB', b.date || null, b.description, b.deal_id || null, b.property_id || null, b.agent_id || null, req.user.id, tenantId]
     );
-    await logActivity(req.user.id, 'create', 'transaction', tx.id, `${req.user.name} recorded ${b.kind} of ${b.amount}`, null, tenantId);
+    await logActivity(req.user.id, 'create', 'transaction', tx.id, `${req.user.name} recorded ${b.kind} of ${b.amount} ${b.currency || 'ETB'}`, null, tenantId);
     res.status(201).json(tx);
   })
 );
@@ -59,7 +59,7 @@ router.put(
   '/transactions/:id',
   financeRole,
   asyncHandler(async (req, res) => {
-    const { clause, values, nextIndex } = buildUpdate(req.body, ['kind', 'category', 'amount', 'date', 'description', 'deal_id', 'property_id', 'agent_id']);
+    const { clause, values, nextIndex } = buildUpdate(req.body, ['kind', 'category', 'amount', 'currency', 'date', 'description', 'deal_id', 'property_id', 'agent_id']);
     if (!clause) return res.status(400).json({ error: 'No fields to update' });
     values.push(req.params.id);
     let tenantScope = '';

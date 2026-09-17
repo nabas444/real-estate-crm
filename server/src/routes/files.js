@@ -9,7 +9,7 @@ import { asyncHandler, logActivity } from '../util/helpers.js';
 const router = Router();
 router.use(authRequired);
 
-const VALID_ENTITIES = ['property', 'client', 'deal', 'lead', 'user'];
+const VALID_ENTITIES = ['property', 'client', 'deal', 'lead', 'user', 'site_config'];
 
 // POST /api/files  — upload one OR many files for an entity
 //   multipart/form-data:  files[], entity_type, entity_id, category, doc_type, expiry_date, notes
@@ -25,8 +25,45 @@ router.post(
     if (!req.files || req.files.length === 0)
       return res.status(400).json({ error: 'No files were uploaded' });
 
-    const created = [];
     const tenantId = req.tenantId || req.user.tenant_id;
+
+    // Strict tenant validation for site_config
+    if (entity_type === 'site_config') {
+      if (!req.isSuperAdmin && String(entity_id) !== String(tenantId)) {
+        for (const f of req.files) {
+          fs.promises.unlink(path.join(UPLOAD_DIR, f.filename)).catch(() => {});
+        }
+        return res.status(403).json({ error: 'Cannot upload configuration assets for another tenant' });
+      }
+    }
+
+    // Storage quota validation per tenant plan
+    if (tenantId && !req.isSuperAdmin) {
+      const newFilesSize = req.files.reduce((sum, f) => sum + (f.size || 0), 0);
+      const storageInfo = await one(`
+        SELECT COALESCE(p.storage_gb, 10) AS max_storage_gb,
+               (SELECT COALESCE(SUM(size), 0)::bigint FROM files WHERE tenant_id = $1) AS current_bytes
+        FROM organizations o
+        LEFT JOIN tenant_subscriptions ts ON ts.tenant_id = o.id AND ts.status IN ('active', 'trial')
+        LEFT JOIN plans p ON p.id = ts.plan_id
+        WHERE o.id = $1
+      `, [tenantId]);
+
+      if (storageInfo) {
+        const maxBytes = Number(storageInfo.max_storage_gb) * 1024 * 1024 * 1024;
+        const currentBytes = Number(storageInfo.current_bytes || 0);
+        if (currentBytes + newFilesSize > maxBytes) {
+          for (const f of req.files) {
+            fs.promises.unlink(path.join(UPLOAD_DIR, f.filename)).catch(() => {});
+          }
+          return res.status(403).json({
+            error: `Storage quota exceeded (${storageInfo.max_storage_gb} GB limit). Please upgrade your subscription plan to upload more assets.`
+          });
+        }
+      }
+    }
+
+    const created = [];
     for (const [i, f] of req.files.entries()) {
       const row = await one(
         `INSERT INTO files

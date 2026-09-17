@@ -16,7 +16,7 @@ router.post(
     const user = await one(
       `SELECT u.*, 
               o.name as organization_name, o.slug as organization_slug, o.status as organization_status,
-              o.billing_model, o.logo_url as organization_logo,
+              o.billing_model, o.logo_url as organization_logo, o.account_type as organization_account_type,
               r.name as custom_role_name, r.permissions as custom_role_permissions
        FROM users u
        LEFT JOIN organizations o ON o.id = u.tenant_id
@@ -39,6 +39,7 @@ router.post(
     // Add computed properties
     user.is_super_admin = user.role === 'super_admin';
     user.is_admin = user.is_super_admin || user.role === 'admin';
+    user.organization_account_type = user.organization_account_type || 'agency';
 
     await logActivity(user.id, 'login', 'user', user.id, `${user.name} logged in`, null, user.tenant_id);
     res.json({ token, user });

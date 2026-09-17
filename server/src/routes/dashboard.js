@@ -49,7 +49,7 @@ router.get(
       SELECT p.*, u.name AS agent_name, u.avatar_url AS agent_avatar,
              (SELECT url FROM files f WHERE f.entity_type='property' AND f.entity_id=p.id AND f.category='photo' ORDER BY f.sort_order LIMIT 1) AS cover
       FROM properties p LEFT JOIN users u ON u.id=p.agent_id
-      WHERE p.featured = true ${tfAnd} ORDER BY p.created_at DESC LIMIT 1
+      WHERE p.featured = true ${tid ? `AND p.tenant_id = ${tid}` : ''} ORDER BY p.created_at DESC LIMIT 1
     `);
 
     const recentProperties = await many(`
@@ -71,13 +71,13 @@ router.get(
     const recentLeads = await many(`
       SELECT l.id, l.name, l.status, l.source, l.created_at, u.name AS agent_name
       FROM leads l LEFT JOIN users u ON u.id=l.assigned_agent_id
-      ${tf} ORDER BY l.created_at DESC LIMIT 6
+      ${tid ? `WHERE l.tenant_id = ${tid}` : ''} ORDER BY l.created_at DESC LIMIT 6
     `);
 
     const recentActivities = await many(`
       SELECT a.*, u.name AS user_name, u.avatar_url FROM activities a
       LEFT JOIN users u ON u.id=a.user_id
-      ${tf} ORDER BY a.created_at DESC LIMIT 8
+      ${tid ? `WHERE a.tenant_id = ${tid}` : ''} ORDER BY a.created_at DESC LIMIT 8
     `);
 
     const revenueTrend = await many(`

@@ -213,7 +213,7 @@ export default function Properties() {
                   </div>
 
                   <div className="price">
-                    {money(p.price)}{p.listing_type === 'rent' ? '/mo' : ''}
+                    {money(p.price, { fromCurrency: p.currency, showOriginal: true })}{p.listing_type === 'rent' ? '/mo' : ''}
                   </div>
                 </div>
                 <div className="body">
@@ -278,7 +278,7 @@ export default function Properties() {
                       <td className="cell-sub">{p.agent_name || '—'}</td>
                       <td className="cell-sub">{p.owner_name || '—'}</td>
                       <td className="right">{num(p.views)}</td>
-                      <td className="right cell-title">{money(p.price)}</td>
+                      <td className="right cell-title">{money(p.price, { fromCurrency: p.currency, showOriginal: true })}</td>
                       <td className="right" onClick={(e) => e.stopPropagation()}>
                         <button
                           className="icon-btn sm"
