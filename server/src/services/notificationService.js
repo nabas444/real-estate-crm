@@ -1,6 +1,7 @@
 import { Resend } from 'resend';
 import config from '../config.js';
 import { query, one, many } from '../db.js';
+import { sendToUser } from './sseService.js';
 
 const resend = config.resendApiKey ? new Resend(config.resendApiKey) : null;
 
@@ -162,6 +163,20 @@ export async function dispatchNotification({
            VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
           [userId, type, title, body || null, link || null, tenantId]
         );
+
+        // Real-time instant push via Server-Sent Events
+        try {
+          const unreadRow = await one(
+            `SELECT COUNT(*)::int AS count FROM notifications WHERE user_id = $1 AND read = false`,
+            [userId]
+          );
+          sendToUser(userId, 'notification', {
+            notification: createdNotification,
+            unread: unreadRow ? unreadRow.count : 1
+          });
+        } catch (sseErr) {
+          console.error('Failed to push notification via SSE:', sseErr.message);
+        }
       }
     }
   } catch (err) {

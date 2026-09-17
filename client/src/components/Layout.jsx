@@ -3,7 +3,7 @@ import { NavLink, useNavigate, useLocation } from 'react-router-dom';
 import Icon from './Icon.jsx';
 import { Avatar } from './ui.jsx';
 import { useAuth, can } from '../auth.jsx';
-import { api } from '../api.js';
+import { api, getToken } from '../api.js';
 import { fromNow } from '../format.js';
 import { useI18n } from '../i18n/I18nContext.jsx';
 import LocaleSelector from './LocaleSelector.jsx';
@@ -172,8 +172,69 @@ function Notifications() {
 
   useEffect(() => {
     load();
-    const t = setInterval(load, 60000);
-    return () => clearInterval(t);
+    const token = getToken();
+    if (!token) return;
+
+    let es = null;
+    let reconnectTimer = null;
+    let isMounted = true;
+
+    function connect() {
+      if (!isMounted) return;
+      const apiBase = import.meta.env.VITE_API_URL || '';
+      const sseUrl = `${apiBase}/api/notifications/stream?token=${encodeURIComponent(token)}`;
+
+      try {
+        es = new EventSource(sseUrl);
+
+        es.addEventListener('notification', (e) => {
+          try {
+            const data = JSON.parse(e.data);
+            if (data.notification) {
+              setItems((prev) => [data.notification, ...prev.filter((item) => item.id !== data.notification.id)]);
+            }
+            if (typeof data.unread === 'number') {
+              setUnread(data.unread);
+            }
+          } catch (err) {
+            console.error('Failed to parse SSE notification payload:', err);
+          }
+        });
+
+        es.addEventListener('unread_count', (e) => {
+          try {
+            const data = JSON.parse(e.data);
+            if (typeof data.unread === 'number') {
+              setUnread(data.unread);
+            }
+          } catch (err) {
+            console.error('Failed to parse SSE unread count payload:', err);
+          }
+        });
+
+        es.onerror = () => {
+          if (es) {
+            es.close();
+            es = null;
+          }
+          if (isMounted) {
+            reconnectTimer = setTimeout(connect, 5000);
+          }
+        };
+      } catch (err) {
+        if (isMounted) {
+          reconnectTimer = setTimeout(connect, 5000);
+        }
+      }
+    }
+
+    connect();
+
+    return () => {
+      isMounted = false;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (es) es.close();
+    };
   }, []);
 
   useEffect(() => {
@@ -183,14 +244,26 @@ function Notifications() {
   }, []);
 
   const markAll = async () => {
-    await api.patch('/notifications/read-all');
-    load();
+    setItems((prev) => prev.map((item) => ({ ...item, read: true })));
+    setUnread(0);
+    try {
+      await api.patch('/notifications/read-all');
+    } catch {
+      load();
+    }
   };
 
   const click = async (n) => {
-    if (!n.read) await api.patch(`/notifications/${n.id}/read`);
+    if (!n.read) {
+      setItems((prev) => prev.map((item) => (item.id === n.id ? { ...item, read: true } : item)));
+      setUnread((u) => Math.max(0, u - 1));
+      try {
+        await api.patch(`/notifications/${n.id}/read`);
+      } catch {
+        load();
+      }
+    }
     setOpen(false);
-    load();
     if (n.link) navigate(n.link);
   };
 

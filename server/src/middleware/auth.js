@@ -74,7 +74,7 @@ export const authenticateToken = authRequired;
 export async function optionalAuth(req, res, next) {
   try {
     const header = req.headers.authorization || '';
-    const token = header.startsWith('Bearer ') ? header.slice(7) : null;
+    const token = header.startsWith('Bearer ') ? header.slice(7) : (req.query?.token || null);
     if (token) {
       const payload = jwt.verify(token, config.jwtSecret);
       const user = await one(`SELECT id, role, tenant_id FROM users WHERE id = $1 AND active = true`, [payload.sub]);
@@ -91,7 +91,7 @@ export async function optionalAuth(req, res, next) {
 export async function authRequired(req, res, next) {
   try {
     const header = req.headers.authorization || '';
-    const token = header.startsWith('Bearer ') ? header.slice(7) : null;
+    const token = header.startsWith('Bearer ') ? header.slice(7) : (req.query?.token || null);
     if (!token) return res.status(401).json({ error: 'Authentication required' });
 
     const payload = jwt.verify(token, config.jwtSecret);

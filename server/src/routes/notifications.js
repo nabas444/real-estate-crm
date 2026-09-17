@@ -2,9 +2,33 @@ import { Router } from 'express';
 import { one, many, query } from '../db.js';
 import { authRequired } from '../middleware/auth.js';
 import { asyncHandler } from '../util/helpers.js';
+import { registerClient, sendToUser } from '../services/sseService.js';
+import { dispatchNotification } from '../services/notificationService.js';
 
 const router = Router();
 router.use(authRequired);
+
+// GET /api/notifications/stream — real-time SSE push stream
+router.get('/stream', (req, res) => {
+  registerClient(req, res);
+});
+
+// POST /api/notifications/test-send — trigger test notification (dispatches via SSE + DB)
+router.post(
+  '/test-send',
+  asyncHandler(async (req, res) => {
+    const { title, body, type = 'info', link } = req.body;
+    const notification = await dispatchNotification({
+      userId: req.user.id,
+      tenantId: req.tenantId,
+      type,
+      title: title || 'Test Real-Time Alert',
+      body: body || 'Real-time alert delivery verified',
+      link
+    });
+    res.json({ ok: true, notification });
+  })
+);
 
 // GET /api/notifications — current user's notifications
 router.get(
@@ -27,7 +51,12 @@ router.patch(
   '/:id/read',
   asyncHandler(async (req, res) => {
     await query('UPDATE notifications SET read = true WHERE id = $1 AND user_id = $2', [req.params.id, req.user.id]);
-    res.json({ ok: true });
+    const unread = await one(
+      `SELECT COUNT(*)::int AS count FROM notifications WHERE user_id = $1 AND read = false`,
+      [req.user.id]
+    );
+    sendToUser(req.user.id, 'unread_count', { unread: unread ? unread.count : 0 });
+    res.json({ ok: true, unread: unread ? unread.count : 0 });
   })
 );
 
@@ -36,7 +65,8 @@ router.patch(
   '/read-all',
   asyncHandler(async (req, res) => {
     await query('UPDATE notifications SET read = true WHERE user_id = $1', [req.user.id]);
-    res.json({ ok: true });
+    sendToUser(req.user.id, 'unread_count', { unread: 0 });
+    res.json({ ok: true, unread: 0 });
   })
 );
 
