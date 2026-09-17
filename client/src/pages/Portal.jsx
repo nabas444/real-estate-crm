@@ -373,7 +373,8 @@ export default function Portal() {
   }, [config]);
 
   const socialLinks = useMemo(() => {
-    if (!config?.social) {
+    const raw = config?.social;
+    if (!raw) {
       return [
         { platform: 'facebook', name: 'Facebook', url: 'https://facebook.com/natstonehomes' },
         { platform: 'linkedin', name: 'LinkedIn', url: 'https://linkedin.com/company/natstonehomes' },
@@ -383,16 +384,28 @@ export default function Portal() {
         { platform: 'youtube', name: 'YouTube', url: 'https://youtube.com/@natstonehomes' },
       ];
     }
-    if (Array.isArray(config.social)) {
-      return config.social.filter((s) => s.visible !== false && s.url);
+    let list = [];
+    if (Array.isArray(raw)) {
+      list = raw;
+    } else if (typeof raw === 'object') {
+      const vals = Object.values(raw);
+      if (vals.length > 0 && typeof vals[0] === 'object' && vals[0] !== null && 'platform' in vals[0]) {
+        list = vals;
+      } else {
+        list = Object.entries(raw).map(([k, v]) => {
+          if (typeof v === 'string') {
+            return { platform: k, name: k.charAt(0).toUpperCase() + k.slice(1), url: v, visible: true };
+          }
+          return {
+            platform: v?.platform || k,
+            name: v?.name || (k.charAt(0).toUpperCase() + k.slice(1)),
+            url: typeof v?.url === 'string' ? v.url : '',
+            visible: v?.visible !== false,
+          };
+        });
+      }
     }
-    return Object.entries(config.social)
-      .map(([platform, url]) => ({
-        platform,
-        name: platform.charAt(0).toUpperCase() + platform.slice(1),
-        url,
-      }))
-      .filter((s) => s.url);
+    return list.filter((s) => s && s.visible !== false && typeof s.url === 'string' && s.url.trim().length > 0);
   }, [config?.social]);
 
 

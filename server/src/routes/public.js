@@ -382,6 +382,50 @@ const DEFAULT_LANDING_CONFIG = {
   },
 };
 
+function normalizeSocialLinks(val) {
+  if (!val) return DEFAULT_LANDING_CONFIG.social;
+  if (Array.isArray(val)) {
+    return val.map((s, idx) => ({
+      platform: s.platform || 'facebook',
+      name: s.name || (s.platform ? s.platform.charAt(0).toUpperCase() + s.platform.slice(1) : 'Link'),
+      url: typeof s.url === 'string' ? s.url : '',
+      visible: s.visible !== false,
+      order: s.order || idx + 1,
+    }));
+  }
+  if (typeof val === 'object') {
+    const vals = Object.values(val);
+    if (vals.length > 0 && typeof vals[0] === 'object' && vals[0] !== null) {
+      return vals.map((s, idx) => ({
+        platform: s.platform || 'facebook',
+        name: s.name || (s.platform ? s.platform.charAt(0).toUpperCase() + s.platform.slice(1) : 'Link'),
+        url: typeof s.url === 'string' ? s.url : '',
+        visible: s.visible !== false,
+        order: s.order || idx + 1,
+      }));
+    }
+    return Object.entries(val).map(([platform, item], idx) => {
+      if (typeof item === 'string') {
+        return {
+          platform,
+          name: platform.charAt(0).toUpperCase() + platform.slice(1),
+          url: item,
+          visible: true,
+          order: idx + 1,
+        };
+      }
+      return {
+        platform: item?.platform || platform,
+        name: item?.name || platform.charAt(0).toUpperCase() + platform.slice(1),
+        url: typeof item?.url === 'string' ? item.url : '',
+        visible: item?.visible !== false,
+        order: item?.order || idx + 1,
+      };
+    });
+  }
+  return DEFAULT_LANDING_CONFIG.social;
+}
+
 // GET /api/public/config — landing page configuration (tenant scoped or global default)
 router.get(
   '/config',
@@ -453,7 +497,8 @@ router.get(
     if (settingsMap['testimonials_section']) config.testimonials_section = { ...config.testimonials_section, ...settingsMap['testimonials_section'] };
     if (settingsMap['partners_section']) config.partners_section = { ...config.partners_section, ...settingsMap['partners_section'] };
     if (settingsMap['contact_section']) config.contact_section = settingsMap['contact_section'];
-    if (settingsMap['social']) config.social = settingsMap['social'];
+    if (settingsMap['social']) config.social = normalizeSocialLinks(settingsMap['social']);
+    else config.social = normalizeSocialLinks(config.social);
     if (settingsMap['footer']) config.footer = settingsMap['footer'];
     if (settingsMap['theme']) config.theme = settingsMap['theme'];
     if (settingsMap['branding']) config.branding = settingsMap['branding'];

@@ -45,8 +45,16 @@ router.put(
   requireRole('admin', 'manager'),
   asyncHandler(async (req, res) => {
     const { key } = req.params;
-    const value = req.body.value !== undefined ? req.body.value : req.body;
+    let value = req.body.value !== undefined ? req.body.value : req.body;
     const tid = req.tenantId;
+
+    // Ensure social array format is preserved
+    if (key === 'social' && value && !Array.isArray(value) && typeof value === 'object') {
+      const vals = Object.values(value);
+      if (vals.length > 0 && typeof vals[0] === 'object' && vals[0] !== null) {
+        value = vals;
+      }
+    }
 
     if (tid) {
       // Upsert tenant-scoped setting
@@ -58,6 +66,26 @@ router.put(
          RETURNING *`,
         [tid, key, JSON.stringify(value)]
       );
+
+      // Keep landing_page and social synchronized
+      if (key === 'social' && Array.isArray(value)) {
+        await one(
+          `UPDATE settings 
+           SET value = jsonb_set(COALESCE(value, '{}'::jsonb), '{social}', $2::jsonb), updated_at = now()
+           WHERE tenant_id = $1 AND key = 'landing_page'`,
+          [tid, JSON.stringify(value)]
+        ).catch(() => {});
+      } else if (key === 'landing_page' && value?.social && Array.isArray(value.social)) {
+        await one(
+          `INSERT INTO settings (tenant_id, key, value, updated_at)
+           VALUES ($1, 'social', $2, now())
+           ON CONFLICT (tenant_id, key) WHERE tenant_id IS NOT NULL
+           DO UPDATE SET value = EXCLUDED.value, updated_at = now()
+           RETURNING *`,
+          [tid, JSON.stringify(value.social)]
+        ).catch(() => {});
+      }
+
       return res.json(row);
     }
 
@@ -71,6 +99,26 @@ router.put(
          RETURNING *`,
         [key, JSON.stringify(value)]
       );
+
+      // Keep landing_page and social synchronized for global settings
+      if (key === 'social' && Array.isArray(value)) {
+        await one(
+          `UPDATE settings 
+           SET value = jsonb_set(COALESCE(value, '{}'::jsonb), '{social}', $1::jsonb), updated_at = now()
+           WHERE tenant_id IS NULL AND key = 'landing_page'`,
+          [JSON.stringify(value)]
+        ).catch(() => {});
+      } else if (key === 'landing_page' && value?.social && Array.isArray(value.social)) {
+        await one(
+          `INSERT INTO settings (tenant_id, key, value, updated_at)
+           VALUES (NULL, 'social', $1, now())
+           ON CONFLICT (key) WHERE tenant_id IS NULL
+           DO UPDATE SET value = EXCLUDED.value, updated_at = now()
+           RETURNING *`,
+          [JSON.stringify(value.social)]
+        ).catch(() => {});
+      }
+
       return res.json(row);
     }
 

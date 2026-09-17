@@ -308,6 +308,9 @@ export default function AgencyLandingPageEditor() {
     },
   });
 
+  const [past, setPast] = useState([]);
+  const [future, setFuture] = useState([]);
+
   const loadData = async () => {
     try {
       setLoading(true);
@@ -322,7 +325,18 @@ export default function AgencyLandingPageEditor() {
         const next = { ...prev };
         for (const [k, v] of Object.entries(settingsRes || {})) {
           if (v && typeof v === 'object') {
-            next[k] = Array.isArray(v) ? v : { ...prev[k], ...v };
+            if (k === 'social') {
+              if (Array.isArray(v)) {
+                next.social = v;
+              } else {
+                const vals = Object.values(v);
+                if (vals.length > 0 && typeof vals[0] === 'object' && vals[0] !== null) {
+                  next.social = vals;
+                }
+              }
+            } else {
+              next[k] = Array.isArray(v) ? v : { ...prev[k], ...v };
+            }
           }
         }
         // Set default brand name if not configured
@@ -331,6 +345,8 @@ export default function AgencyLandingPageEditor() {
         }
         return next;
       });
+      setPast([]);
+      setFuture([]);
     } catch (err) {
       toast.error('Failed to load settings: ' + err.message);
     } finally {
@@ -358,11 +374,60 @@ export default function AgencyLandingPageEditor() {
   };
 
   const updateSection = (key, patch) => {
-    setSettings((prev) => ({
-      ...prev,
-      [key]: typeof patch === 'function' ? patch(prev[key]) : { ...prev[key], ...patch },
-    }));
+    setPast((p) => [...p.slice(-40), settings]);
+    setFuture([]);
+    setSettings((prev) => {
+      let nextVal;
+      if (typeof patch === 'function') {
+        nextVal = patch(prev[key]);
+      } else if (Array.isArray(patch)) {
+        nextVal = [...patch];
+      } else if (Array.isArray(prev[key])) {
+        nextVal = patch;
+      } else {
+        nextVal = { ...prev[key], ...patch };
+      }
+      return {
+        ...prev,
+        [key]: nextVal,
+      };
+    });
   };
+
+  const undo = () => {
+    if (past.length === 0) return;
+    const previous = past[past.length - 1];
+    setPast((p) => p.slice(0, -1));
+    setFuture((f) => [settings, ...f]);
+    setSettings(previous);
+    toast.info('Undo: reverted previous modification');
+  };
+
+  const redo = () => {
+    if (future.length === 0) return;
+    const next = future[0];
+    setFuture((f) => f.slice(1));
+    setPast((p) => [...p, settings]);
+    setSettings(next);
+    toast.info('Redo: re-applied modification');
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        undo();
+      } else if (
+        ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') ||
+        ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'z')
+      ) {
+        e.preventDefault();
+        redo();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [past, future, settings]);
 
   if (loading) return <PageLoading />;
 
@@ -403,6 +468,28 @@ export default function AgencyLandingPageEditor() {
       }
       actions={
         <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+          <button
+            type="button"
+            className="btn btn-outline"
+            onClick={undo}
+            disabled={past.length === 0}
+            title="Undo last change (Ctrl+Z)"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, opacity: past.length === 0 ? 0.45 : 1 }}
+          >
+            <Icon name="undo" size={15} />
+            <span>Undo</span>
+          </button>
+          <button
+            type="button"
+            className="btn btn-outline"
+            onClick={redo}
+            disabled={future.length === 0}
+            title="Redo change (Ctrl+Y)"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, opacity: future.length === 0 ? 0.45 : 1 }}
+          >
+            <Icon name="redo" size={15} />
+            <span>Redo</span>
+          </button>
           <button
             className="btn btn-outline"
             onClick={() => setLivePreviewOpen((p) => !p)}
@@ -1792,8 +1879,8 @@ export default function AgencyLandingPageEditor() {
             <Card>
               <CardHead title="Social Media Channels" sub="Profile links displayed in header, footer, and inquiry widgets" />
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                {(Array.isArray(settings.social) ? settings.social : []).map((soc, idx) => (
-                  <div key={idx} style={{ display: 'flex', gap: 12, alignItems: 'center', background: '#f8fafc', padding: '10px 14px', borderRadius: 8, border: '1px solid #e2e8f0' }}>
+                {(Array.isArray(settings.social) ? settings.social : Object.values(settings.social || {})).map((soc, idx) => (
+                  <div key={soc.platform || idx} style={{ display: 'flex', gap: 12, alignItems: 'center', background: '#f8fafc', padding: '10px 14px', borderRadius: 8, border: '1px solid #e2e8f0' }}>
                     <div style={{ width: 34, height: 34, borderRadius: 6, background: '#e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                       <Icon name={soc.platform} size={18} />
                     </div>
@@ -1802,8 +1889,8 @@ export default function AgencyLandingPageEditor() {
                       placeholder={`https://${soc.platform}.com/...`}
                       value={soc.url || ''}
                       onChange={(e) => {
-                        const list = [...settings.social];
-                        list[idx].url = e.target.value;
+                        const current = Array.isArray(settings.social) ? settings.social : Object.values(settings.social || {});
+                        const list = current.map((item, i) => (i === idx ? { ...item, url: e.target.value } : item));
                         updateSection('social', list);
                       }}
                       style={{ flex: 1 }}
@@ -1813,8 +1900,8 @@ export default function AgencyLandingPageEditor() {
                         type="checkbox"
                         checked={soc.visible !== false}
                         onChange={(e) => {
-                          const list = [...settings.social];
-                          list[idx].visible = e.target.checked;
+                          const current = Array.isArray(settings.social) ? settings.social : Object.values(settings.social || {});
+                          const list = current.map((item, i) => (i === idx ? { ...item, visible: e.target.checked } : item));
                           updateSection('social', list);
                         }}
                       />

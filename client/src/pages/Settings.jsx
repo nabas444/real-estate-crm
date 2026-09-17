@@ -161,95 +161,149 @@ function LandingPageConfigForm({ settings, onSaved }) {
   const toast = useToast();
   const [saving, setSaving] = useState(false);
 
-  const initialLanding = settings.landing_page || {};
-  const [hero, setHero] = useState({
-    badge: initialLanding.hero?.badge ?? '★ Verified Residential & Commercial Properties',
-    heading: initialLanding.hero?.heading ?? "Find a Place You'll Love with NATSTONE HOMES",
-    description: initialLanding.hero?.description ?? 'Browse vetted homes, luxury apartments, commercial developments, and investment properties with full transparency and expert advisor guidance.',
-    cta_text: initialLanding.hero?.cta_text ?? 'Explore Properties',
-    cta_link: initialLanding.hero?.cta_link ?? '#properties',
-    show_analytics: initialLanding.hero?.show_analytics ?? true,
-  });
+  const getInitialState = () => {
+    const initialLanding = settings.landing_page || {};
+    let initialSocial = initialLanding.social || settings.social;
+    if (initialSocial && !Array.isArray(initialSocial) && typeof initialSocial === 'object') {
+      const vals = Object.values(initialSocial);
+      if (vals.length > 0 && typeof vals[0] === 'object' && vals[0] !== null) {
+        initialSocial = vals;
+      }
+    }
+    if (!Array.isArray(initialSocial) || initialSocial.length === 0) {
+      initialSocial = [
+        { platform: 'facebook', name: 'Facebook', url: 'https://facebook.com/natstonehomes', visible: true, order: 1 },
+        { platform: 'linkedin', name: 'LinkedIn', url: 'https://linkedin.com/company/natstonehomes', visible: true, order: 2 },
+        { platform: 'tiktok', name: 'TikTok', url: 'https://tiktok.com/@natstonehomes', visible: true, order: 3 },
+        { platform: 'instagram', name: 'Instagram', url: 'https://instagram.com/natstonehomes', visible: true, order: 4 },
+        { platform: 'telegram', name: 'Telegram', url: 'https://t.me/natstonehomes', visible: true, order: 5 },
+        { platform: 'youtube', name: 'YouTube', url: 'https://youtube.com/@natstonehomes', visible: true, order: 6 },
+      ];
+    }
 
-  const [stats, setStats] = useState(
-    initialLanding.stats || [
-      { id: 'curated_listings', title: 'Curated Listings', source: 'active_listings', prefix: '', suffix: '+', custom_val: '', visible: true, animate: true },
-      { id: 'client_satisfaction', title: 'Client Satisfaction', source: 'client_satisfaction', prefix: '', suffix: '%', custom_val: 98, visible: true, animate: true },
-      { id: 'specialist_agents', title: 'Specialist Agents', source: 'active_agents', prefix: '', suffix: '', custom_val: '', visible: true, animate: true },
-      { id: 'transactions_closed', title: 'Transactions Closed', source: 'transacted_value', prefix: '$', suffix: '+', custom_val: '', visible: true, animate: true },
-    ]
-  );
+    return {
+      hero: {
+        badge: initialLanding.hero?.badge ?? '★ Verified Residential & Commercial Properties',
+        heading: initialLanding.hero?.heading ?? "Find a Place You'll Love with NATSTONE HOMES",
+        description: initialLanding.hero?.description ?? 'Browse vetted homes, luxury apartments, commercial developments, and investment properties with full transparency and expert advisor guidance.',
+        cta_text: initialLanding.hero?.cta_text ?? 'Explore Properties',
+        cta_link: initialLanding.hero?.cta_link ?? '#properties',
+        show_analytics: initialLanding.hero?.show_analytics ?? true,
+      },
+      stats: Array.isArray(initialLanding.stats) && initialLanding.stats.length > 0 ? initialLanding.stats : [
+        { id: 'curated_listings', title: 'Curated Listings', source: 'active_listings', prefix: '', suffix: '+', custom_val: '', visible: true, animate: true },
+        { id: 'client_satisfaction', title: 'Client Satisfaction', source: 'client_satisfaction', prefix: '', suffix: '%', custom_val: 98, visible: true, animate: true },
+        { id: 'specialist_agents', title: 'Specialist Agents', source: 'active_agents', prefix: '', suffix: '', custom_val: '', visible: true, animate: true },
+        { id: 'transactions_closed', title: 'Transactions Closed', source: 'transacted_value', prefix: '$', suffix: '+', custom_val: '', visible: true, animate: true },
+      ],
+      analytics: {
+        enabled: initialLanding.analytics?.enabled ?? true,
+        show_map: initialLanding.analytics?.show_map ?? true,
+        show_chart: initialLanding.analytics?.show_chart ?? true,
+        default_range: initialLanding.analytics?.default_range ?? '30d',
+        default_metric: initialLanding.analytics?.default_metric ?? 'inquiries',
+        show_density: initialLanding.analytics?.show_density ?? true,
+      },
+      social: initialSocial,
+      agencyLocation: {
+        name: initialLanding.agency_location?.name ?? 'NATSTONE HOMES Agency Location',
+        address: initialLanding.agency_location?.address ?? (settings.company?.address || '100 Downtown Plaza, Suite 400'),
+        latitude: initialLanding.agency_location?.latitude ?? 38.9072,
+        longitude: initialLanding.agency_location?.longitude ?? -77.0369,
+        show_map: initialLanding.agency_location?.show_map ?? true,
+      },
+      multiTenant: {
+        enabled: initialLanding.multi_tenant?.enabled ?? true,
+        label: initialLanding.multi_tenant?.label ?? 'MULTI-TENANT SOLUTION',
+        heading: initialLanding.multi_tenant?.heading ?? 'Manage Your Own Real Estate Agency',
+        description:
+          initialLanding.multi_tenant?.description ??
+          'Run your properties, manage your agents and staff, track your clients, and control your entire real-estate operation from one powerful platform. NATSTONE HOMES provides a dedicated multi-tenant environment designed around your agency.',
+        cta_text: initialLanding.multi_tenant?.cta_text ?? 'Contact Us for Agency Setup',
+        cta_link: initialLanding.multi_tenant?.cta_link ?? '#contact',
+        show_illustration: initialLanding.multi_tenant?.show_illustration ?? true,
+      },
+      partnersSection: {
+        enabled: initialLanding.partners_section?.enabled ?? true,
+        label: initialLanding.partners_section?.label ?? 'OUR PARTNERS',
+        heading: initialLanding.partners_section?.heading ?? 'Trusted Partners & Agencies',
+        auto_scroll: initialLanding.partners_section?.auto_scroll ?? true,
+        speed_seconds: initialLanding.partners_section?.speed_seconds ?? 35,
+      },
+      testimonialsSection: {
+        enabled: initialLanding.testimonials_section?.enabled ?? true,
+        label: initialLanding.testimonials_section?.label ?? 'TESTIMONIALS',
+        heading: initialLanding.testimonials_section?.heading ?? 'What Our Clients Say',
+        auto_rotate: initialLanding.testimonials_section?.auto_rotate ?? true,
+        rotation_interval_ms: initialLanding.testimonials_section?.rotation_interval_ms ?? 6000,
+        allow_public_submission: initialLanding.testimonials_section?.allow_public_submission ?? true,
+      },
+    };
+  };
 
-  const [analytics, setAnalytics] = useState({
-    enabled: initialLanding.analytics?.enabled ?? true,
-    show_map: initialLanding.analytics?.show_map ?? true,
-    show_chart: initialLanding.analytics?.show_chart ?? true,
-    default_range: initialLanding.analytics?.default_range ?? '30d',
-    default_metric: initialLanding.analytics?.default_metric ?? 'inquiries',
-    show_density: initialLanding.analytics?.show_density ?? true,
-  });
+  const [form, setForm] = useState(getInitialState);
+  const [past, setPast] = useState([]);
+  const [future, setFuture] = useState([]);
 
-  const [social, setSocial] = useState(
-    initialLanding.social || [
-      { platform: 'facebook', name: 'Facebook', url: 'https://facebook.com/natstonehomes', visible: true, order: 1 },
-      { platform: 'linkedin', name: 'LinkedIn', url: 'https://linkedin.com/company/natstonehomes', visible: true, order: 2 },
-      { platform: 'tiktok', name: 'TikTok', url: 'https://tiktok.com/@natstonehomes', visible: true, order: 3 },
-      { platform: 'instagram', name: 'Instagram', url: 'https://instagram.com/natstonehomes', visible: true, order: 4 },
-      { platform: 'telegram', name: 'Telegram', url: 'https://t.me/natstonehomes', visible: true, order: 5 },
-      { platform: 'youtube', name: 'YouTube', url: 'https://youtube.com/@natstonehomes', visible: true, order: 6 },
-    ]
-  );
+  const setFormWithHistory = (updater) => {
+    setPast((p) => [...p.slice(-40), form]);
+    setFuture([]);
+    setForm(updater);
+  };
 
-  const [agencyLocation, setAgencyLocation] = useState({
-    name: initialLanding.agency_location?.name ?? 'NATSTONE HOMES Agency Location',
-    address: initialLanding.agency_location?.address ?? (settings.company?.address || '100 Downtown Plaza, Suite 400'),
-    latitude: initialLanding.agency_location?.latitude ?? 38.9072,
-    longitude: initialLanding.agency_location?.longitude ?? -77.0369,
-    show_map: initialLanding.agency_location?.show_map ?? true,
-  });
+  const undo = () => {
+    if (past.length === 0) return;
+    const previous = past[past.length - 1];
+    setPast((p) => p.slice(0, -1));
+    setFuture((f) => [form, ...f]);
+    setForm(previous);
+    toast.info('Undo: reverted previous modification');
+  };
 
-  const [multiTenant, setMultiTenant] = useState({
-    enabled: initialLanding.multi_tenant?.enabled ?? true,
-    label: initialLanding.multi_tenant?.label ?? 'MULTI-TENANT SOLUTION',
-    heading: initialLanding.multi_tenant?.heading ?? 'Manage Your Own Real Estate Agency',
-    description:
-      initialLanding.multi_tenant?.description ??
-      'Run your properties, manage your agents and staff, track your clients, and control your entire real-estate operation from one powerful platform. NATSTONE HOMES provides a dedicated multi-tenant environment designed around your agency.',
-    cta_text: initialLanding.multi_tenant?.cta_text ?? 'Contact Us for Agency Setup',
-    cta_link: initialLanding.multi_tenant?.cta_link ?? '#contact',
-    show_illustration: initialLanding.multi_tenant?.show_illustration ?? true,
-  });
+  const redo = () => {
+    if (future.length === 0) return;
+    const next = future[0];
+    setFuture((f) => f.slice(1));
+    setPast((p) => [...p, form]);
+    setForm(next);
+    toast.info('Redo: re-applied modification');
+  };
 
-  const [partnersSection, setPartnersSection] = useState({
-    enabled: initialLanding.partners_section?.enabled ?? true,
-    label: initialLanding.partners_section?.label ?? 'OUR PARTNERS',
-    heading: initialLanding.partners_section?.heading ?? 'Trusted Partners & Agencies',
-    auto_scroll: initialLanding.partners_section?.auto_scroll ?? true,
-    speed_seconds: initialLanding.partners_section?.speed_seconds ?? 35,
-  });
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        undo();
+      } else if (
+        ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') ||
+        ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'z')
+      ) {
+        e.preventDefault();
+        redo();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [past, future, form]);
 
-  const [testimonialsSection, setTestimonialsSection] = useState({
-    enabled: initialLanding.testimonials_section?.enabled ?? true,
-    label: initialLanding.testimonials_section?.label ?? 'TESTIMONIALS',
-    heading: initialLanding.testimonials_section?.heading ?? 'What Our Clients Say',
-    auto_rotate: initialLanding.testimonials_section?.auto_rotate ?? true,
-    rotation_interval_ms: initialLanding.testimonials_section?.rotation_interval_ms ?? 6000,
-    allow_public_submission: initialLanding.testimonials_section?.allow_public_submission ?? true,
-  });
+  const updateField = (section, field, val) => {
+    setFormWithHistory((prev) => ({
+      ...prev,
+      [section]: { ...prev[section], [field]: val },
+    }));
+  };
 
   const updateStat = (index, field, val) => {
-    setStats((prev) => {
-      const next = [...prev];
-      next[index] = { ...next[index], [field]: val };
-      return next;
+    setFormWithHistory((prev) => {
+      const nextStats = prev.stats.map((s, idx) => (idx === index ? { ...s, [field]: val } : s));
+      return { ...prev, stats: nextStats };
     });
   };
 
   const updateSocial = (index, field, val) => {
-    setSocial((prev) => {
-      const next = [...prev];
-      next[index] = { ...next[index], [field]: val };
-      return next;
+    setFormWithHistory((prev) => {
+      const nextSocial = prev.social.map((s, idx) => (idx === index ? { ...s, [field]: val } : s));
+      return { ...prev, social: nextSocial };
     });
   };
 
@@ -257,18 +311,19 @@ function LandingPageConfigForm({ settings, onSaved }) {
     setSaving(true);
     try {
       const payload = {
-        hero,
-        stats,
-        analytics,
-        social,
-        agency_location: agencyLocation,
-        multi_tenant: multiTenant,
-        partners_section: partnersSection,
-        testimonials_section: testimonialsSection,
+        hero: form.hero,
+        stats: form.stats,
+        analytics: form.analytics,
+        social: form.social,
+        agency_location: form.agencyLocation,
+        multi_tenant: form.multiTenant,
+        partners_section: form.partnersSection,
+        testimonials_section: form.testimonialsSection,
       };
       await api.put('/settings/landing_page', { value: payload });
+      await api.put('/settings/social', { value: form.social });
       toast.success('Landing page configuration saved!');
-      onSaved({ ...settings, landing_page: payload });
+      onSaved({ ...settings, landing_page: payload, social: form.social });
     } catch (e) {
       toast.error(e.message || 'Failed to save landing page settings');
     } finally {
@@ -276,39 +331,112 @@ function LandingPageConfigForm({ settings, onSaved }) {
     }
   };
 
+  const { hero, stats, analytics, social, agencyLocation, multiTenant, partnersSection, testimonialsSection } = form;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 24, maxWidth: 840 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 24, maxWidth: 880 }}>
+      {/* Sticky Top Action Bar for Undo / Redo / Save */}
+      <div
+        style={{
+          position: 'sticky',
+          top: 12,
+          zIndex: 25,
+          background: 'rgba(255, 255, 255, 0.95)',
+          backdropFilter: 'blur(10px)',
+          padding: '12px 18px',
+          borderRadius: 14,
+          border: '1px solid #e2e8f0',
+          boxShadow: '0 4px 20px rgba(0, 0, 0, 0.05)',
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: 12,
+          flexWrap: 'wrap',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <span style={{ fontWeight: 800, fontSize: 14, color: '#1e293b' }}>
+            Portal Configuration
+          </span>
+          {past.length > 0 && (
+            <span
+              style={{
+                fontSize: 11.5,
+                background: '#eff6ff',
+                color: '#2563eb',
+                padding: '2px 8px',
+                borderRadius: 12,
+                fontWeight: 600,
+              }}
+            >
+              {past.length} edit{past.length > 1 ? 's' : ''} in history
+            </span>
+          )}
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <Button
+            variant="outline"
+            size="sm"
+            icon="undo"
+            onClick={undo}
+            disabled={past.length === 0}
+            title="Undo last change (Ctrl+Z)"
+          >
+            Undo
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            icon="redo"
+            onClick={redo}
+            disabled={future.length === 0}
+            title="Redo change (Ctrl+Y)"
+          >
+            Redo
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            icon="check"
+            disabled={saving}
+            onClick={save}
+          >
+            {saving ? 'Saving…' : 'Save Changes'}
+          </Button>
+        </div>
+      </div>
+
       {/* Hero Section Card */}
       <Card>
         <CardHead title="Hero Section Configuration" sub="Customize hero text, headline, and live visual layer" />
         <div className="form-grid">
           <div className="field full">
             <label>Badge Announcement</label>
-            <input value={hero.badge} onChange={(e) => setHero({ ...hero, badge: e.target.value })} />
+            <input value={hero.badge} onChange={(e) => updateField('hero', 'badge', e.target.value)} />
           </div>
           <div className="field full">
             <label>Main Heading</label>
-            <input value={hero.heading} onChange={(e) => setHero({ ...hero, heading: e.target.value })} />
+            <input value={hero.heading} onChange={(e) => updateField('hero', 'heading', e.target.value)} />
           </div>
           <div className="field full">
             <label>Subtitle / Description</label>
-            <textarea rows={2} value={hero.description} onChange={(e) => setHero({ ...hero, description: e.target.value })} />
+            <textarea rows={2} value={hero.description} onChange={(e) => updateField('hero', 'description', e.target.value)} />
           </div>
           <div className="field">
             <label>CTA Button Text</label>
-            <input value={hero.cta_text} onChange={(e) => setHero({ ...hero, cta_text: e.target.value })} />
+            <input value={hero.cta_text} onChange={(e) => updateField('hero', 'cta_text', e.target.value)} />
           </div>
           <div className="field">
             <label>CTA Button Target Link</label>
-            <input value={hero.cta_link} onChange={(e) => setHero({ ...hero, cta_link: e.target.value })} />
+            <input value={hero.cta_link} onChange={(e) => updateField('hero', 'cta_link', e.target.value)} />
           </div>
           <div className="field full">
             <label className="checkbox">
               <input
                 type="checkbox"
                 checked={hero.show_analytics}
-                onChange={(e) => setHero({ ...hero, show_analytics: e.target.checked })}
+                onChange={(e) => updateField('hero', 'show_analytics', e.target.checked)}
               />
               <span>Integrate Live Market Analytics / Visual Map into the Hero</span>
             </label>
@@ -437,7 +565,7 @@ function LandingPageConfigForm({ settings, onSaved }) {
               <input
                 type="checkbox"
                 checked={analytics.enabled}
-                onChange={(e) => setAnalytics({ ...analytics, enabled: e.target.checked })}
+                onChange={(e) => updateField('analytics', 'enabled', e.target.checked)}
               />
               <span>Enable Analytics Section</span>
             </label>
@@ -447,7 +575,7 @@ function LandingPageConfigForm({ settings, onSaved }) {
               <input
                 type="checkbox"
                 checked={analytics.show_map}
-                onChange={(e) => setAnalytics({ ...analytics, show_map: e.target.checked })}
+                onChange={(e) => updateField('analytics', 'show_map', e.target.checked)}
               />
               <span>Show Geographic Property Map</span>
             </label>
@@ -457,7 +585,7 @@ function LandingPageConfigForm({ settings, onSaved }) {
               <input
                 type="checkbox"
                 checked={analytics.show_chart}
-                onChange={(e) => setAnalytics({ ...analytics, show_chart: e.target.checked })}
+                onChange={(e) => updateField('analytics', 'show_chart', e.target.checked)}
               />
               <span>Show Market Activity Trend Chart</span>
             </label>
@@ -467,7 +595,7 @@ function LandingPageConfigForm({ settings, onSaved }) {
               <input
                 type="checkbox"
                 checked={analytics.show_density}
-                onChange={(e) => setAnalytics({ ...analytics, show_density: e.target.checked })}
+                onChange={(e) => updateField('analytics', 'show_density', e.target.checked)}
               />
               <span>Show Market Activity / Density Badges</span>
             </label>
@@ -476,7 +604,7 @@ function LandingPageConfigForm({ settings, onSaved }) {
             <label>Default Time Range</label>
             <select
               value={analytics.default_range}
-              onChange={(e) => setAnalytics({ ...analytics, default_range: e.target.value })}
+              onChange={(e) => updateField('analytics', 'default_range', e.target.value)}
             >
               <option value="7d">7 Days</option>
               <option value="30d">30 Days</option>
@@ -488,7 +616,7 @@ function LandingPageConfigForm({ settings, onSaved }) {
             <label>Default Activity Metric</label>
             <select
               value={analytics.default_metric}
-              onChange={(e) => setAnalytics({ ...analytics, default_metric: e.target.value })}
+              onChange={(e) => updateField('analytics', 'default_metric', e.target.value)}
             >
               <option value="inquiries">Property Inquiries</option>
               <option value="new_listings">New Listings</option>
@@ -548,7 +676,7 @@ function LandingPageConfigForm({ settings, onSaved }) {
               <input
                 type="checkbox"
                 checked={agencyLocation.show_map}
-                onChange={(e) => setAgencyLocation({ ...agencyLocation, show_map: e.target.checked })}
+                onChange={(e) => updateField('agencyLocation', 'show_map', e.target.checked)}
               />
               <span>Show Agency Map in Footer</span>
             </label>
@@ -557,14 +685,14 @@ function LandingPageConfigForm({ settings, onSaved }) {
             <label>Marker Title / Office Name</label>
             <input
               value={agencyLocation.name}
-              onChange={(e) => setAgencyLocation({ ...agencyLocation, name: e.target.value })}
+              onChange={(e) => updateField('agencyLocation', 'name', e.target.value)}
             />
           </div>
           <div className="field full">
             <label>Physical Address</label>
             <input
               value={agencyLocation.address}
-              onChange={(e) => setAgencyLocation({ ...agencyLocation, address: e.target.value })}
+              onChange={(e) => updateField('agencyLocation', 'address', e.target.value)}
             />
           </div>
           <div className="field">
@@ -573,7 +701,7 @@ function LandingPageConfigForm({ settings, onSaved }) {
               type="number"
               step="any"
               value={agencyLocation.latitude}
-              onChange={(e) => setAgencyLocation({ ...agencyLocation, latitude: parseFloat(e.target.value) || 0 })}
+              onChange={(e) => updateField('agencyLocation', 'latitude', parseFloat(e.target.value) || 0)}
             />
           </div>
           <div className="field">
@@ -582,7 +710,7 @@ function LandingPageConfigForm({ settings, onSaved }) {
               type="number"
               step="any"
               value={agencyLocation.longitude}
-              onChange={(e) => setAgencyLocation({ ...agencyLocation, longitude: parseFloat(e.target.value) || 0 })}
+              onChange={(e) => updateField('agencyLocation', 'longitude', parseFloat(e.target.value) || 0)}
             />
           </div>
         </div>
@@ -600,7 +728,7 @@ function LandingPageConfigForm({ settings, onSaved }) {
               <input
                 type="checkbox"
                 checked={multiTenant.enabled}
-                onChange={(e) => setMultiTenant({ ...multiTenant, enabled: e.target.checked })}
+                onChange={(e) => updateField('multiTenant', 'enabled', e.target.checked)}
               />
               <span>Enable Multi-Tenant Agency Solution Section</span>
             </label>
@@ -609,14 +737,14 @@ function LandingPageConfigForm({ settings, onSaved }) {
             <label>Small Uppercase Label</label>
             <input
               value={multiTenant.label}
-              onChange={(e) => setMultiTenant({ ...multiTenant, label: e.target.value })}
+              onChange={(e) => updateField('multiTenant', 'label', e.target.value)}
             />
           </div>
           <div className="field">
             <label>Section Heading</label>
             <input
               value={multiTenant.heading}
-              onChange={(e) => setMultiTenant({ ...multiTenant, heading: e.target.value })}
+              onChange={(e) => updateField('multiTenant', 'heading', e.target.value)}
             />
           </div>
           <div className="field full">
@@ -624,21 +752,21 @@ function LandingPageConfigForm({ settings, onSaved }) {
             <textarea
               rows={3}
               value={multiTenant.description}
-              onChange={(e) => setMultiTenant({ ...multiTenant, description: e.target.value })}
+              onChange={(e) => updateField('multiTenant', 'description', e.target.value)}
             />
           </div>
           <div className="field">
             <label>CTA Button Text</label>
             <input
               value={multiTenant.cta_text}
-              onChange={(e) => setMultiTenant({ ...multiTenant, cta_text: e.target.value })}
+              onChange={(e) => updateField('multiTenant', 'cta_text', e.target.value)}
             />
           </div>
           <div className="field">
             <label>CTA Target Link</label>
             <input
               value={multiTenant.cta_link}
-              onChange={(e) => setMultiTenant({ ...multiTenant, cta_link: e.target.value })}
+              onChange={(e) => updateField('multiTenant', 'cta_link', e.target.value)}
             />
           </div>
         </div>
@@ -656,7 +784,7 @@ function LandingPageConfigForm({ settings, onSaved }) {
               <input
                 type="checkbox"
                 checked={partnersSection.enabled}
-                onChange={(e) => setPartnersSection({ ...partnersSection, enabled: e.target.checked })}
+                onChange={(e) => updateField('partnersSection', 'enabled', e.target.checked)}
               />
               <span>Enable Partners Section</span>
             </label>
@@ -665,14 +793,14 @@ function LandingPageConfigForm({ settings, onSaved }) {
             <label>Small Uppercase Label</label>
             <input
               value={partnersSection.label}
-              onChange={(e) => setPartnersSection({ ...partnersSection, label: e.target.value })}
+              onChange={(e) => updateField('partnersSection', 'label', e.target.value)}
             />
           </div>
           <div className="field">
             <label>Section Heading</label>
             <input
               value={partnersSection.heading}
-              onChange={(e) => setPartnersSection({ ...partnersSection, heading: e.target.value })}
+              onChange={(e) => updateField('partnersSection', 'heading', e.target.value)}
             />
           </div>
           <div className="field">
@@ -680,7 +808,7 @@ function LandingPageConfigForm({ settings, onSaved }) {
             <input
               type="number"
               value={partnersSection.speed_seconds}
-              onChange={(e) => setPartnersSection({ ...partnersSection, speed_seconds: parseInt(e.target.value) || 35 })}
+              onChange={(e) => updateField('partnersSection', 'speed_seconds', parseInt(e.target.value) || 35)}
             />
           </div>
         </div>
@@ -698,7 +826,7 @@ function LandingPageConfigForm({ settings, onSaved }) {
               <input
                 type="checkbox"
                 checked={testimonialsSection.enabled}
-                onChange={(e) => setTestimonialsSection({ ...testimonialsSection, enabled: e.target.checked })}
+                onChange={(e) => updateField('testimonialsSection', 'enabled', e.target.checked)}
               />
               <span>Enable Testimonials Section</span>
             </label>
@@ -707,14 +835,14 @@ function LandingPageConfigForm({ settings, onSaved }) {
             <label>Small Uppercase Label</label>
             <input
               value={testimonialsSection.label}
-              onChange={(e) => setTestimonialsSection({ ...testimonialsSection, label: e.target.value })}
+              onChange={(e) => updateField('testimonialsSection', 'label', e.target.value)}
             />
           </div>
           <div className="field">
             <label>Section Heading</label>
             <input
               value={testimonialsSection.heading}
-              onChange={(e) => setTestimonialsSection({ ...testimonialsSection, heading: e.target.value })}
+              onChange={(e) => updateField('testimonialsSection', 'heading', e.target.value)}
             />
           </div>
           <div className="field">
@@ -723,7 +851,7 @@ function LandingPageConfigForm({ settings, onSaved }) {
               type="number"
               step="500"
               value={testimonialsSection.rotation_interval_ms}
-              onChange={(e) => setTestimonialsSection({ ...testimonialsSection, rotation_interval_ms: parseInt(e.target.value) || 6000 })}
+              onChange={(e) => updateField('testimonialsSection', 'rotation_interval_ms', parseInt(e.target.value) || 6000)}
             />
           </div>
           <div className="field full">
@@ -731,7 +859,7 @@ function LandingPageConfigForm({ settings, onSaved }) {
               <input
                 type="checkbox"
                 checked={testimonialsSection.allow_public_submission}
-                onChange={(e) => setTestimonialsSection({ ...testimonialsSection, allow_public_submission: e.target.checked })}
+                onChange={(e) => updateField('testimonialsSection', 'allow_public_submission', e.target.checked)}
               />
               <span>Allow Public Review Submission (All reviews require moderation)</span>
             </label>
