@@ -180,7 +180,7 @@ export default function PlatformDashboard() {
             sub="Breakdown of agency monetization agreements"
           />
 
-          <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginBottom: 16 }}>
+          <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
             {billingBreakdown.map((b) => (
               <div
                 key={b.billing_model}
@@ -203,9 +203,6 @@ export default function PlatformDashboard() {
               </div>
             ))}
           </div>
-          <p style={{ fontSize: 12.5, color: 'var(--muted)', margin: 0, lineHeight: 1.6, fontWeight: 500 }}>
-            Configured with isolated workspace encryption, custom seat overrides, and commission tracking on qualifying closed deals.
-          </p>
         </Card>
       </div>
 
