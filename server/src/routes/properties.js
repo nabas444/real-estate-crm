@@ -3,6 +3,7 @@ import { one, many, query } from '../db.js';
 import { authRequired, requireRole } from '../middleware/auth.js';
 import { asyncHandler, logActivity, buildUpdate } from '../util/helpers.js';
 import { requirePropertyQuota } from '../middleware/planLimits.js';
+import { matchAndNotifyPropertyAlerts } from '../services/propertyAlertMatcher.js';
 
 const router = Router();
 router.use(authRequired);
@@ -176,6 +177,14 @@ router.post(
     }
     const property = await one('SELECT * FROM properties WHERE id = $1', [created.id]);
     await logActivity(req.user.id, 'create', 'property', property.id, `${req.user.name} added property ${property.title}`, null, tenantId);
+
+    // If published, trigger property alert matching for subscribed clients
+    if (property.published) {
+      matchAndNotifyPropertyAlerts(property).catch((err) =>
+        console.error('Property alert matcher error on create:', err.message)
+      );
+    }
+
     res.status(201).json(property);
   })
 );
@@ -202,6 +211,14 @@ router.put(
     );
     if (!property) return res.status(404).json({ error: 'Property not found' });
     await logActivity(req.user.id, 'update', 'property', property.id, `${req.user.name} updated ${property.title}`, null, property.tenant_id);
+
+    // If published, trigger property alert matching for subscribed clients
+    if (property.published) {
+      matchAndNotifyPropertyAlerts(property).catch((err) =>
+        console.error('Property alert matcher error on update:', err.message)
+      );
+    }
+
     res.json(property);
   })
 );

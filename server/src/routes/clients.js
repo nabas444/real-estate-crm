@@ -175,4 +175,61 @@ router.delete(
   })
 );
 
+// ── AGENT-CLIENT MESSAGING ──────────────────────────────────────────────────
+// GET /api/clients/:id/messages
+router.get(
+  '/:id/messages',
+  asyncHandler(async (req, res) => {
+    const clientId = req.params.id;
+    let tenantScope = '';
+    const vals = [clientId];
+    if (req.tenantId) {
+      vals.push(req.tenantId);
+      tenantScope = 'AND cm.tenant_id = $2';
+    }
+    const messages = await many(
+      `SELECT cm.*, u.name AS agent_name, u.avatar_url AS agent_avatar
+       FROM client_messages cm
+       LEFT JOIN users u ON u.id = cm.agent_id
+       WHERE cm.client_id = $1 ${tenantScope}
+       ORDER BY cm.created_at ASC`,
+      vals
+    );
+    res.json(messages);
+  })
+);
+
+// POST /api/clients/:id/messages
+router.post(
+  '/:id/messages',
+  asyncHandler(async (req, res) => {
+    const clientId = req.params.id;
+    const { message } = req.body;
+    if (!message || message.trim().length === 0) {
+      return res.status(400).json({ error: 'Message is required' });
+    }
+
+    const client = await one('SELECT id, name, email, tenant_id FROM clients WHERE id = $1', [clientId]);
+    if (!client) return res.status(404).json({ error: 'Client not found' });
+
+    const created = await one(
+      `INSERT INTO client_messages (client_id, agent_id, tenant_id, sender_type, sender_name, message)
+       VALUES ($1, $2, $3, 'agent', $4, $5)
+       RETURNING *`,
+      [clientId, req.user.id, client.tenant_id || req.tenantId, req.user.name, message.trim()]
+    );
+
+    await logActivity({
+      userId: req.user.id,
+      action: 'message',
+      entityType: 'client',
+      entityId: clientId,
+      description: `${req.user.name} sent message to client ${client.name}`,
+      tenantId: client.tenant_id || req.tenantId
+    });
+
+    res.status(201).json(created);
+  })
+);
+
 export default router;

@@ -36,12 +36,14 @@ import projectRoutes from './routes/projects.js';
 import currencyRoutes from './routes/currency.js';
 import translationRoutes from './routes/translations.js';
 import healthRoutes from './routes/health.js';
+import portalRoutes from './routes/portal.js';
 import { requestIdMiddleware, httpLoggerMiddleware, logger } from './util/logger.js';
 import { runDataIntegrityMigration } from './scripts/migrate-data-integrity.js';
 import { runNotificationPreferencesMigration } from './scripts/migrate-notification-preferences.js';
 import { runStorageMigration } from './scripts/migrate-storage-provider.js';
 import { runAuthAndLifecycleMigration } from './scripts/migrate-auth-and-lifecycle.js';
 import { runObservabilityAndActorsMigration } from './scripts/migrate-observability-and-actors.js';
+import { runClientEngagementMigration } from './scripts/migrate-client-engagement.js';
 import { migrateTenantBranding } from './scripts/migrate-tenant-branding.js';
 
 
@@ -171,6 +173,7 @@ app.use('/api/platform', platformRoutes);
 app.use('/api/tenant', tenantRoutes);
 app.use('/api/currency', currencyRoutes);
 app.use('/api/translations', translationRoutes);
+app.use('/api/portal', portalRoutes);
 
 // 404 for unknown API routes
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
@@ -211,6 +214,7 @@ app.listen(config.port, async () => {
       await runStorageMigration();
       await runAuthAndLifecycleMigration();
       await runObservabilityAndActorsMigration();
+      await runClientEngagementMigration();
       await migrateTenantBranding();
       await runAccountTypesMigration();
       await runI18nCurrencyMigration();

@@ -1486,6 +1486,55 @@ ${urls.map((u) => `  <url>
   })
 );
 
+// ----------------------------------------------------------------------------
+// POST /api/public/alerts/subscribe — Public alert subscription
+// ----------------------------------------------------------------------------
+router.post(
+  '/alerts/subscribe',
+  asyncHandler(async (req, res) => {
+    const { email, name, tenant_id, criteria = {}, notify_frequency = 'instant', _hp } = req.body;
+
+    // Honeypot bot protection
+    if (_hp) {
+      return res.json({ ok: true, message: 'Subscribed to property alerts successfully!' });
+    }
+
+    if (!email || !email.includes('@')) {
+      return res.status(400).json({ error: 'Valid email address is required' });
+    }
+
+    const normalizedEmail = email.toLowerCase().trim();
+
+    let client = await one('SELECT id FROM clients WHERE lower(email) = $1 LIMIT 1', [normalizedEmail]);
+    if (!client) {
+      const defaultName = normalizedEmail.split('@')[0].replace(/[._-]/g, ' ');
+      client = await one(
+        'INSERT INTO clients (name, email, type, tenant_id) VALUES ($1, $2, $3, $4) RETURNING id',
+        [defaultName, normalizedEmail, criteria.listing_type === 'rent' ? 'tenant' : 'buyer', tenant_id || null]
+      );
+    }
+
+    const alert = await one(`
+      INSERT INTO saved_searches (client_id, tenant_id, email, name, criteria, notify_frequency, active)
+      VALUES ($1, $2, $3, COALESCE($4, 'Property Alert'), $5, $6, true)
+      RETURNING *
+    `, [
+      client?.id || null,
+      tenant_id || null,
+      normalizedEmail,
+      name,
+      JSON.stringify(criteria),
+      notify_frequency
+    ]);
+
+    res.status(201).json({
+      ok: true,
+      message: 'Subscribed to property alerts successfully!',
+      alert
+    });
+  })
+);
+
 export default router;
 
 

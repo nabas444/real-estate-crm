@@ -64,3 +64,37 @@ export const publicApi = {
   post: (path, body) => request('POST', `/public${path}`, body),
 };
 
+let clientPortalToken = localStorage.getItem('client_portal_token') || null;
+
+export function setPortalToken(token) {
+  clientPortalToken = token;
+  if (token) localStorage.setItem('client_portal_token', token);
+  else localStorage.removeItem('client_portal_token');
+}
+
+export function getPortalToken() {
+  return clientPortalToken;
+}
+
+async function portalRequest(method, path, body) {
+  const headers = {};
+  if (clientPortalToken) headers.Authorization = `Bearer ${clientPortalToken}`;
+  let payload;
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+    payload = JSON.stringify(body);
+  }
+  const res = await fetch(`${API_BASE}/api/portal${path}`, { method, headers, body: payload });
+  const text = await res.text();
+  const data = text ? JSON.parse(text) : null;
+  if (!res.ok) throw new Error((data && data.error) || `Request failed (${res.status})`);
+  return data;
+}
+
+export const portalApi = {
+  get: (path) => portalRequest('GET', path),
+  post: (path, body) => portalRequest('POST', path, body),
+  del: (path) => portalRequest('DELETE', path),
+};
+
+

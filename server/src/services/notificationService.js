@@ -352,6 +352,65 @@ export async function sendAgencyApprovedEmail({ to, agencyName }) {
   });
 }
 
+/**
+ * Send Magic Link Email for Client Portal Access
+ */
+export async function sendMagicLinkEmail({ to, clientName, verifyUrl, orgName }) {
+  const brandName = orgName || 'NATSTONE HOMES';
+  const bodyHtml = `
+    <p>Hello ${clientName || 'Valued Client'},</p>
+    <p>You requested access to your secure client portal with <strong>${brandName}</strong>.</p>
+    <p>Click the button below to sign in instantly without needing a password:</p>
+  `;
+
+  const html = renderEmailTemplate({
+    title: 'Sign In to Your Client Portal',
+    bodyHtml,
+    actionUrl: verifyUrl,
+    actionText: 'Open Client Portal',
+    orgName: brandName
+  });
+
+  return sendEmail({
+    to,
+    subject: `🔑 Sign in to your Client Portal — ${brandName}`,
+    html,
+    text: `Access your client portal by opening this link: ${verifyUrl}`
+  });
+}
+
+/**
+ * Send Property Alert Email for Matched Saved Searches
+ */
+export async function sendPropertyAlertEmail({ to, searchName, propertyTitle, propertyPrice, currency = 'ETB', propertyLocation, propertyUrl, orgName }) {
+  const brandName = orgName || 'NATSTONE HOMES';
+  const formattedPrice = Number(propertyPrice).toLocaleString();
+  const bodyHtml = `
+    <p>Great news! A new listing matching your saved alert <strong>"${searchName}"</strong> has just been published:</p>
+    <div style="background-color: #f1f5f9; padding: 18px; border-radius: 8px; margin: 20px 0; border: 1px solid #e2e8f0;">
+      <h3 style="margin: 0 0 8px; color: #0f172a; font-size: 17px;">${propertyTitle}</h3>
+      <p style="margin: 0 0 6px; font-weight: 700; color: #0284c7; font-size: 16px;">${currency} ${formattedPrice}</p>
+      <p style="margin: 0; color: #64748b; font-size: 13px;">📍 ${propertyLocation}</p>
+    </div>
+    <p>Click below to view full photos, floor plans, and schedule a private viewing:</p>
+  `;
+
+  const html = renderEmailTemplate({
+    title: 'New Property Alert Match',
+    bodyHtml,
+    actionUrl: propertyUrl,
+    actionText: 'View Property Details',
+    orgName: brandName
+  });
+
+  return sendEmail({
+    to,
+    subject: `🏡 New Listing Match: ${propertyTitle} — ${brandName}`,
+    html,
+    text: `New listing matching your search "${searchName}": ${propertyTitle} (${currency} ${formattedPrice}). View it here: ${propertyUrl}`
+  });
+}
+
 export const notificationService = {
   isChannelEnabled,
   sendEmail,
@@ -360,7 +419,10 @@ export const notificationService = {
   sendStaffWelcomeEmail,
   sendClientInquiryConfirmation,
   sendAgencyApplicationReceivedEmail,
-  sendAgencyApprovedEmail
+  sendAgencyApprovedEmail,
+  sendMagicLinkEmail,
+  sendPropertyAlertEmail
 };
 
 export default notificationService;
+

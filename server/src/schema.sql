@@ -475,4 +475,65 @@ CREATE INDEX idx_sub_events_tenant ON subscription_events(tenant_id);
 CREATE INDEX idx_sub_events_type ON subscription_events(event_type);
 CREATE INDEX idx_sub_events_created ON subscription_events(created_at);
 
+-- ----------------------------------------------------------------------------
+--  CLIENT ENGAGEMENT (Portal, Favorites, Saved Searches, Messaging)
+-- ----------------------------------------------------------------------------
+CREATE TABLE client_portal_tokens (
+  id          SERIAL PRIMARY KEY,
+  client_id   INTEGER REFERENCES clients(id) ON DELETE CASCADE,
+  email       TEXT NOT NULL,
+  token_hash  TEXT NOT NULL UNIQUE,
+  tenant_id   INTEGER REFERENCES organizations(id) ON DELETE CASCADE,
+  expires_at  TIMESTAMPTZ NOT NULL,
+  used_at     TIMESTAMPTZ,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX idx_cpt_token_hash ON client_portal_tokens(token_hash);
+CREATE INDEX idx_cpt_client_id ON client_portal_tokens(client_id);
+CREATE INDEX idx_cpt_email ON client_portal_tokens(lower(email));
+
+CREATE TABLE client_favorites (
+  id          SERIAL PRIMARY KEY,
+  client_id   INTEGER REFERENCES clients(id) ON DELETE CASCADE,
+  property_id INTEGER REFERENCES properties(id) ON DELETE CASCADE,
+  tenant_id   INTEGER REFERENCES organizations(id) ON DELETE CASCADE,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE(client_id, property_id)
+);
+CREATE INDEX idx_cf_client ON client_favorites(client_id);
+CREATE INDEX idx_cf_property ON client_favorites(property_id);
+
+CREATE TABLE saved_searches (
+  id               SERIAL PRIMARY KEY,
+  client_id        INTEGER REFERENCES clients(id) ON DELETE SET NULL,
+  tenant_id        INTEGER REFERENCES organizations(id) ON DELETE CASCADE,
+  email            TEXT NOT NULL,
+  name             TEXT NOT NULL DEFAULT 'Property Alert',
+  criteria         JSONB NOT NULL DEFAULT '{}',
+  notify_frequency TEXT NOT NULL DEFAULT 'instant',
+  active           BOOLEAN NOT NULL DEFAULT true,
+  last_notified_at TIMESTAMPTZ,
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX idx_saved_searches_email ON saved_searches(lower(email));
+CREATE INDEX idx_saved_searches_tenant ON saved_searches(tenant_id);
+CREATE INDEX idx_saved_searches_active ON saved_searches(active);
+
+CREATE TABLE client_messages (
+  id          SERIAL PRIMARY KEY,
+  client_id   INTEGER REFERENCES clients(id) ON DELETE CASCADE,
+  agent_id    INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  tenant_id   INTEGER REFERENCES organizations(id) ON DELETE CASCADE,
+  sender_type TEXT NOT NULL CHECK (sender_type IN ('client', 'agent')),
+  sender_name TEXT NOT NULL,
+  message     TEXT NOT NULL,
+  read_at     TIMESTAMPTZ,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX idx_cm_client ON client_messages(client_id);
+CREATE INDEX idx_cm_agent ON client_messages(agent_id);
+CREATE INDEX idx_cm_created ON client_messages(created_at);
+
+
 

@@ -31,6 +31,7 @@ import Documents from './pages/Documents.jsx';
 import Compare from './pages/Compare.jsx';
 import Activities from './pages/Activities.jsx';
 import Portal from './pages/Portal.jsx';
+import ClientPortal from './pages/ClientPortal.jsx';
 
 // Multi-Tenant SaaS Pages
 import PlatformDashboard from './pages/admin/PlatformDashboard.jsx';
@@ -70,6 +71,9 @@ export default function App() {
       {/* Public Landing & Marketing Portal — default entry point */}
       <Route path="/" element={<Portal />} />
       <Route path="/portal" element={<Portal />} />
+      <Route path="/client-portal" element={<ClientPortal />} />
+      <Route path="/portal/verify" element={<ClientPortal />} />
+      <Route path="/client-portal/verify" element={<ClientPortal />} />
       <Route path="/agencies" element={<AgencyDirectory />} />
       <Route path="/agency/:slug" element={<AgencyPublicPage />} />
 
