@@ -26,6 +26,17 @@ const config = {
   emailFrom: process.env.EMAIL_FROM_ADDRESS || 'NATSTONE HOMES <onboarding@resend.dev>',
   smsApiKey: process.env.SMS_PROVIDER_API_KEY || null,
   smsFrom: process.env.SMS_FROM_NUMBER || null,
+  storageProvider: process.env.STORAGE_PROVIDER || (process.env.S3_BUCKET ? 's3' : 'local'),
+  s3: {
+    bucket: process.env.S3_BUCKET || null,
+    region: process.env.S3_REGION || 'us-east-1',
+    endpoint: process.env.S3_ENDPOINT || null,
+    accessKeyId: process.env.S3_ACCESS_KEY_ID || null,
+    secretAccessKey: process.env.S3_SECRET_ACCESS_KEY || null,
+    forcePathStyle: process.env.S3_FORCE_PATH_STYLE === 'true',
+    publicUrlBase: process.env.S3_PUBLIC_URL_BASE || null,
+  },
+  signedUrlExpiresSeconds: parseInt(process.env.SIGNED_URL_EXPIRES_SECONDS || '3600', 10),
   db: useDatabaseUrl
     ? {
         connectionString: process.env.DATABASE_URL,

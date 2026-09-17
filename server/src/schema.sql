@@ -273,23 +273,29 @@ CREATE TRIGGER trg_payments_updated BEFORE UPDATE ON payments
 --  category:    'photo' | 'video' | 'floorplan' | 'document' | 'avatar'
 -- ----------------------------------------------------------------------------
 CREATE TABLE files (
-  id            SERIAL PRIMARY KEY,
-  original_name TEXT NOT NULL,
-  stored_name   TEXT NOT NULL,
-  url           TEXT NOT NULL,
-  mime_type     TEXT,
-  size          BIGINT,
-  entity_type   TEXT NOT NULL,
-  entity_id     INTEGER NOT NULL,
-  category      TEXT NOT NULL DEFAULT 'document',
-  doc_type      TEXT,
-  expiry_date   DATE,
-  notes         TEXT,
-  sort_order    INTEGER DEFAULT 0,
-  uploaded_by   INTEGER REFERENCES users(id) ON DELETE SET NULL,
-  created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+  id               SERIAL PRIMARY KEY,
+  tenant_id        INTEGER REFERENCES organizations(id) ON DELETE CASCADE,
+  original_name    TEXT NOT NULL,
+  stored_name      TEXT NOT NULL,
+  url              TEXT NOT NULL,
+  mime_type        TEXT,
+  size             BIGINT,
+  entity_type      TEXT NOT NULL,
+  entity_id        INTEGER NOT NULL,
+  category         TEXT NOT NULL DEFAULT 'document',
+  doc_type         TEXT,
+  expiry_date      DATE,
+  notes            TEXT,
+  sort_order       INTEGER DEFAULT 0,
+  storage_provider TEXT NOT NULL DEFAULT 'local',
+  storage_key      TEXT,
+  is_private       BOOLEAN NOT NULL DEFAULT false,
+  uploaded_by      INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX idx_files_entity ON files(entity_type, entity_id);
+CREATE INDEX idx_files_tenant ON files(tenant_id);
+CREATE INDEX idx_files_storage ON files(storage_provider, storage_key);
 
 -- ----------------------------------------------------------------------------
 --  FAVORITES / SHORTLISTS

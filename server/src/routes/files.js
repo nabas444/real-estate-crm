@@ -3,8 +3,13 @@ import fs from 'fs';
 import path from 'path';
 import { one, many, query } from '../db.js';
 import { authRequired } from '../middleware/auth.js';
-import { upload, fileUrl, UPLOAD_DIR } from '../middleware/upload.js';
+import { upload, UPLOAD_DIR } from '../middleware/upload.js';
 import { asyncHandler, logActivity } from '../util/helpers.js';
+import {
+  uploadFile,
+  getSignedViewUrl,
+  deleteStoredFile
+} from '../services/storageService.js';
 
 const router = Router();
 router.use(authRequired);
@@ -30,9 +35,6 @@ router.post(
     // Strict tenant validation for site_config
     if (entity_type === 'site_config') {
       if (!req.isSuperAdmin && String(entity_id) !== String(tenantId)) {
-        for (const f of req.files) {
-          fs.promises.unlink(path.join(UPLOAD_DIR, f.filename)).catch(() => {});
-        }
         return res.status(403).json({ error: 'Cannot upload configuration assets for another tenant' });
       }
     }
@@ -53,9 +55,6 @@ router.post(
         const maxBytes = Number(storageInfo.max_storage_gb) * 1024 * 1024 * 1024;
         const currentBytes = Number(storageInfo.current_bytes || 0);
         if (currentBytes + newFilesSize > maxBytes) {
-          for (const f of req.files) {
-            fs.promises.unlink(path.join(UPLOAD_DIR, f.filename)).catch(() => {});
-          }
           return res.status(403).json({
             error: `Storage quota exceeded (${storageInfo.max_storage_gb} GB limit). Please upgrade your subscription plan to upload more assets.`
           });
@@ -63,19 +62,31 @@ router.post(
       }
     }
 
+    const isPrivate = category === 'document' || ['client', 'deal'].includes(entity_type);
     const created = [];
+
     for (const [i, f] of req.files.entries()) {
+      const uploaded = await uploadFile({
+        buffer: f.buffer,
+        originalname: f.originalname,
+        mimetype: f.mimetype,
+        entityType: entity_type,
+        entityId: entity_id,
+        tenantId,
+        isPrivate
+      });
+
       const row = await one(
         `INSERT INTO files
-          (original_name, stored_name, url, mime_type, size, entity_type, entity_id, category, doc_type, expiry_date, notes, sort_order, uploaded_by, tenant_id)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+          (original_name, stored_name, url, mime_type, size, entity_type, entity_id, category, doc_type, expiry_date, notes, sort_order, uploaded_by, tenant_id, storage_provider, storage_key, is_private)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
          RETURNING *`,
         [
           f.originalname,
-          f.filename,
-          fileUrl(f.filename),
-          f.mimetype,
-          f.size,
+          uploaded.storedName,
+          uploaded.url,
+          uploaded.mimetype,
+          uploaded.size,
           entity_type,
           entity_id,
           category,
@@ -84,9 +95,20 @@ router.post(
           notes || null,
           i,
           req.user.id,
-          tenantId
+          tenantId,
+          uploaded.storageProvider,
+          uploaded.storageKey,
+          uploaded.isPrivate
         ]
       );
+
+      // If private, update canonical URL to secure authenticated/signed gateway
+      if (uploaded.isPrivate) {
+        const canonicalUrl = `/api/files/${row.id}/view`;
+        await query('UPDATE files SET url = $1 WHERE id = $2', [canonicalUrl, row.id]);
+        row.url = canonicalUrl;
+      }
+
       created.push(row);
     }
 
@@ -190,7 +212,78 @@ router.put(
   })
 );
 
-// DELETE /api/files/:id — remove record and unlink from disk
+// GET /api/files/:id/view — secure authenticated/signed inline file viewer
+router.get(
+  '/:id/view',
+  asyncHandler(async (req, res) => {
+    const file = await one('SELECT * FROM files WHERE id = $1', [req.params.id]);
+    if (!file) return res.status(404).json({ error: 'File not found' });
+
+    // Multi-tenant authorization check
+    if (file.tenant_id && !req.isSuperAdmin && file.tenant_id !== req.tenantId) {
+      return res.status(403).json({ error: 'Forbidden: You do not have access to this document' });
+    }
+
+    if (file.storage_provider === 's3') {
+      const signedUrl = await getSignedViewUrl(file, 300, req.user.id);
+      return res.redirect(signedUrl);
+    }
+
+    const filePath = path.join(UPLOAD_DIR, file.stored_name);
+    if (!fs.existsSync(filePath)) {
+      return res.status(404).json({ error: 'File not found on storage disk' });
+    }
+
+    res.setHeader('Content-Type', file.mime_type || 'application/octet-stream');
+    res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(file.original_name)}"`);
+    res.sendFile(path.resolve(filePath));
+  })
+);
+
+// GET /api/files/:id/download — secure authenticated file download
+router.get(
+  '/:id/download',
+  asyncHandler(async (req, res) => {
+    const file = await one('SELECT * FROM files WHERE id = $1', [req.params.id]);
+    if (!file) return res.status(404).json({ error: 'File not found' });
+
+    // Multi-tenant authorization check
+    if (file.tenant_id && !req.isSuperAdmin && file.tenant_id !== req.tenantId) {
+      return res.status(403).json({ error: 'Forbidden: You do not have access to this document' });
+    }
+
+    if (file.storage_provider === 's3') {
+      const signedUrl = await getSignedViewUrl(file, 300, req.user.id);
+      return res.redirect(signedUrl);
+    }
+
+    const filePath = path.join(UPLOAD_DIR, file.stored_name);
+    if (!fs.existsSync(filePath)) {
+      return res.status(404).json({ error: 'File not found on storage disk' });
+    }
+
+    res.download(path.resolve(filePath), file.original_name);
+  })
+);
+
+// GET /api/files/:id/signed-url — get short-lived signed URL for client access
+router.get(
+  '/:id/signed-url',
+  asyncHandler(async (req, res) => {
+    const file = await one('SELECT * FROM files WHERE id = $1', [req.params.id]);
+    if (!file) return res.status(404).json({ error: 'File not found' });
+
+    // Multi-tenant authorization check
+    if (file.tenant_id && !req.isSuperAdmin && file.tenant_id !== req.tenantId) {
+      return res.status(403).json({ error: 'Forbidden: You do not have access to this document' });
+    }
+
+    const signedUrl = await getSignedViewUrl(file, 3600, req.user.id);
+    res.json({ ok: true, url: signedUrl, expires_in: 3600 });
+  })
+);
+
+// DELETE /api/files/:id — remove record and delete from storage
 router.delete(
   '/:id',
   asyncHandler(async (req, res) => {
@@ -204,8 +297,7 @@ router.delete(
     if (!file) return res.status(404).json({ error: 'File not found' });
 
     await query('DELETE FROM files WHERE id = $1', [req.params.id]);
-    // Best-effort disk cleanup — ignore if already gone.
-    fs.promises.unlink(path.join(UPLOAD_DIR, file.stored_name)).catch(() => {});
+    await deleteStoredFile(file);
     res.json({ ok: true });
   })
 );
@@ -216,11 +308,19 @@ router.post(
   upload.single('file'),
   asyncHandler(async (req, res) => {
     if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
-    const url = fileUrl(req.file.filename);
+    const uploaded = await uploadFile({
+      buffer: req.file.buffer,
+      originalname: req.file.originalname,
+      mimetype: req.file.mimetype,
+      entityType: 'user',
+      entityId: req.user.id,
+      tenantId: req.user.tenant_id,
+      isPrivate: false
+    });
     const user = await one(
       `UPDATE users SET avatar_url = $1 WHERE id = $2
        RETURNING id, name, email, role, title, phone, avatar_url, active`,
-      [url, req.user.id]
+      [uploaded.url, req.user.id]
     );
     res.json(user);
   })

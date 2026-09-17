@@ -36,6 +36,7 @@ import currencyRoutes from './routes/currency.js';
 import translationRoutes from './routes/translations.js';
 import { runDataIntegrityMigration } from './scripts/migrate-data-integrity.js';
 import { runNotificationPreferencesMigration } from './scripts/migrate-notification-preferences.js';
+import { runStorageMigration } from './scripts/migrate-storage-provider.js';
 import { migrateTenantBranding } from './scripts/migrate-tenant-branding.js';
 
 
@@ -178,6 +179,7 @@ app.listen(config.port, async () => {
     await withAdvisoryLock(849201948, async () => {
       await runDataIntegrityMigration();
       await runNotificationPreferencesMigration();
+      await runStorageMigration();
       await migrateTenantBranding();
       await runAccountTypesMigration();
       await runI18nCurrencyMigration();
