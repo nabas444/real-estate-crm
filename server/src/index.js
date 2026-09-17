@@ -35,10 +35,13 @@ import tenantRoutes from './routes/tenants.js';
 import projectRoutes from './routes/projects.js';
 import currencyRoutes from './routes/currency.js';
 import translationRoutes from './routes/translations.js';
+import healthRoutes from './routes/health.js';
+import { requestIdMiddleware, httpLoggerMiddleware, logger } from './util/logger.js';
 import { runDataIntegrityMigration } from './scripts/migrate-data-integrity.js';
 import { runNotificationPreferencesMigration } from './scripts/migrate-notification-preferences.js';
 import { runStorageMigration } from './scripts/migrate-storage-provider.js';
 import { runAuthAndLifecycleMigration } from './scripts/migrate-auth-and-lifecycle.js';
+import { runObservabilityAndActorsMigration } from './scripts/migrate-observability-and-actors.js';
 import { migrateTenantBranding } from './scripts/migrate-tenant-branding.js';
 
 
@@ -48,6 +51,9 @@ import { runIsolationTests } from './scripts/test-multi-tenant-isolation.js';
 import { exchangeRateService } from './services/exchangeRateService.js';
 
 const app = express();
+
+// Request ID tracking for end-to-end observability
+app.use(requestIdMiddleware);
 
 // Security headers
 app.use(
@@ -98,7 +104,7 @@ app.use(
   })
 );
 app.use(express.json({ limit: '5mb' }));
-app.use(morgan('dev'));
+app.use(httpLoggerMiddleware);
 
 // Serve uploaded files
 app.use('/uploads', express.static(UPLOAD_DIR));
@@ -112,15 +118,8 @@ app.use('/api/public', (req, res, next) => {
 });
 app.use('/api/public', publicRoutes);
 
-// Health check: simple, safe DB connectivity check (Super Admin only to prevent DoS & info disclosure)
-app.get('/api/health', authRequired, requireSuperAdmin, async (req, res) => {
-  try {
-    await pool.query('SELECT 1');
-    res.json({ ok: true, status: 'healthy', timestamp: new Date().toISOString() });
-  } catch (err) {
-    res.status(500).json({ ok: false, status: 'unhealthy', error: err.message });
-  }
-});
+// Health check: public uptime probe & Super Admin diagnostics
+app.use('/api/health', healthRoutes);
 
 // Automated Multi-Tenant SaaS Test Suite Endpoint (Super Admin only)
 app.get('/api/test-saas', authRequired, requireSuperAdmin, async (req, res) => {
@@ -176,16 +175,29 @@ app.use('/api/translations', translationRoutes);
 // 404 for unknown API routes
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
 
-// Central error handler
+// Central error handler with structured trace logging
 app.use((err, req, res, next) => {
+  const reqId = req.id || 'unknown';
   if (err instanceof multer.MulterError) {
     const msg = err.code === 'LIMIT_FILE_SIZE'
       ? `File too large (max ${config.maxUploadMb} MB)`
       : err.message;
-    return res.status(400).json({ error: msg });
+    return res.status(400).json({ error: msg, requestId: reqId });
   }
-  console.error(err);
-  res.status(err.status || 500).json({ error: err.message || 'Server error' });
+
+  logger.error(err.message || 'Server error', {
+    reqId,
+    method: req.method,
+    url: req.originalUrl || req.url,
+    tenantId: req.tenantId || req.user?.tenant_id || null,
+    userId: req.user?.id || null,
+    stack: err.stack
+  });
+
+  res.status(err.status || 500).json({
+    error: err.message || 'Server error',
+    requestId: reqId
+  });
 });
 
 app.listen(config.port, async () => {
@@ -198,6 +210,7 @@ app.listen(config.port, async () => {
       await runNotificationPreferencesMigration();
       await runStorageMigration();
       await runAuthAndLifecycleMigration();
+      await runObservabilityAndActorsMigration();
       await migrateTenantBranding();
       await runAccountTypesMigration();
       await runI18nCurrencyMigration();

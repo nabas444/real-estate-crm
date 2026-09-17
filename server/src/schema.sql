@@ -52,6 +52,7 @@ CREATE TABLE users (
   locked_until  TIMESTAMPTZ,
   password_reset_token TEXT,
   password_reset_expires_at TIMESTAMPTZ,
+  last_login_at TIMESTAMPTZ,
   active        BOOLEAN     NOT NULL DEFAULT true,
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()

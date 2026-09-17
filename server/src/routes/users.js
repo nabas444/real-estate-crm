@@ -4,11 +4,12 @@ import { one, many, query } from '../db.js';
 import { authRequired, requireRole } from '../middleware/auth.js';
 import { asyncHandler, logActivity, buildUpdate } from '../util/helpers.js';
 import notificationService from '../services/notificationService.js';
+import { requireUserQuota, getTenantQuotas } from '../middleware/planLimits.js';
 
 const router = Router();
 router.use(authRequired);
 
-// GET /api/users — list all (used for assignment dropdowns too)
+// GET /api/users — list all users in tenant (or platform-wide for super admin)
 router.get(
   '/',
   asyncHandler(async (req, res) => {
@@ -22,8 +23,8 @@ router.get(
       where = 'WHERE u.tenant_id = $1';
     }
     const rows = await many(
-      `SELECT u.id, u.name, u.email, u.phone, u.role, u.title, u.avatar_url, u.commission_rate, u.active, u.created_at,
-              u.tenant_id, o.name AS organization_name
+      `SELECT u.id, u.name, u.email, u.phone, u.role, u.title, u.avatar_url, u.commission_rate,
+              u.active, u.last_login_at, u.created_at, u.tenant_id, o.name AS organization_name
        FROM users u
        LEFT JOIN organizations o ON o.id = u.tenant_id
        ${where} ORDER BY u.name`,
@@ -45,8 +46,8 @@ router.get(
       conds.push(`u.tenant_id = $${vals.length}`);
     }
     const user = await one(
-      `SELECT u.id, u.name, u.email, u.phone, u.role, u.title, u.avatar_url, u.commission_rate, u.active, u.created_at,
-              u.tenant_id, o.name AS organization_name
+      `SELECT u.id, u.name, u.email, u.phone, u.role, u.title, u.avatar_url, u.commission_rate,
+              u.active, u.last_login_at, u.created_at, u.tenant_id, o.name AS organization_name
        FROM users u
        LEFT JOIN organizations o ON o.id = u.tenant_id
        WHERE ${conds.join(' AND ')}`,
@@ -69,10 +70,11 @@ router.get(
   })
 );
 
-// POST /api/users — create (admin only)
+// POST /api/users — create user (admin only, enforces plan seat quota)
 router.post(
   '/',
   requireRole('admin'),
+  requireUserQuota,
   asyncHandler(async (req, res) => {
     const { name, email, password, phone, role, title, avatar_url, commission_rate, team_id, custom_role_id, permissions = [] } = req.body;
     if (!name || !email || !password)
@@ -81,23 +83,6 @@ router.post(
     const tenantId = req.tenantId || req.body.tenant_id;
     if (!tenantId && !req.isSuperAdmin) {
       return res.status(400).json({ error: 'Tenant organization required' });
-    }
-
-    if (tenantId) {
-      const org = await one(`
-        SELECT o.max_users, p.max_users AS plan_max_users,
-               (SELECT COUNT(*)::int FROM users WHERE tenant_id = o.id AND active = true) AS current_users
-        FROM organizations o
-        LEFT JOIN tenant_subscriptions ts ON ts.tenant_id = o.id AND ts.status IN ('active', 'trial')
-        LEFT JOIN plans p ON p.id = ts.plan_id
-        WHERE o.id = $1
-      `, [tenantId]);
-      const maxLimit = org?.max_users || org?.plan_max_users || 5;
-      if (org && org.current_users >= maxLimit) {
-        return res.status(403).json({
-          error: `User seat limit reached (${maxLimit} seats). Please upgrade your subscription plan.`
-        });
-      }
     }
 
     const exists = await one('SELECT 1 FROM users WHERE lower(email) = lower($1)', [email]);
@@ -110,6 +95,7 @@ router.post(
        RETURNING id, name, email, phone, role, title, avatar_url, commission_rate, tenant_id, active, created_at`,
       [name, email, hash, phone, role, title, avatar_url, commission_rate, tenantId, team_id || null, custom_role_id || null, permissions]
     );
+
     await logActivity({
       userId: req.user.id,
       action: 'create',
@@ -133,7 +119,71 @@ router.post(
   })
 );
 
-// PUT /api/users/:id — update (admin only)
+// PATCH /api/users/:id/status — toggle active status with session invalidation
+router.patch(
+  '/:id/status',
+  requireRole('admin'),
+  asyncHandler(async (req, res) => {
+    const { id } = req.params;
+    const { active } = req.body;
+
+    if (typeof active !== 'boolean') {
+      return res.status(400).json({ error: 'Field "active" must be a boolean (true or false)' });
+    }
+
+    if (Number(id) === req.user.id) {
+      return res.status(400).json({ error: 'You cannot change your own activation status' });
+    }
+
+    let tenantScope = '';
+    const vals = [active, id];
+    if (req.tenantId) {
+      vals.push(req.tenantId);
+      tenantScope = `AND tenant_id = $3`;
+    }
+
+    // If reactivating, verify plan seat quota isn't exceeded
+    if (active && req.tenantId) {
+      const quota = await getTenantQuotas(req.tenantId);
+      if (quota && quota.users.isLimitReached) {
+        return res.status(403).json({
+          error: `Cannot activate user: seat limit reached (${quota.users.limit} seats). Upgrade your subscription plan.`,
+          code: 'PLAN_LIMIT_EXCEEDED'
+        });
+      }
+    }
+
+    // Incrementing token_version immediately invalidates all active sessions for this user
+    const updated = await one(
+      `UPDATE users
+       SET active = $1, token_version = token_version + 1, updated_at = NOW()
+       WHERE id = $2 ${tenantScope}
+       RETURNING id, name, email, role, active, token_version, tenant_id`,
+      vals
+    );
+
+    if (!updated) {
+      return res.status(404).json({ error: 'User not found' });
+    }
+
+    await logActivity({
+      userId: req.user.id,
+      action: 'status_change',
+      entityType: 'user',
+      entityId: updated.id,
+      description: `${req.user.name} ${active ? 'reactivated' : 'suspended'} user account: ${updated.name}`,
+      tenantId: updated.tenant_id
+    });
+
+    res.json({
+      ok: true,
+      message: `User account ${active ? 'reactivated' : 'suspended'} successfully`,
+      user: updated
+    });
+  })
+);
+
+// PUT /api/users/:id — update user (admin only)
 router.put(
   '/:id',
   requireRole('admin'),
@@ -147,9 +197,12 @@ router.put(
       tenantScope = `AND tenant_id = ${req.tenantId}`;
     }
 
+    // If active is being modified to false, invalidate token_version
+    const tokenVersionClause = req.body.active === false ? ', token_version = token_version + 1' : '';
+
     if (req.body.password) {
       const hash = await bcrypt.hash(req.body.password, 10);
-      const extra = clause ? `${clause}, password_hash = $${nextIndex}` : `password_hash = $${nextIndex}`;
+      const extra = clause ? `${clause}, password_hash = $${nextIndex}${tokenVersionClause}` : `password_hash = $${nextIndex}${tokenVersionClause}`;
       values.push(hash, id);
       const user = await one(
         `UPDATE users SET ${extra} WHERE id = $${nextIndex + 1} ${tenantScope}
@@ -163,7 +216,7 @@ router.put(
     if (!clause) return res.status(400).json({ error: 'No fields to update' });
     values.push(id);
     const user = await one(
-      `UPDATE users SET ${clause} WHERE id = $${nextIndex} ${tenantScope}
+      `UPDATE users SET ${clause}${tokenVersionClause} WHERE id = $${nextIndex} ${tenantScope}
        RETURNING id, name, email, phone, role, title, avatar_url, commission_rate, tenant_id, active`,
       values
     );
@@ -173,7 +226,7 @@ router.put(
   })
 );
 
-// DELETE /api/users/:id — deactivate (admin only)
+// DELETE /api/users/:id — deactivate user with immediate session revocation (admin only)
 router.delete(
   '/:id',
   requireRole('admin'),
@@ -184,10 +237,15 @@ router.delete(
     if (req.tenantId) {
       tenantScope = `AND tenant_id = ${req.tenantId}`;
     }
-    const deactivated = await one(`UPDATE users SET active = false WHERE id = $1 ${tenantScope} RETURNING id, name, tenant_id`, [id]);
+    const deactivated = await one(
+      `UPDATE users SET active = false, token_version = token_version + 1, updated_at = NOW()
+       WHERE id = $1 ${tenantScope}
+       RETURNING id, name, tenant_id`,
+      [id]
+    );
     if (!deactivated) return res.status(404).json({ error: 'User not found' });
     await logActivity(req.user.id, 'delete', 'user', id, `${req.user.name} deactivated user ${deactivated.name}`, null, deactivated.tenant_id);
-    res.json({ ok: true });
+    res.json({ ok: true, message: 'User account deactivated and active sessions revoked' });
   })
 );
 

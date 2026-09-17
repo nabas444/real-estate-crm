@@ -63,10 +63,12 @@ router.post(
       return res.status(401).json({ error: 'Invalid credentials' });
     }
 
-    // Reset failed login counter on success
-    if (user.failed_login_attempts > 0 || user.locked_until) {
-      await query(`UPDATE users SET failed_login_attempts = 0, locked_until = null WHERE id = $1`, [user.id]);
-    }
+    // Reset failed login counter and update last_login_at on success
+    await query(
+      `UPDATE users SET failed_login_attempts = 0, locked_until = null, last_login_at = NOW() WHERE id = $1`,
+      [user.id]
+    );
+    user.last_login_at = new Date().toISOString();
 
     const token = signToken(user);
     delete user.password_hash;

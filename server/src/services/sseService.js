@@ -128,6 +128,31 @@ export function sendToTenant(tenantId, event, data) {
 }
 
 /**
+ * Broadcast real-time SSE event to all connected users.
+ */
+export function broadcastAll(event, data) {
+  const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  let sentCount = 0;
+
+  for (const [userId, clients] of userClients.entries()) {
+    for (const client of Array.from(clients)) {
+      try {
+        client.res.write(payload);
+        sentCount++;
+      } catch (err) {
+        clearInterval(client.pingInterval);
+        clients.delete(client);
+      }
+    }
+    if (clients.size === 0) {
+      userClients.delete(userId);
+    }
+  }
+
+  return sentCount;
+}
+
+/**
  * Total active connections metrics
  */
 export function getMetrics() {
@@ -140,3 +165,19 @@ export function getMetrics() {
     totalConnections
   };
 }
+
+/**
+ * Get total count of active SSE client connections.
+ */
+export function getClientCount() {
+  return getMetrics().totalConnections;
+}
+
+export default {
+  registerClient,
+  sendToUser,
+  sendToTenant,
+  broadcastAll,
+  getClientCount,
+  getMetrics
+};

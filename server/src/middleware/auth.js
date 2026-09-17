@@ -99,7 +99,7 @@ export async function authRequired(req, res, next) {
     const user = await one(`
       SELECT 
         u.id, u.name, u.email, u.role, u.title, u.phone, u.avatar_url, u.active,
-        u.token_version, u.locked_until,
+        u.token_version, u.locked_until, u.last_login_at,
         u.tenant_id, u.team_id, u.custom_role_id, u.permissions as direct_permissions,
         o.name as organization_name, o.slug as organization_slug, o.status as organization_status,
         o.billing_model, o.logo_url as organization_logo, o.account_type as organization_account_type,

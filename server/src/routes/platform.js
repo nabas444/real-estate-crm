@@ -107,17 +107,137 @@ router.get(
       LIMIT 6
     `);
 
+    // Per-actor-type breakdowns (roles, active vs dormant)
+    const actorRoles = await many(`
+      SELECT 
+        role,
+        COUNT(*)::int AS total,
+        COUNT(*) FILTER (WHERE active = true)::int AS active,
+        COUNT(*) FILTER (WHERE active = false)::int AS inactive,
+        COUNT(*) FILTER (WHERE last_login_at IS NULL OR last_login_at < NOW() - INTERVAL '30 days')::int AS dormant
+      FROM users
+      WHERE role != 'super_admin'
+      GROUP BY role
+      ORDER BY total DESC
+    `);
+
+    const dormantUsers = await one(`
+      SELECT COUNT(*)::int AS total_dormant
+      FROM users
+      WHERE role != 'super_admin'
+        AND (last_login_at IS NULL OR last_login_at < NOW() - INTERVAL '30 days')
+    `);
+
+    // Lifecycle breakdown of tenant organizations
+    const lifecycleBreakdown = await many(`
+      SELECT 
+        status,
+        COUNT(*)::int AS count
+      FROM organizations
+      GROUP BY status
+      ORDER BY count DESC
+    `);
+
+    // Organization account type breakdown (solo agent vs agency)
+    const accountTypeBreakdown = await many(`
+      SELECT 
+        COALESCE(account_type, 'agency') AS account_type,
+        COUNT(*)::int AS count
+      FROM organizations
+      GROUP BY account_type
+    `);
+
+    // Aggregate seat capacity vs active seats used
+    const seatUtilization = await one(`
+      SELECT 
+        COALESCE(SUM(o.max_users), 0)::int AS total_seat_capacity,
+        (SELECT COUNT(*)::int FROM users WHERE role != 'super_admin' AND active = true) AS active_seats_used
+      FROM organizations o
+    `);
+
     res.json({
       counts: {
         ...counts,
         mrr,
-        arr
+        arr,
+        dormant_users: dormantUsers?.total_dormant || 0,
+        total_seat_capacity: seatUtilization?.total_seat_capacity || 0,
+        active_seats_used: seatUtilization?.active_seats_used || 0
       },
+      actorBreakdown: {
+        roles: actorRoles,
+        totalDormant: dormantUsers?.total_dormant || 0,
+        seatUtilization
+      },
+      lifecycleBreakdown,
+      accountTypeBreakdown,
       planBreakdown,
       billingBreakdown,
       recentAgencies,
       recentActivities,
       recentInvoices
+    });
+  })
+);
+
+// GET /api/platform/actor-metrics — Dedicated actor telemetry and lifecycle breakdown
+router.get(
+  '/actor-metrics',
+  asyncHandler(async (req, res) => {
+    const roles = await many(`
+      SELECT 
+        role,
+        COUNT(*)::int AS total,
+        COUNT(*) FILTER (WHERE active = true)::int AS active,
+        COUNT(*) FILTER (WHERE active = false)::int AS inactive,
+        COUNT(*) FILTER (WHERE last_login_at IS NULL OR last_login_at < NOW() - INTERVAL '30 days')::int AS dormant
+      FROM users
+      WHERE role != 'super_admin'
+      GROUP BY role
+      ORDER BY total DESC
+    `);
+
+    const dormantUsers = await many(`
+      SELECT u.id, u.name, u.email, u.role, u.active, u.last_login_at, u.created_at,
+             o.name AS organization_name, o.id AS tenant_id
+      FROM users u
+      LEFT JOIN organizations o ON o.id = u.tenant_id
+      WHERE u.role != 'super_admin'
+        AND (u.last_login_at IS NULL OR u.last_login_at < NOW() - INTERVAL '30 days')
+      ORDER BY u.last_login_at ASC NULLS FIRST
+      LIMIT 20
+    `);
+
+    const seatUtilization = await many(`
+      SELECT o.id, o.name, o.slug, o.account_type, o.status,
+             COALESCE(o.max_users, 5) AS max_seats,
+             (SELECT COUNT(*)::int FROM users u WHERE u.tenant_id = o.id AND u.active = true) AS active_users,
+             (SELECT COUNT(*)::int FROM properties p WHERE p.tenant_id = o.id) AS active_properties
+      FROM organizations o
+      ORDER BY active_users DESC
+      LIMIT 15
+    `);
+
+    const lifecycleBreakdown = await many(`
+      SELECT status, COUNT(*)::int AS count
+      FROM organizations
+      GROUP BY status
+    `);
+
+    const recentSubscriptionEvents = await many(`
+      SELECT se.*, o.name AS tenant_name
+      FROM subscription_events se
+      LEFT JOIN organizations o ON o.id = se.tenant_id
+      ORDER BY se.created_at DESC
+      LIMIT 15
+    `);
+
+    res.json({
+      roles,
+      dormantUsers,
+      seatUtilization,
+      lifecycleBreakdown,
+      recentSubscriptionEvents
     });
   })
 );

@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { one, many, query } from '../db.js';
 import { authRequired, requireRole } from '../middleware/auth.js';
 import { asyncHandler, logActivity, buildUpdate } from '../util/helpers.js';
+import { requirePropertyQuota } from '../middleware/planLimits.js';
 
 const router = Router();
 router.use(authRequired);
@@ -143,27 +144,11 @@ router.get(
 // POST /api/properties
 router.post(
   '/',
+  requirePropertyQuota,
   asyncHandler(async (req, res) => {
     const b = req.body;
     const tenantId = req.tenantId || b.tenant_id;
     if (!tenantId) return res.status(400).json({ error: 'Tenant organization is required' });
-
-    // Check plan property limits
-    const org = await one(`
-      SELECT o.max_properties, p.max_properties AS plan_max_properties,
-             (SELECT COUNT(*)::int FROM properties WHERE tenant_id = o.id) AS current_properties
-      FROM organizations o
-      LEFT JOIN tenant_subscriptions ts ON ts.tenant_id = o.id AND ts.status IN ('active', 'trial')
-      LEFT JOIN plans p ON p.id = ts.plan_id
-      WHERE o.id = $1
-    `, [tenantId]);
-
-    const maxLimit = org?.max_properties || org?.plan_max_properties || 50;
-    if (org && org.current_properties >= maxLimit) {
-      return res.status(403).json({
-        error: `Property listing limit reached (${maxLimit} properties). Please upgrade your agency plan.`
-      });
-    }
 
     const agentId = b.agent_id || (req.user.role === 'agent' ? req.user.id : null);
     const ownerId = b.owner_id || null;

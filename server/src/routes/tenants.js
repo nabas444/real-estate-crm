@@ -4,6 +4,7 @@ import { one, many, query } from '../db.js';
 import { authRequired, requireTenant, requireRole, requirePermission, requireAgencyAccount, ROLE_DEFAULT_PERMISSIONS } from '../middleware/auth.js';
 import { asyncHandler, logActivity, buildUpdate } from '../util/helpers.js';
 import notificationService from '../services/notificationService.js';
+import { getTenantQuotas, requireUserQuota } from '../middleware/planLimits.js';
 
 const router = Router();
 router.use(authRequired, requireTenant);
@@ -101,7 +102,7 @@ router.get(
     const members = await many(`
       SELECT 
         u.id, u.name, u.email, u.phone, u.role, u.title, u.avatar_url,
-        u.commission_rate, u.active, u.created_at, u.permissions,
+        u.commission_rate, u.active, u.last_login_at, u.created_at, u.permissions,
         u.team_id, tm.name AS team_name,
         u.custom_role_id, r.name AS custom_role_name,
         (SELECT COUNT(*)::int FROM properties p WHERE p.agent_id = u.id) AS property_count,
@@ -252,12 +253,72 @@ router.delete(
       return res.status(400).json({ error: 'You cannot deactivate your own account' });
     }
     const updated = await one(
-      'UPDATE users SET active = false WHERE id = $1 AND tenant_id = $2 RETURNING id, name',
+      'UPDATE users SET active = false, token_version = token_version + 1, updated_at = NOW() WHERE id = $1 AND tenant_id = $2 RETURNING id, name',
       [req.params.id, req.tenantId]
     );
     if (!updated) return res.status(404).json({ error: 'Team member not found' });
     await logActivity(req.user.id, 'deactivate', 'user', updated.id, `${req.user.name} deactivated user ${updated.name}`, null, req.tenantId);
-    res.json({ ok: true, message: `Team member ${updated.name} deactivated` });
+    res.json({ ok: true, message: `Team member ${updated.name} deactivated and sessions revoked` });
+  })
+);
+
+// PATCH /api/tenant/team/:id/status — Toggle team member active status
+router.patch(
+  '/team/:id/status',
+  requirePermission('team:write'),
+  asyncHandler(async (req, res) => {
+    const { id } = req.params;
+    const { active } = req.body;
+
+    if (typeof active !== 'boolean') {
+      return res.status(400).json({ error: 'Field "active" must be a boolean (true or false)' });
+    }
+
+    if (Number(id) === req.user.id) {
+      return res.status(400).json({ error: 'You cannot change your own activation status' });
+    }
+
+    if (req.user.organization_account_type === 'individual') {
+      return res.status(403).json({ error: 'Individual accounts cannot manage other team members.' });
+    }
+
+    // If reactivating, verify plan seat quota isn't exceeded
+    if (active) {
+      const quota = await getTenantQuotas(req.tenantId);
+      if (quota && quota.users.isLimitReached) {
+        return res.status(403).json({
+          error: `Cannot activate team member: seat limit reached (${quota.users.limit} seats). Upgrade your subscription plan.`,
+          code: 'PLAN_LIMIT_EXCEEDED'
+        });
+      }
+    }
+
+    const updated = await one(
+      `UPDATE users
+       SET active = $1, token_version = token_version + 1, updated_at = NOW()
+       WHERE id = $2 AND tenant_id = $3
+       RETURNING id, name, email, role, active, token_version`,
+      [active, id, req.tenantId]
+    );
+
+    if (!updated) {
+      return res.status(404).json({ error: 'Team member not found' });
+    }
+
+    await logActivity({
+      userId: req.user.id,
+      action: 'status_change',
+      entityType: 'user',
+      entityId: updated.id,
+      description: `${req.user.name} ${active ? 'reactivated' : 'suspended'} team member: ${updated.name}`,
+      tenantId: req.tenantId
+    });
+
+    res.json({
+      ok: true,
+      message: `Team member ${active ? 'reactivated' : 'suspended'} successfully`,
+      user: updated
+    });
   })
 );
 
