@@ -287,7 +287,7 @@ function Topbar({ title, subtitle, actions, onToggleMobile }) {
   return (
     <div className="topbar-wrapper" style={{ marginBottom: actions ? 16 : 24 }}>
       <div className="topbar">
-        <div className="topbar-left" style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0, flexShrink: 1 }}>
+        <div className="topbar-left">
           <button
             className="sidebar-toggle-btn mobile-only"
             onClick={onToggleMobile}
@@ -297,26 +297,11 @@ function Topbar({ title, subtitle, actions, onToggleMobile }) {
           >
             <Icon name="menu" size={18} />
           </button>
-          <div style={{ minWidth: 0 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'nowrap' }}>
-              <h1 style={{ whiteSpace: 'nowrap', margin: 0 }}>{title}</h1>
+          <div className="topbar-title-wrap">
+            <div className="topbar-title-row">
+              <h1 title={typeof title === 'string' ? title : undefined}>{title}</h1>
               {!isSuperAdmin && user?.organization?.name && (
-                <span
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 5,
-                    background: '#eff6ff',
-                    color: '#1d4ed8',
-                    padding: '3px 10px',
-                    borderRadius: 14,
-                    fontSize: 11,
-                    fontWeight: 700,
-                    border: '1px solid #bfdbfe',
-                    whiteSpace: 'nowrap',
-                    flexShrink: 0,
-                  }}
-                >
+                <span className="topbar-org-badge">
                   🏢 {user.organization.name}
                 </span>
               )}
@@ -325,7 +310,7 @@ function Topbar({ title, subtitle, actions, onToggleMobile }) {
           </div>
         </div>
 
-        <div className="top-actions" style={{ display: 'flex', alignItems: 'center', gap: 14, flexShrink: 0, flexWrap: 'nowrap' }}>
+        <div className="top-actions">
           <form className="searchbar" onSubmit={submit}>
             <Icon name="search" size={16} />
             <input
@@ -334,14 +319,16 @@ function Topbar({ title, subtitle, actions, onToggleMobile }) {
               onChange={(e) => setQ(e.target.value)}
             />
           </form>
-          <LocaleSelector compact={true} />
-          <Notifications />
-          <div className="user-chip" onClick={() => navigate('/settings')}>
-            <Avatar src={user?.avatar_url} name={user?.name} size={42} square />
-            <div className="user-chip-text">
-              <div className="name" style={{ whiteSpace: 'nowrap' }}>{user?.name}</div>
-              <div className="role" style={{ textTransform: 'capitalize', whiteSpace: 'nowrap' }}>
-                {isSuperAdmin ? 'Platform Owner' : (user?.title || user?.role)}
+          <div className="topbar-quick-actions">
+            <LocaleSelector compact={true} />
+            <Notifications />
+            <div className="user-chip" onClick={() => navigate('/settings')} title={user?.name}>
+              <Avatar src={user?.avatar_url} name={user?.name} size={40} square />
+              <div className="user-chip-text">
+                <div className="name">{user?.name}</div>
+                <div className="role">
+                  {isSuperAdmin ? 'Platform Owner' : (user?.title || user?.role)}
+                </div>
               </div>
             </div>
           </div>
@@ -349,7 +336,7 @@ function Topbar({ title, subtitle, actions, onToggleMobile }) {
       </div>
 
       {actions && (
-        <div className="topbar-actions-row" style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 10, marginTop: -6, marginBottom: 20 }}>
+        <div className="topbar-actions-row">
           {actions}
         </div>
       )}

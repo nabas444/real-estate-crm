@@ -290,33 +290,118 @@ input, select, textarea { font-family: inherit; }
 }
 
 /* ---------- Topbar ---------- */
-.topbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 24px; gap: 20px; flex-wrap: nowrap; }
-.topbar-left { display: flex; align-items: center; gap: 12px; min-width: 0; flex-shrink: 1; }
-.topbar h1 { font-size: 24px; font-weight: 800; margin: 0; letter-spacing: -0.02em; white-space: nowrap; }
-.topbar .sub { color: var(--muted); font-size: 13px; font-weight: 600; margin-top: 2px; }
-.top-actions { display: flex; align-items: center; gap: 14px; flex-shrink: 0; flex-wrap: nowrap; }
-.topbar-actions-row { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-top: -12px; margin-bottom: 20px; }
-.searchbar {
-  display: flex; align-items: center; gap: 8px; background: var(--card); border-radius: 13px;
-  padding: 0 14px; height: 42px; box-shadow: var(--shadow); min-width: 220px;
+.topbar-wrapper { margin-bottom: 24px; width: 100%; }
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
 }
-.searchbar svg { width: 16px; height: 16px; stroke: var(--muted-2); }
-.searchbar input { border: none; outline: none; background: transparent; font-size: 13.5px; width: 100%; color: var(--ink); }
+.topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+.topbar-title-wrap {
+  min-width: 0;
+}
+.topbar-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.topbar h1 {
+  font-size: clamp(18px, 1.8vw, 24px);
+  font-weight: 800;
+  margin: 0;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  line-height: 1.2;
+}
+.topbar-org-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  padding: 3px 10px;
+  border-radius: 14px;
+  font-size: 11px;
+  font-weight: 700;
+  border: 1px solid #bfdbfe;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.topbar .sub { color: var(--muted); font-size: 13px; font-weight: 600; margin-top: 2px; }
+.top-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+  min-width: 0;
+}
+.topbar-quick-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+.topbar-actions-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 14px;
+  margin-bottom: 20px;
+}
+.searchbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--card);
+  border-radius: 13px;
+  padding: 0 14px;
+  height: 42px;
+  box-shadow: var(--shadow);
+  border: 1px solid var(--line);
+  box-sizing: border-box;
+  width: clamp(140px, 18vw, 260px);
+  flex: 0 1 260px;
+  min-width: 140px;
+  transition: width 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+.searchbar:focus-within {
+  border-color: var(--purple, #7c3aed);
+  box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.12);
+}
+.searchbar svg { width: 16px; height: 16px; stroke: var(--muted-2); flex-shrink: 0; }
+.searchbar input { border: none; outline: none; background: transparent; font-size: 13px; width: 100%; color: var(--ink); }
 .icon-btn {
-  width: 42px; height: 42px; border-radius: 13px; background: var(--card);
+  width: 40px; height: 40px; border-radius: 12px; background: var(--card);
   display: flex; align-items: center; justify-content: center;
-  box-shadow: var(--shadow); cursor: pointer; color: var(--ink); position: relative; border: none;
+  box-shadow: var(--shadow); cursor: pointer; color: var(--ink); position: relative; border: 1px solid var(--line);
+  flex-shrink: 0;
 }
 .icon-btn svg { width: 18px; height: 18px; stroke: currentColor; }
 .icon-btn .dot {
-  position: absolute; top: 8px; right: 9px; min-width: 15px; height: 15px; padding: 0 3px; border-radius: 8px;
+  position: absolute; top: 7px; right: 8px; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 8px;
   background: var(--red); border: 2px solid var(--card); color: #fff; font-size: 9px; font-weight: 800;
   display: flex; align-items: center; justify-content: center;
 }
-.user-chip { display: flex; align-items: center; gap: 10px; cursor: pointer; }
-.user-chip img { width: 42px; height: 42px; border-radius: 13px; object-fit: cover; }
-.user-chip .name { font-size: 13.5px; font-weight: 700; line-height: 1.2; }
-.user-chip .role { font-size: 11.5px; color: var(--muted); font-weight: 600; text-transform: capitalize; }
+.user-chip { display: flex; align-items: center; gap: 9px; cursor: pointer; flex-shrink: 0; }
+.user-chip img { width: 40px; height: 40px; border-radius: 12px; object-fit: cover; border: 1px solid var(--line); }
+.user-chip-text { min-width: 0; }
+.user-chip .name { font-size: 13px; font-weight: 700; line-height: 1.2; white-space: nowrap; }
+.user-chip .role { font-size: 11px; color: var(--muted); font-weight: 600; text-transform: capitalize; white-space: nowrap; }
 
 /* ---------- Cards & grid ---------- */
 .card { background: var(--card); border-radius: var(--radius-lg); box-shadow: var(--shadow); padding: 20px; }
@@ -831,6 +916,7 @@ textarea {
   .app.with-right, .app.sidebar-collapsed.with-right { grid-template-columns: 84px 1fr; }
   .right-panel { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; padding: 0 26px 30px; }
   .stat-grid { grid-template-columns: repeat(2, 1fr); }
+  .user-chip-text { display: none !important; }
 }
 @media (max-width: 900px) {
   .app,
@@ -958,18 +1044,12 @@ textarea {
   }
 
   .topbar {
-    flex-wrap: wrap !important;
     gap: 12px !important;
     margin-bottom: 20px !important;
   }
 
   .topbar h1 {
     font-size: 20px !important;
-  }
-
-  .top-actions {
-    gap: 8px !important;
-    flex-wrap: wrap !important;
   }
 
   .user-chip-text {
@@ -1014,9 +1094,6 @@ textarea {
   }
   .topbar h1 {
     font-size: 18px !important;
-  }
-  .searchbar {
-    display: none !important;
   }
   .tabs {
     overflow-x: auto !important;
@@ -1756,38 +1833,82 @@ footer .portal-nav-link::after {
   to { opacity: 1; }
 }
 
-/* ---------- Topbar Mobile Responsiveness (< 768px) ---------- */
-@media (max-width: 768px) {
+/* ---------- Topbar Mobile Responsiveness (<= 680px) ---------- */
+@media (max-width: 680px) {
   .topbar {
-    flex-direction: column !important;
-    align-items: stretch !important;
-    gap: 14px !important;
-    margin-bottom: 18px !important;
-  }
-  .top-actions {
+    display: grid !important;
+    grid-template-columns: 1fr auto !important;
+    grid-template-areas:
+      "left quick"
+      "search search" !important;
+    gap: 12px 10px !important;
+    align-items: center !important;
+    margin-bottom: 16px !important;
     width: 100% !important;
-    justify-content: space-between !important;
-    flex-wrap: wrap !important;
-    gap: 10px !important;
   }
-  .searchbar {
-    flex: 1 1 180px !important;
-    min-width: 140px !important;
+  .topbar-left {
+    grid-area: left !important;
+    display: flex !important;
+    align-items: center !important;
+    gap: 10px !important;
+    min-width: 0 !important;
+  }
+  .topbar-title-wrap {
+    min-width: 0 !important;
   }
   .topbar h1 {
-    font-size: 20px !important;
+    font-size: 18px !important;
+  }
+  .topbar-org-badge {
+    display: none !important;
+  }
+  .top-actions {
+    display: contents !important;
+  }
+  .topbar-quick-actions {
+    grid-area: quick !important;
+    display: flex !important;
+    align-items: center !important;
+    gap: 8px !important;
+    justify-self: end !important;
+  }
+  .searchbar {
+    grid-area: search !important;
+    display: flex !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 100% !important;
+    height: 40px !important;
+    box-sizing: border-box !important;
+    margin: 0 !important;
+  }
+  .topbar-actions-row {
+    justify-content: flex-start !important;
+    flex-wrap: wrap !important;
+    gap: 8px !important;
   }
 }
 
-@media (max-width: 480px) {
-  .user-chip-text .role {
-    display: none !important;
+@media (max-width: 420px) {
+  .topbar h1 {
+    font-size: 16.5px !important;
+  }
+  .icon-btn {
+    width: 36px !important;
+    height: 36px !important;
+    border-radius: 10px !important;
+  }
+  .user-chip img {
+    width: 36px !important;
+    height: 36px !important;
+    border-radius: 10px !important;
+  }
+  .topbar-quick-actions {
+    gap: 6px !important;
   }
   .searchbar {
-    min-width: 120px !important;
-  }
-  .main {
-    padding: 14px 12px 36px !important;
+    height: 38px !important;
+    padding: 0 10px !important;
   }
 }
 
