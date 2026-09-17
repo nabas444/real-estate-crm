@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import Layout from '../components/Layout.jsx';
-import { Card, CardHead, StatCard, Badge, Avatar, PageLoading, Button } from '../components/ui.jsx';
+import { Card, CardHead, StatCard, Badge, Avatar, PageLoading, Button, Skeleton, CardSkeleton, TableSkeleton } from '../components/ui.jsx';
 import { AreaChart, DonutChart } from '../components/charts.jsx';
 import Icon from '../components/Icon.jsx';
 import { api, assetUrl } from '../api.js';
@@ -20,7 +20,35 @@ export default function Dashboard() {
     api.get('/dashboard').then(setData).catch(() => setData({ error: true }));
   }, []);
 
-  if (!data) return <Layout title="Dashboard"><PageLoading /></Layout>;
+  if (!data) {
+    return (
+      <Layout title="Dashboard">
+        <div className="stat-grid mb-16" aria-busy="true">
+          <CardSkeleton height={100} count={4} />
+        </div>
+        <div className="grid mb-20" style={{ gridTemplateColumns: '1.55fr 1fr' }} aria-busy="true">
+          <div className="card" style={{ padding: 20 }}>
+            <Skeleton height={20} width="40%" style={{ marginBottom: 16 }} />
+            <Skeleton height={180} />
+          </div>
+          <div className="card" style={{ padding: 20 }}>
+            <Skeleton height={20} width="50%" style={{ marginBottom: 16 }} />
+            <Skeleton height={180} />
+          </div>
+        </div>
+        <div className="grid" style={{ gridTemplateColumns: '1.55fr 1fr' }} aria-busy="true">
+          <div className="card" style={{ padding: 20 }}>
+            <Skeleton height={20} width="35%" style={{ marginBottom: 16 }} />
+            <TableSkeleton rows={4} cols={4} />
+          </div>
+          <div className="card" style={{ padding: 20 }}>
+            <Skeleton height={20} width="35%" style={{ marginBottom: 16 }} />
+            <TableSkeleton rows={4} cols={3} />
+          </div>
+        </div>
+      </Layout>
+    );
+  }
 
   const { stats = {}, featured, recentProperties = [], topLeads = [], recentLeads = [], recentActivities = [], revenueTrend = [], leadsBySource = [] } = data;
   const today = new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
@@ -165,8 +193,12 @@ export default function Dashboard() {
           {featured ? (
             <div
               className="hero-photo"
+              role="button"
+              tabIndex={0}
+              aria-label={`Featured listing: ${featured.title}`}
               style={{ backgroundImage: `url(${assetUrl(featured.cover) || ''})`, cursor: 'pointer', flex: 1, minHeight: 220 }}
               onClick={() => navigate(`/properties/${featured.id}`)}
+              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); navigate(`/properties/${featured.id}`); } }}
             >
               <div className="h-badges">
                 <span className="h-badge feat">★ Featured</span>
@@ -206,7 +238,15 @@ export default function Dashboard() {
               </thead>
               <tbody>
                 {recentProperties.map((p) => (
-                  <tr key={p.id} onClick={() => navigate(`/properties/${p.id}`)}>
+                  <tr
+                    key={p.id}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`View property ${p.title}`}
+                    onClick={() => navigate(`/properties/${p.id}`)}
+                    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); navigate(`/properties/${p.id}`); } }}
+                    style={{ cursor: 'pointer' }}
+                  >
                     <td>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                         <div style={{ width: 42, height: 42, borderRadius: 10, backgroundSize: 'cover', backgroundPosition: 'center', background: `#efeafc url(${assetUrl(p.cover) || ''}) center/cover` }} />
@@ -229,8 +269,11 @@ export default function Dashboard() {
 
         <Card>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-            <div style={{ display: 'flex', gap: 6 }}>
+            <div style={{ display: 'flex', gap: 6 }} role="tablist" aria-label="Lead filters">
               <button
+                type="button"
+                role="tab"
+                aria-selected={leadTab === 'top'}
                 onClick={() => setLeadTab('top')}
                 style={{
                   border: 'none',
@@ -246,6 +289,9 @@ export default function Dashboard() {
                 Top Leads
               </button>
               <button
+                type="button"
+                role="tab"
+                aria-selected={leadTab === 'recent'}
                 onClick={() => setLeadTab('recent')}
                 style={{
                   border: 'none',
@@ -269,7 +315,16 @@ export default function Dashboard() {
               <div className="muted" style={{ fontSize: 13 }}>No active leads</div>
             ) : (
               topLeads.map((l, i) => (
-                <div className={`lrow ${i === topLeads.length - 1 ? 'last' : ''}`} key={l.id} onClick={() => navigate('/leads')} style={{ cursor: 'pointer' }}>
+                <div
+                  className={`lrow ${i === topLeads.length - 1 ? 'last' : ''}`}
+                  key={l.id}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`View lead ${l.name}`}
+                  onClick={() => navigate('/leads')}
+                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); navigate('/leads'); } }}
+                  style={{ cursor: 'pointer' }}
+                >
                   <span className="lead-bar" style={{ background: SRC_COLORS[i % SRC_COLORS.length] }} />
                   <Avatar name={l.name} size={38} />
                   <div>
@@ -285,7 +340,16 @@ export default function Dashboard() {
               <div className="muted" style={{ fontSize: 13 }}>No recent leads</div>
             ) : (
               recentLeads.map((l, i) => (
-                <div className={`lrow ${i === recentLeads.length - 1 ? 'last' : ''}`} key={l.id} onClick={() => navigate('/leads')} style={{ cursor: 'pointer' }}>
+                <div
+                  className={`lrow ${i === recentLeads.length - 1 ? 'last' : ''}`}
+                  key={l.id}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`View lead ${l.name}`}
+                  onClick={() => navigate('/leads')}
+                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); navigate('/leads'); } }}
+                  style={{ cursor: 'pointer' }}
+                >
                   <span className="lead-bar" style={{ background: SRC_COLORS[i % SRC_COLORS.length] }} />
                   <Avatar name={l.name} size={38} />
                   <div style={{ flex: 1 }}>

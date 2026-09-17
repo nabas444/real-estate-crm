@@ -363,12 +363,12 @@ export default function PropertyDetail() {
       </div>
 
       {lightbox >= 0 && photos[lightbox] && (
-        <div className="lightbox" onClick={() => setLightbox(-1)}>
-          <button className="lb-close" onClick={() => setLightbox(-1)}>×</button>
+        <div className="lightbox" onClick={() => setLightbox(-1)} role="dialog" aria-modal="true" aria-label="Photo lightbox">
+          <button className="lb-close" onClick={() => setLightbox(-1)} aria-label="Close photo lightbox">×</button>
           <div className="lb-row" onClick={(e) => e.stopPropagation()}>
-            <button className="lb-nav" onClick={() => setLightbox((i) => (i - 1 + photos.length) % photos.length)}>‹</button>
-            <img src={assetUrl(photos[lightbox].url)} alt="" />
-            <button className="lb-nav" onClick={() => setLightbox((i) => (i + 1) % photos.length)}>›</button>
+            <button className="lb-nav" onClick={() => setLightbox((i) => (i - 1 + photos.length) % photos.length)} aria-label="Previous photo">‹</button>
+            <img src={assetUrl(photos[lightbox].url)} alt={p?.title ? `${p.title} - photo ${lightbox + 1}` : `Property photo ${lightbox + 1}`} />
+            <button className="lb-nav" onClick={() => setLightbox((i) => (i + 1) % photos.length)} aria-label="Next photo">›</button>
           </div>
         </div>
       )}

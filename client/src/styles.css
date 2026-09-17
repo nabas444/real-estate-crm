@@ -2743,3 +2743,46 @@ html[dir="rtl"] .rtl-flip {
   animation: portalDropdownFade 0.15s ease;
 }
 
+/* ---------- Skeleton Shimmer Animation (Phase 8) ---------- */
+@keyframes skeleton-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--border, #e2e8f0) 25%,
+    var(--bg-card, #f8fafc) 37%,
+    var(--border, #e2e8f0) 63%
+  );
+  background-size: 400% 100%;
+  animation: skeleton-shimmer 1.4s ease infinite;
+  display: block;
+}
+
+.skeleton-card {
+  border: 1px solid var(--border, #e2e8f0);
+}
+
+/* ---------- Accessible Focus Rings & Clickable Rows (Phase 8) ---------- */
+.clickable-row:focus-visible,
+.icon-btn:focus-visible,
+button:focus-visible {
+  outline: 2px solid var(--primary, #0284c7) !important;
+  outline-offset: 2px !important;
+}
+
+.clickable-row {
+  transition: background-color 0.15s ease;
+}
+
+.clickable-row:hover {
+  background-color: var(--hover, #f8fafc);
+}
+
+

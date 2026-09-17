@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import Layout from '../components/Layout.jsx';
-import { Button, Badge, Tabs, PageLoading, EmptyState } from '../components/ui.jsx';
+import { Button, Badge, Tabs, PageLoading, EmptyState, CardSkeleton, TableSkeleton } from '../components/ui.jsx';
 import Icon from '../components/Icon.jsx';
 import { api, assetUrl } from '../api.js';
 import { money, num, label as fmtLabel } from '../format.js';
@@ -88,11 +88,12 @@ export default function Properties() {
       </div>
 
       {/* Main Filter Bar */}
-      <div className="filters">
+      <div className="filters" role="search">
         <div className="search">
           <Icon name="search" size={15} />
           <input
             placeholder="Search title, address, ref code…"
+            aria-label="Search title, address, ref code"
             value={filters.q}
             onChange={(e) => {
               setF('q', e.target.value);
@@ -100,11 +101,11 @@ export default function Properties() {
             }}
           />
         </div>
-        <select value={filters.type} onChange={(e) => setF('type', e.target.value)}>
+        <select value={filters.type} onChange={(e) => setF('type', e.target.value)} aria-label="Filter by property type">
           <option value="">All Property Types</option>
           {TYPES.map((t) => <option key={t} value={t}>{fmtLabel(t)}</option>)}
         </select>
-        <select value={filters.listing_type} onChange={(e) => setF('listing_type', e.target.value)}>
+        <select value={filters.listing_type} onChange={(e) => setF('listing_type', e.target.value)} aria-label="Filter by listing type">
           <option value="">Sale &amp; Rent</option>
           <option value="sale">For Sale</option>
           <option value="rent">For Rent</option>
@@ -112,15 +113,16 @@ export default function Properties() {
         <button
           className={`btn ghost sm ${showAdvFilters ? 'active' : ''}`}
           onClick={() => setShowAdvFilters(!showAdvFilters)}
+          aria-expanded={showAdvFilters}
           style={{ height: 42, background: showAdvFilters ? '#efebfc' : undefined, color: showAdvFilters ? 'var(--purple)' : undefined }}
         >
           <Icon name="filter" size={14} /> More Filters
         </button>
         <div className="spacer" />
-        <button className="icon-btn" onClick={() => setView('grid')} title="Grid" style={{ color: view === 'grid' ? 'var(--purple)' : 'var(--muted-2)' }}>
+        <button className="icon-btn" onClick={() => setView('grid')} title="Grid" aria-label="Grid view" style={{ color: view === 'grid' ? 'var(--purple)' : 'var(--muted-2)' }}>
           <Icon name="grid" size={18} />
         </button>
-        <button className="icon-btn" onClick={() => setView('list')} title="List" style={{ color: view === 'list' ? 'var(--purple)' : 'var(--muted-2)' }}>
+        <button className="icon-btn" onClick={() => setView('list')} title="List" aria-label="List view" style={{ color: view === 'list' ? 'var(--purple)' : 'var(--muted-2)' }}>
           <Icon name="list" size={18} />
         </button>
       </div>
@@ -168,7 +170,15 @@ export default function Properties() {
       )}
 
       {!data ? (
-        <PageLoading />
+        view === 'grid' ? (
+          <div className="prop-grid" aria-busy="true">
+            <CardSkeleton height={240} count={6} />
+          </div>
+        ) : (
+          <div className="card" aria-busy="true">
+            <TableSkeleton rows={6} cols={6} />
+          </div>
+        )
       ) : data.items.length === 0 ? (
         <div className="card">
           <EmptyState
@@ -183,7 +193,15 @@ export default function Properties() {
           {data.items.map((p) => {
             const isCompared = selectedForCompare.includes(p.id);
             return (
-              <div className="prop-card" key={p.id} onClick={() => navigate(`/properties/${p.id}`)}>
+              <div
+                className="prop-card"
+                key={p.id}
+                role="button"
+                tabIndex={0}
+                aria-label={`View listing: ${p.title}`}
+                onClick={() => navigate(`/properties/${p.id}`)}
+                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); navigate(`/properties/${p.id}`); } }}
+              >
                 <div className="photo" style={{ backgroundImage: `url(${assetUrl(p.cover) || ''})` }}>
                   <div className="badges">
                     <Badge status={p.status} />
@@ -197,6 +215,7 @@ export default function Properties() {
                       className="icon-btn sm"
                       onClick={(e) => { e.stopPropagation(); setShortlistProp(p); }}
                       title="Add to client shortlist"
+                      aria-label={`Add ${p.title} to client shortlist`}
                       style={{ background: '#fff', boxShadow: 'var(--shadow)', color: '#ff6f91' }}
                     >
                       <Icon name="heart" size={14} />
@@ -205,6 +224,7 @@ export default function Properties() {
                       className="icon-btn sm"
                       onClick={(e) => toggleCompare(p.id, e)}
                       title={isCompared ? 'Remove from compare' : 'Select to compare'}
+                      aria-label={isCompared ? `Remove ${p.title} from compare` : `Select ${p.title} to compare`}
                       style={{ background: isCompared ? 'var(--purple)' : '#fff', color: isCompared ? '#fff' : 'var(--ink)', boxShadow: 'var(--shadow)' }}
                     >
                       <Icon name="scale" size={14} />
@@ -253,13 +273,22 @@ export default function Properties() {
                 {data.items.map((p) => {
                   const isCompared = selectedForCompare.includes(p.id);
                   return (
-                    <tr key={p.id} onClick={() => navigate(`/properties/${p.id}`)}>
+                    <tr
+                      key={p.id}
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`View listing: ${p.title}`}
+                      onClick={() => navigate(`/properties/${p.id}`)}
+                      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); navigate(`/properties/${p.id}`); } }}
+                      style={{ cursor: 'pointer' }}
+                    >
                       <td onClick={(e) => e.stopPropagation()}>
                         <input
                           type="checkbox"
                           checked={isCompared}
                           onChange={(e) => toggleCompare(p.id, e)}
                           title="Select to compare"
+                          aria-label={`Select ${p.title} for comparison`}
                         />
                       </td>
                       <td>
@@ -283,6 +312,7 @@ export default function Properties() {
                           className="icon-btn sm"
                           onClick={() => setShortlistProp(p)}
                           title="Add to client shortlist"
+                          aria-label={`Add ${p.title} to client shortlist`}
                           style={{ color: '#ff6f91' }}
                         >
                           <Icon name="heart" size={15} />

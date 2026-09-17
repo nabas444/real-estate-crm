@@ -269,7 +269,13 @@ function Notifications() {
 
   return (
     <div ref={ref} style={{ position: 'relative' }}>
-      <button className="icon-btn" onClick={() => setOpen((o) => !o)} aria-label="Notifications">
+      <button
+        type="button"
+        className="icon-btn"
+        onClick={() => setOpen((o) => !o)}
+        aria-label="Notifications"
+        aria-expanded={open}
+      >
         <Icon name="bell" size={18} />
         {unread > 0 && <span className="dot">{unread}</span>}
       </button>
@@ -384,10 +390,11 @@ function Topbar({ title, subtitle, actions, onToggleMobile }) {
         </div>
 
         <div className="top-actions">
-          <form className="searchbar" onSubmit={submit}>
+          <form className="searchbar" onSubmit={submit} role="search">
             <Icon name="search" size={16} />
             <input
               placeholder={isSuperAdmin ? 'Search tenant agencies…' : 'Search properties…'}
+              aria-label={isSuperAdmin ? 'Search tenant agencies' : 'Search properties'}
               value={q}
               onChange={(e) => setQ(e.target.value)}
             />
@@ -395,7 +402,20 @@ function Topbar({ title, subtitle, actions, onToggleMobile }) {
           <div className="topbar-quick-actions">
             <LocaleSelector compact={true} />
             <Notifications />
-            <div className="user-chip" onClick={() => navigate('/settings')} title={user?.name}>
+            <div
+              className="user-chip"
+              role="button"
+              tabIndex={0}
+              onClick={() => navigate('/settings')}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  navigate('/settings');
+                }
+              }}
+              title={user?.name}
+              aria-label={`Settings for ${user?.name}`}
+            >
               <Avatar src={user?.avatar_url} name={user?.name} size={40} square />
               <div className="user-chip-text">
                 <div className="name">{user?.name}</div>

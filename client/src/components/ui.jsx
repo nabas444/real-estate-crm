@@ -76,6 +76,106 @@ export function PageLoading() {
   );
 }
 
+export function Skeleton({ width, height = 16, borderRadius = 4, className = '', style = {} }) {
+  return (
+    <div
+      className={`skeleton ${className}`}
+      style={{
+        width: width || '100%',
+        height,
+        borderRadius,
+        ...style
+      }}
+      aria-hidden="true"
+    />
+  );
+}
+
+export function CardSkeleton({ height = 180, count = 1 }) {
+  return (
+    <>
+      {Array.from({ length: count }).map((_, idx) => (
+        <div key={idx} className="card skeleton-card" style={{ padding: 16 }}>
+          <Skeleton height={height * 0.6} borderRadius={6} style={{ marginBottom: 14 }} />
+          <Skeleton height={18} width="70%" style={{ marginBottom: 8 }} />
+          <Skeleton height={14} width="45%" style={{ marginBottom: 12 }} />
+          <div style={{ display: 'flex', gap: 8 }}>
+            <Skeleton height={24} width="30%" borderRadius={12} />
+            <Skeleton height={24} width="30%" borderRadius={12} />
+          </div>
+        </div>
+      ))}
+    </>
+  );
+}
+
+export function TableSkeleton({ rows = 5, cols = 4 }) {
+  return (
+    <div className="table-skeleton" style={{ width: '100%', padding: '8px 0' }} aria-busy="true">
+      {Array.from({ length: rows }).map((_, r) => (
+        <div
+          key={r}
+          style={{
+            display: 'flex',
+            gap: 16,
+            padding: '14px 16px',
+            borderBottom: '1px solid var(--border, #e2e8f0)',
+            alignItems: 'center'
+          }}
+        >
+          {Array.from({ length: cols }).map((_, c) => (
+            <Skeleton
+              key={c}
+              height={16}
+              width={c === 0 ? '30%' : c === 1 ? '25%' : '18%'}
+              style={{ flex: c === 0 ? 2 : 1 }}
+            />
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function ClickableRow({ onClick, children, className = '', style = {}, ariaLabel, ...rest }) {
+  const handleKeyDown = (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      onClick?.(e);
+    }
+  };
+
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      onClick={onClick}
+      onKeyDown={handleKeyDown}
+      className={`clickable-row ${className}`}
+      style={{ cursor: 'pointer', ...style }}
+      aria-label={ariaLabel}
+      {...rest}
+    >
+      {children}
+    </div>
+  );
+}
+
+export function IconButton({ icon, label, onClick, className = '', size = 18, variant = '', ...rest }) {
+  return (
+    <button
+      type="button"
+      className={`icon-btn ${variant} ${className}`}
+      onClick={onClick}
+      aria-label={label}
+      title={label}
+      {...rest}
+    >
+      <Icon name={icon} size={size} />
+    </button>
+  );
+}
+
 export function EmptyState({ icon = 'folder', title = 'Nothing here yet', sub, action }) {
   return (
     <div className="empty">

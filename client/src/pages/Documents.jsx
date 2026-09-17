@@ -242,7 +242,7 @@ export default function Documents() {
           )}
           <div style={{ textAlign: 'center', padding: '24px 0', borderTop: '1px solid var(--line)' }}>
             {previewDoc.mime_type?.startsWith('image/') ? (
-              <img src={assetUrl(previewDoc.url)} alt="" style={{ maxWidth: '100%', maxHeight: 400, borderRadius: 12, boxShadow: 'var(--shadow)' }} />
+              <img src={assetUrl(previewDoc.url)} alt={previewDoc.original_name || 'Document preview'} style={{ maxWidth: '100%', maxHeight: 400, borderRadius: 12, boxShadow: 'var(--shadow)' }} />
             ) : (
               <div>
                 <Icon name="file" size={48} style={{ color: 'var(--purple)', margin: '0 auto 12px' }} />

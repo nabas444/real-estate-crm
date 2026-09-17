@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback } from 'react';
 import Layout from '../components/Layout.jsx';
-import { Card, Button, Badge, Avatar, Tabs, Modal, PageLoading, EmptyState } from '../components/ui.jsx';
+import { Card, Button, Badge, Avatar, Tabs, Modal, PageLoading, EmptyState, Skeleton, CardSkeleton, TableSkeleton } from '../components/ui.jsx';
 import Icon from '../components/Icon.jsx';
 import Kanban from '../components/Kanban.jsx';
 import SmartMatchModal from '../components/SmartMatchModal.jsx';
@@ -90,6 +90,7 @@ export default function Leads() {
               target="_blank"
               rel="noreferrer"
               title="Chat on WhatsApp"
+              aria-label={`Chat with ${l.name} on WhatsApp`}
               style={{ color: '#16a34a', display: 'inline-flex' }}
               onClick={(e) => e.stopPropagation()}
             >
@@ -105,6 +106,7 @@ export default function Leads() {
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <button
             title="Smart Match properties"
+            aria-label={`Smart Match properties for ${l.name}`}
             style={{
               background: '#f5f3ff',
               border: '1px solid #ddd6fe',
@@ -149,14 +151,15 @@ export default function Leads() {
         />
 
         {view !== 'pipeline' && (
-          <div className="filters" style={{ margin: 0, display: 'flex', gap: 8, alignItems: 'center' }}>
+          <div className="filters" role="search" style={{ margin: 0, display: 'flex', gap: 8, alignItems: 'center' }}>
             <div className="search" style={{ minWidth: 220 }}>
               <Icon name="search" size={15} />
-              <input placeholder="Search leads…" value={q} onChange={(e) => setQ(e.target.value)} />
+              <input placeholder="Search leads…" aria-label="Search leads" value={q} onChange={(e) => setQ(e.target.value)} />
             </div>
             <select
               value={agentFilter}
               onChange={(e) => setAgentFilter(e.target.value)}
+              aria-label="Filter leads by agent"
               style={{ padding: '8px 12px', borderRadius: 10, border: '1px solid #e5e3ec', background: '#fff', fontSize: 13 }}
             >
               <option value="">All Agents</option>
@@ -167,7 +170,16 @@ export default function Leads() {
       </div>
 
       {view === 'pipeline' ? (
-        !pipeline ? <PageLoading /> : (
+        !pipeline ? (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 16 }} aria-busy="true">
+            {Array.from({ length: 5 }).map((_, i) => (
+              <div key={i} className="card" style={{ padding: 14 }}>
+                <Skeleton height={20} width="60%" style={{ marginBottom: 12 }} />
+                <CardSkeleton height={90} count={3} />
+              </div>
+            ))}
+          </div>
+        ) : (
           <Kanban
             columns={STAGES.map((s) => ({ ...s, meta: counts[s.key] || 0 }))}
             items={pipeline}
@@ -178,7 +190,11 @@ export default function Leads() {
           />
         )
       ) : (
-        !list ? <PageLoading /> : filteredList.length === 0 ? (
+        !list ? (
+          <Card aria-busy="true">
+            <TableSkeleton rows={6} cols={6} />
+          </Card>
+        ) : filteredList.length === 0 ? (
           <Card><EmptyState icon="target" title="No leads found" action={<Button variant="primary" icon="plus" onClick={openNew}>Add Lead</Button>} /></Card>
         ) : (
           <Card>
@@ -200,7 +216,15 @@ export default function Leads() {
                 </thead>
                 <tbody>
                   {filteredList.map((l) => (
-                    <tr key={l.id} onClick={() => openEdit(l)} style={{ cursor: 'pointer' }}>
+                    <tr
+                      key={l.id}
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`View or edit lead ${l.name}`}
+                      onClick={() => openEdit(l)}
+                      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openEdit(l); } }}
+                      style={{ cursor: 'pointer' }}
+                    >
                       <td className="cell-title">
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                           <span>{l.name}</span>
@@ -210,6 +234,7 @@ export default function Leads() {
                               target="_blank"
                               rel="noreferrer"
                               title="Chat on WhatsApp"
+                              aria-label={`Chat with ${l.name} on WhatsApp`}
                               style={{ color: '#16a34a', display: 'inline-flex' }}
                               onClick={(e) => e.stopPropagation()}
                             >
@@ -246,6 +271,7 @@ export default function Leads() {
                           icon="sparkles"
                           onClick={() => setMatchLead(l)}
                           title="Smart Match"
+                          aria-label={`Smart match properties for ${l.name}`}
                         >
                           Match
                         </Button>
