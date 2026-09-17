@@ -1413,15 +1413,17 @@ router.post(
 
     // Notify all active platform Super Admins (in-app + email)
     const superAdmins = await many("SELECT id, email, name FROM users WHERE role = 'super_admin' AND active = true");
-    for (const sa of superAdmins) {
-      notificationService.dispatchNotification({
-        userId: sa.id,
-        type: 'agency.applied',
-        title: `New ${validAccountType === 'individual' ? 'Solo Agent' : 'Agency'} Application: ${org.name}`,
-        body: `Application received from ${contactEmail}. Click to review and approve workspace.`,
-        link: '/platform/overview'
-      }).catch((err) => console.error('Super Admin application alert failed:', err.message));
-    }
+    await Promise.all(
+      superAdmins.map((sa) =>
+        notificationService.dispatchNotification({
+          userId: sa.id,
+          type: 'agency.applied',
+          title: `New ${validAccountType === 'individual' ? 'Solo Agent' : 'Agency'} Application: ${org.name}`,
+          body: `Application received from ${contactEmail}. Click to review and approve workspace.`,
+          link: '/platform/overview'
+        }).catch((err) => console.error('Super Admin application alert failed:', err.message))
+      )
+    );
 
     await logActivity({
       userId: null,
