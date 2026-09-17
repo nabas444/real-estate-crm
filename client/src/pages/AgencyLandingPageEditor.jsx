@@ -459,53 +459,102 @@ export default function AgencyLandingPageEditor() {
     : tabs.filter((t) => TAB_CATEGORY_MAP[t.value] === tabCategory);
 
   return (
-    <Layout
-      title="Agency Landing Page & Theme Editor"
-      actions={
-        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+    <Layout title="Agency Landing Page & Theme Editor">
+      {/* Studio Top Control Bar */}
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: 14,
+          background: '#ffffff',
+          border: '1px solid #e2e8f0',
+          borderRadius: 14,
+          padding: '10px 16px',
+          marginBottom: 20,
+          boxShadow: '0 2px 8px rgba(0, 0, 0, 0.03)',
+          flexWrap: 'wrap',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <span style={{ fontWeight: 800, fontSize: 13.5, color: '#1e293b' }}>
+            Flagship Studio
+          </span>
+          <span
+            style={{
+              fontSize: 11,
+              background: platformMode ? '#f0fdf4' : '#eff6ff',
+              color: platformMode ? '#16a34a' : '#2563eb',
+              padding: '2px 8px',
+              borderRadius: 12,
+              fontWeight: 700,
+              border: `1px solid ${platformMode ? '#bbf7d0' : '#bfdbfe'}`,
+            }}
+          >
+            {platformMode ? 'Global Platform Default' : (org?.name || 'Agency Portal')}
+          </span>
+          {past.length > 0 && (
+            <span
+              style={{
+                fontSize: 11,
+                background: '#f8fafc',
+                color: '#64748b',
+                padding: '2px 8px',
+                borderRadius: 12,
+                fontWeight: 600,
+                border: '1px solid #e2e8f0',
+              }}
+            >
+              {past.length} edit{past.length > 1 ? 's' : ''} in history
+            </span>
+          )}
+        </div>
+
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
           <button
             type="button"
-            className="btn btn-outline"
+            className="btn btn-outline sm"
             onClick={undo}
             disabled={past.length === 0}
             title="Undo last change (Ctrl+Z)"
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, opacity: past.length === 0 ? 0.45 : 1 }}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 5, opacity: past.length === 0 ? 0.45 : 1 }}
           >
-            <Icon name="undo" size={15} />
+            <Icon name="undo" size={14} />
             <span>Undo</span>
           </button>
           <button
             type="button"
-            className="btn btn-outline"
+            className="btn btn-outline sm"
             onClick={redo}
             disabled={future.length === 0}
             title="Redo change (Ctrl+Y)"
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, opacity: future.length === 0 ? 0.45 : 1 }}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 5, opacity: future.length === 0 ? 0.45 : 1 }}
           >
-            <Icon name="redo" size={15} />
+            <Icon name="redo" size={14} />
             <span>Redo</span>
           </button>
           <button
-            className="btn btn-outline"
+            type="button"
+            className="btn btn-outline sm"
             onClick={() => setLivePreviewOpen((p) => !p)}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
           >
-            <Icon name="eye" size={15} />
+            <Icon name="eye" size={14} />
             <span>{livePreviewOpen ? 'Hide Split Preview' : 'Split Screen Preview'}</span>
           </button>
           <a
             href={publicPageUrl}
             target="_blank"
             rel="noreferrer"
-            className="btn btn-primary"
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            className="btn btn-primary sm"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
           >
-            <Icon name="externalLink" size={15} />
+            <Icon name="externalLink" size={14} />
             <span>View Live Public Page</span>
           </a>
         </div>
-      }
-    >
+      </div>
+
       <div style={{ display: 'flex', gap: 24, alignItems: 'flex-start' }}>
         {/* Editor Main Content Area */}
         <div style={{ flex: livePreviewOpen ? '1 1 55%' : '1 1 100%', minWidth: 0, maxWidth: livePreviewOpen ? '60%' : 920 }}>

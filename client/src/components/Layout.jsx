@@ -285,66 +285,74 @@ function Topbar({ title, subtitle, actions, onToggleMobile }) {
   };
 
   return (
-    <div className="topbar">
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
-        <button
-          className="sidebar-toggle-btn mobile-only"
-          onClick={onToggleMobile}
-          aria-label="Toggle navigation"
-          title="Toggle navigation"
-          type="button"
-        >
-          <Icon name="menu" size={18} />
-        </button>
-        <div style={{ minWidth: 0 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            <h1 style={{ whiteSpace: 'nowrap' }}>{title}</h1>
-            {!isSuperAdmin && user?.organization?.name && (
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 5,
-                  background: '#eff6ff',
-                  color: '#1d4ed8',
-                  padding: '3px 10px',
-                  borderRadius: 14,
-                  fontSize: 11,
-                  fontWeight: 700,
-                  border: '1px solid #bfdbfe',
-                  whiteSpace: 'nowrap',
-                  flexShrink: 0,
-                }}
-              >
-                🏢 {user.organization.name}
-              </span>
-            )}
+    <div className="topbar-wrapper" style={{ marginBottom: actions ? 16 : 24 }}>
+      <div className="topbar">
+        <div className="topbar-left" style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0, flexShrink: 1 }}>
+          <button
+            className="sidebar-toggle-btn mobile-only"
+            onClick={onToggleMobile}
+            aria-label="Toggle navigation"
+            title="Toggle navigation"
+            type="button"
+          >
+            <Icon name="menu" size={18} />
+          </button>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'nowrap' }}>
+              <h1 style={{ whiteSpace: 'nowrap', margin: 0 }}>{title}</h1>
+              {!isSuperAdmin && user?.organization?.name && (
+                <span
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
+                    background: '#eff6ff',
+                    color: '#1d4ed8',
+                    padding: '3px 10px',
+                    borderRadius: 14,
+                    fontSize: 11,
+                    fontWeight: 700,
+                    border: '1px solid #bfdbfe',
+                    whiteSpace: 'nowrap',
+                    flexShrink: 0,
+                  }}
+                >
+                  🏢 {user.organization.name}
+                </span>
+              )}
+            </div>
+            {subtitle && <div className="sub">{subtitle}</div>}
           </div>
-          {subtitle && <div className="sub">{subtitle}</div>}
         </div>
-      </div>
-      <div className="top-actions">
-        <form className="searchbar" onSubmit={submit}>
-          <Icon name="search" size={16} />
-          <input
-            placeholder={isSuperAdmin ? 'Search tenant agencies…' : 'Search properties…'}
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-          />
-        </form>
-        {actions}
-        <LocaleSelector compact={true} />
-        <Notifications />
-        <div className="user-chip" onClick={() => navigate('/settings')}>
-          <Avatar src={user?.avatar_url} name={user?.name} size={42} square />
-          <div className="user-chip-text">
-            <div className="name" style={{ whiteSpace: 'nowrap' }}>{user?.name}</div>
-            <div className="role" style={{ textTransform: 'capitalize', whiteSpace: 'nowrap' }}>
-              {isSuperAdmin ? 'Platform Owner' : (user?.title || user?.role)}
+
+        <div className="top-actions" style={{ display: 'flex', alignItems: 'center', gap: 14, flexShrink: 0, flexWrap: 'nowrap' }}>
+          <form className="searchbar" onSubmit={submit}>
+            <Icon name="search" size={16} />
+            <input
+              placeholder={isSuperAdmin ? 'Search tenant agencies…' : 'Search properties…'}
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+            />
+          </form>
+          <LocaleSelector compact={true} />
+          <Notifications />
+          <div className="user-chip" onClick={() => navigate('/settings')}>
+            <Avatar src={user?.avatar_url} name={user?.name} size={42} square />
+            <div className="user-chip-text">
+              <div className="name" style={{ whiteSpace: 'nowrap' }}>{user?.name}</div>
+              <div className="role" style={{ textTransform: 'capitalize', whiteSpace: 'nowrap' }}>
+                {isSuperAdmin ? 'Platform Owner' : (user?.title || user?.role)}
+              </div>
             </div>
           </div>
         </div>
       </div>
+
+      {actions && (
+        <div className="topbar-actions-row" style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 10, marginTop: -6, marginBottom: 20 }}>
+          {actions}
+        </div>
+      )}
     </div>
   );
 }

@@ -290,10 +290,12 @@ input, select, textarea { font-family: inherit; }
 }
 
 /* ---------- Topbar ---------- */
-.topbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 24px; gap: 16px; flex-wrap: wrap; }
-.topbar h1 { font-size: 26px; font-weight: 800; margin: 0; letter-spacing: -0.02em; }
+.topbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 24px; gap: 20px; flex-wrap: nowrap; }
+.topbar-left { display: flex; align-items: center; gap: 12px; min-width: 0; flex-shrink: 1; }
+.topbar h1 { font-size: 24px; font-weight: 800; margin: 0; letter-spacing: -0.02em; white-space: nowrap; }
 .topbar .sub { color: var(--muted); font-size: 13px; font-weight: 600; margin-top: 2px; }
-.top-actions { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.top-actions { display: flex; align-items: center; gap: 14px; flex-shrink: 0; flex-wrap: nowrap; }
+.topbar-actions-row { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-top: -12px; margin-bottom: 20px; }
 .searchbar {
   display: flex; align-items: center; gap: 8px; background: var(--card); border-radius: 13px;
   padding: 0 14px; height: 42px; box-shadow: var(--shadow); min-width: 220px;
