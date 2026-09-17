@@ -96,43 +96,6 @@ export default function PlatformDashboard() {
         />
       </div>
 
-      {/* ── Platform Status Strip ── */}
-      <div
-        style={{
-          display: 'flex',
-          gap: 12,
-          flexWrap: 'wrap',
-          marginBottom: 24,
-          padding: '12px 18px',
-          background: '#ffffff',
-          borderRadius: 16,
-          border: '1px solid var(--line)',
-          alignItems: 'center',
-          boxShadow: 'var(--shadow)',
-        }}
-      >
-        <span style={{ fontSize: 12, fontWeight: 800, color: 'var(--muted)', letterSpacing: '0.04em' }}>
-          PLATFORM FLEET:
-        </span>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, background: '#ecfdf5', color: '#047857', padding: '4px 12px', borderRadius: 20, fontSize: 12, fontWeight: 700 }}>
-          <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#10b981' }} />
-          {num(counts.active_agencies || 0)} Active Agencies
-        </span>
-        {Number(counts.trial_agencies || 0) > 0 && (
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, background: '#fffbeb', color: '#b45309', padding: '4px 12px', borderRadius: 20, fontSize: 12, fontWeight: 700 }}>
-            ● {num(counts.trial_agencies)} In Trial Period
-          </span>
-        )}
-        {Number(counts.suspended_agencies || 0) > 0 && (
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, background: '#fef2f2', color: '#dc2626', padding: '4px 12px', borderRadius: 20, fontSize: 12, fontWeight: 700 }}>
-            ● {num(counts.suspended_agencies)} Suspended
-          </span>
-        )}
-        <span style={{ height: 16, width: 1, background: 'var(--line)', margin: '0 4px' }} />
-        <span style={{ fontSize: 12, color: '#16a34a', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-          <Icon name="shield" size={14} /> 99.99% Multi-Tenant Cloud Uptime
-        </span>
-      </div>
 
       {/* ── Plan Subscriptions & Billing Models Row ── */}
       <div className="grid mb-20 responsive-two-col">
