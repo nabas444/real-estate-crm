@@ -70,7 +70,7 @@ export default function Settings() {
   ];
 
   return (
-    <Layout title="Settings" subtitle="Manage your account, agency and marketing portal">
+    <Layout title="Settings">
       <Tabs tabs={tabs} active={tab} onChange={setTab} />
 
       {tab === 'profile' && (

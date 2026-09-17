@@ -461,11 +461,6 @@ export default function AgencyLandingPageEditor() {
   return (
     <Layout
       title="Agency Landing Page & Theme Editor"
-      subtitle={
-        platformMode
-          ? 'Editing Platform Flagship Default Landing Page (Global Defaults)'
-          : `Customizing dedicated public portal and marketing sections for ${org?.name || 'Your Agency'}`
-      }
       actions={
         <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
           <button
