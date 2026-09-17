@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import { one, many, query } from '../db.js';
 import { authRequired, requireTenant, requireRole, requirePermission, requireAgencyAccount, ROLE_DEFAULT_PERMISSIONS } from '../middleware/auth.js';
 import { asyncHandler, logActivity, buildUpdate } from '../util/helpers.js';
+import notificationService from '../services/notificationService.js';
 
 const router = Router();
 router.use(authRequired, requireTenant);
@@ -176,15 +177,23 @@ router.post(
       commission_rate, req.tenantId, team_id || null, custom_role_id || null, permissions
     ]);
 
-    await logActivity(
-      req.user.id,
-      'create',
-      'user',
-      user.id,
-      `${req.user.name} added team member ${user.name} (${user.role})`,
-      null,
-      req.tenantId
-    );
+    await logActivity({
+      userId: req.user.id,
+      action: 'create',
+      entityType: 'user',
+      entityId: user.id,
+      description: `${req.user.name} added team member ${user.name} (${user.role})`,
+      tenantId: req.tenantId
+    });
+
+    // Send welcome email with login credentials
+    notificationService.sendStaffWelcomeEmail({
+      to: user.email,
+      name: user.name,
+      role: user.role,
+      temporaryPassword: initialPassword,
+      orgName: org?.name || 'Your Agency'
+    }).catch((err) => console.error('Team invite welcome email failed:', err.message));
 
     res.status(201).json(user);
   })

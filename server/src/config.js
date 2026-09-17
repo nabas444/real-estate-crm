@@ -22,6 +22,10 @@ const config = {
   maxUploadMb: parseInt(process.env.MAX_UPLOAD_MB || '25', 10),
   exchangeRateApiUrl: process.env.EXCHANGE_RATE_API_URL || process.env.URL || null,
   exchangeRateApiKey: process.env.EXCHANGE_RATE_API_KEY || null,
+  resendApiKey: process.env.RESEND_API_KEY || process.env.EMAIL_PROVIDER_API_KEY || null,
+  emailFrom: process.env.EMAIL_FROM_ADDRESS || 'NATSTONE HOMES <onboarding@resend.dev>',
+  smsApiKey: process.env.SMS_PROVIDER_API_KEY || null,
+  smsFrom: process.env.SMS_FROM_NUMBER || null,
   db: useDatabaseUrl
     ? {
         connectionString: process.env.DATABASE_URL,

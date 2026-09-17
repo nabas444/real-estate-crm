@@ -35,7 +35,9 @@ import projectRoutes from './routes/projects.js';
 import currencyRoutes from './routes/currency.js';
 import translationRoutes from './routes/translations.js';
 import { runDataIntegrityMigration } from './scripts/migrate-data-integrity.js';
+import { runNotificationPreferencesMigration } from './scripts/migrate-notification-preferences.js';
 import { migrateTenantBranding } from './scripts/migrate-tenant-branding.js';
+
 
 import { runAccountTypesMigration } from './scripts/migrate-account-types.js';
 import { runI18nCurrencyMigration } from './scripts/migrate-i18n-currency.js';
@@ -175,6 +177,7 @@ app.listen(config.port, async () => {
     // 849201948 is a fixed 64-bit advisory lock key for startup schema migrations
     await withAdvisoryLock(849201948, async () => {
       await runDataIntegrityMigration();
+      await runNotificationPreferencesMigration();
       await migrateTenantBranding();
       await runAccountTypesMigration();
       await runI18nCurrencyMigration();

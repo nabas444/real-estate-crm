@@ -1,4 +1,5 @@
 import { query } from '../db.js';
+import { dispatchNotification } from '../services/notificationService.js';
 
 /** Wrap an async route so thrown errors reach the Express error handler. */
 export const asyncHandler = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -85,12 +86,16 @@ export async function notify(optsOrUserId, type, title, body, link, tenantId) {
       tid = optsOrUserId.tenantId;
     }
 
-    await query(
-      `INSERT INTO notifications (user_id, type, title, body, link, tenant_id) VALUES ($1,$2,$3,$4,$5,$6)`,
-      [uId, t || 'info', tit, b || null, l || null, tid || null]
-    );
+    return await dispatchNotification({
+      userId: uId,
+      type: t || 'info',
+      title: tit,
+      body: b,
+      link: l,
+      tenantId: tid
+    });
   } catch (err) {
-    console.error('Failed to create notification:', err.message);
+    console.error('Failed to dispatch notification:', err.message);
   }
 }
 

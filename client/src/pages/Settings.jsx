@@ -8,6 +8,7 @@ import { useToast } from '../components/Toast.jsx';
 import { label as fmtLabel } from '../format.js';
 import ReviewModerationTab from '../components/ReviewModerationTab.jsx';
 import PartnersTab from '../components/PartnersTab.jsx';
+import NotificationsTab from '../components/NotificationsTab.jsx';
 
 export default function Settings() {
   const toast = useToast();
@@ -59,6 +60,7 @@ export default function Settings() {
   const tabs = [
     { value: 'profile', label: 'Profile' },
     { value: 'security', label: 'Security' },
+    { value: 'notifications', label: 'Notifications' },
     ...(isManager
       ? [
           { value: 'agency', label: 'Agency' },
@@ -108,6 +110,8 @@ export default function Settings() {
           <div style={{ marginTop: 18 }}><Button variant="primary" icon="key" onClick={savePassword}>Update password</Button></div>
         </Card>
       )}
+
+      {tab === 'notifications' && <NotificationsTab />}
 
       {tab === 'agency' && (!settings ? <PageLoading /> : (
         <AgencyForm settings={settings} onSaved={(s) => setSettings(s)} />

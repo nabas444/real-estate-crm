@@ -362,6 +362,21 @@ CREATE TABLE notifications (
 CREATE INDEX idx_notifications_user ON notifications(user_id, read);
 CREATE INDEX idx_notifications_tenant ON notifications(tenant_id);
 
+CREATE TABLE notification_preferences (
+  id            SERIAL PRIMARY KEY,
+  user_id       INTEGER REFERENCES users(id) ON DELETE CASCADE,
+  tenant_id     INTEGER REFERENCES organizations(id) ON DELETE CASCADE,
+  channel       TEXT NOT NULL CHECK (channel IN ('in_app', 'email', 'sms')),
+  event_type    TEXT NOT NULL,
+  enabled       BOOLEAN NOT NULL DEFAULT true,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE(user_id, channel, event_type)
+);
+CREATE INDEX idx_notif_pref_user_channel ON notification_preferences(user_id, channel);
+CREATE INDEX idx_notif_pref_tenant ON notification_preferences(tenant_id);
+
+
 
 -- ----------------------------------------------------------------------------
 --  ACTIVITY / AUDIT LOG

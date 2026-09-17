@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import config from '../config.js';
 import { one, many, query, withTransaction } from '../db.js';
 import { asyncHandler, logActivity } from '../util/helpers.js';
+import notificationService from '../services/notificationService.js';
 
 const router = Router();
 
@@ -265,6 +266,28 @@ router.post(
 
       return { lead: newLead, property: prop, agentId: targetAgentId, tenantId: targetTenantId };
     });
+
+    // Send confirmation email to prospective client if email was provided
+    if (email && email.trim()) {
+      notificationService.sendClientInquiryConfirmation({
+        to: email.trim(),
+        name: name.trim(),
+        propertyTitle: property?.title,
+        refCode: property?.ref_code
+      }).catch((err) => console.error('Client confirmation email failed:', err.message));
+    }
+
+    // Fan-out notification to assigned agent (in-app + email + SMS)
+    if (agentId) {
+      notificationService.dispatchNotification({
+        userId: agentId,
+        type: 'lead',
+        title: `New Portal Lead: ${name}`,
+        body: property ? `Inquiry on ${property.title}` : 'General inquiry received via NATSTONE HOMES portal',
+        link: '/leads',
+        tenantId
+      }).catch((err) => console.error('Agent lead dispatch failed:', err.message));
+    }
 
     // Log in CRM activity history
     await logActivity({
@@ -1375,6 +1398,25 @@ router.post(
     }
 
     const { org, targetPlan } = applyResult;
+
+    // Send instant branded confirmation email to the applicant
+    notificationService.sendAgencyApplicationReceivedEmail({
+      to: contactEmail,
+      agencyName: org.name,
+      applicantName: admin_name || org.name
+    }).catch((err) => console.error('Applicant confirmation email failed:', err.message));
+
+    // Notify all active platform Super Admins (in-app + email)
+    const superAdmins = await many("SELECT id, email, name FROM users WHERE role = 'super_admin' AND active = true");
+    for (const sa of superAdmins) {
+      notificationService.dispatchNotification({
+        userId: sa.id,
+        type: 'agency.applied',
+        title: `New ${validAccountType === 'individual' ? 'Solo Agent' : 'Agency'} Application: ${org.name}`,
+        body: `Application received from ${contactEmail}. Click to review and approve workspace.`,
+        link: '/platform/overview'
+      }).catch((err) => console.error('Super Admin application alert failed:', err.message));
+    }
 
     await logActivity({
       userId: null,

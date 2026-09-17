@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import { one, many, query } from '../db.js';
 import { authRequired, requireRole } from '../middleware/auth.js';
 import { asyncHandler, logActivity, buildUpdate } from '../util/helpers.js';
+import notificationService from '../services/notificationService.js';
 
 const router = Router();
 router.use(authRequired);
@@ -109,7 +110,25 @@ router.post(
        RETURNING id, name, email, phone, role, title, avatar_url, commission_rate, tenant_id, active, created_at`,
       [name, email, hash, phone, role, title, avatar_url, commission_rate, tenantId, team_id || null, custom_role_id || null, permissions]
     );
-    await logActivity(req.user.id, 'create', 'user', user.id, `${req.user.name} added user ${name}`, null, tenantId);
+    await logActivity({
+      userId: req.user.id,
+      action: 'create',
+      entityType: 'user',
+      entityId: user.id,
+      description: `${req.user.name} added user ${name}`,
+      tenantId
+    });
+
+    // Send welcome email with login credentials
+    const org = tenantId ? await one('SELECT name FROM organizations WHERE id = $1', [tenantId]) : null;
+    notificationService.sendStaffWelcomeEmail({
+      to: user.email,
+      name: user.name,
+      role: user.role,
+      temporaryPassword: password,
+      orgName: org?.name || 'NATSTONE HOMES'
+    }).catch((err) => console.error('Staff welcome email failed:', err.message));
+
     res.status(201).json(user);
   })
 );

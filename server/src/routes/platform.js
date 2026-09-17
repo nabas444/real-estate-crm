@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import { one, many, query, pool, withTransaction } from '../db.js';
 import { authRequired, requireSuperAdmin } from '../middleware/auth.js';
 import { asyncHandler, logActivity, buildUpdate } from '../util/helpers.js';
+import notificationService from '../services/notificationService.js';
 
 const router = Router();
 router.use(authRequired, requireSuperAdmin);
@@ -639,6 +640,24 @@ router.post(
     });
 
     if (!updated) return res.status(404).json({ error: 'Organization not found' });
+
+    // Send approval email & notification to the agency admin
+    const adminUser = await one("SELECT id, name, email FROM users WHERE tenant_id = $1 AND role = 'admin' LIMIT 1", [updated.id]);
+    if (adminUser?.email) {
+      notificationService.sendAgencyApprovedEmail({
+        to: adminUser.email,
+        agencyName: updated.name
+      }).catch((err) => console.error('Agency approval email failed:', err.message));
+
+      notificationService.dispatchNotification({
+        userId: adminUser.id,
+        type: 'agency.approved',
+        title: '🎉 Workspace Approved & Activated!',
+        body: `Your agency workspace "${updated.name}" has been approved! All features are now unlocked.`,
+        link: '/overview',
+        tenantId: updated.id
+      }).catch((err) => console.error('Agency approval in-app dispatch failed:', err.message));
+    }
 
     await logActivity({
       userId: req.user.id,
