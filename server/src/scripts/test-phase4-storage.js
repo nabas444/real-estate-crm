@@ -52,6 +52,20 @@ async function runTest() {
   assert.ok(!xxeResult.sanitized.includes('ENTITY') && !xxeResult.sanitized.includes('SYSTEM'), 'XXE declarations stripped');
   console.log('   ✓ XXE entity attacks stripped');
 
+  // 1f. Plain <svg onload="alert(1)"> (unclosed and closed variants)
+  const plainUnclosedSvg = `<svg onload="alert(1)">`;
+  const plainUnclosedResult = sanitizeSvg(plainUnclosedSvg);
+  assert.strictEqual(plainUnclosedResult.isClean, false, 'Unclosed malicious SVG must be rejected');
+  assert.ok(!plainUnclosedResult.sanitized.includes('alert'), 'Alert execution must never survive');
+
+  const plainClosedSvg = `<svg onload="alert(1)"></svg>`;
+  const plainClosedResult = sanitizeSvg(plainClosedSvg);
+  assert.strictEqual(plainClosedResult.isClean, true, 'Closed SVG stripped of event handler is safe');
+  assert.ok(!plainClosedResult.sanitized.includes('onload'), 'onload handler must be stripped');
+  assert.ok(!plainClosedResult.sanitized.includes('alert'), 'alert(1) payload must be stripped');
+  assert.strictEqual(plainClosedResult.sanitized, '<svg></svg>', 'Residual content must only be harmless tag');
+  console.log('   ✓ Plain <svg onload="alert(1)"> variants caught and neutralized');
+
   // =========================================================================
   // 2. Storage Service & Database Integration Tests
   // =========================================================================
