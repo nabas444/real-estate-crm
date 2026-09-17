@@ -46,7 +46,6 @@ export default function Maintenance() {
   return (
     <Layout
       title="Maintenance"
-      subtitle="Property upkeep & work orders"
       actions={<Button variant="primary" icon="plus" onClick={() => setModal({ ...EMPTY })}>New Request</Button>}
     >
       <Tabs tabs={TABS} active={status} onChange={setStatus} />

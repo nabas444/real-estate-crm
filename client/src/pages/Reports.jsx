@@ -68,7 +68,7 @@ export default function Reports() {
   );
 
   return (
-    <Layout title="Reports & Analytics" subtitle="Performance across the agency" right={right}>
+    <Layout title="Reports & Analytics" right={right}>
       <Tabs
         tabs={[{ value: 'sales', label: 'Sales' }, { value: 'properties', label: 'Properties' }, { value: 'leads', label: 'Leads' }]}
         active={tab}

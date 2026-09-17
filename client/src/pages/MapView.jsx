@@ -50,7 +50,7 @@ export default function MapView() {
   );
 
   return (
-    <Layout title="Property Map" subtitle={rows ? `${num((rows || []).length)} geolocated listings` : 'Loading…'} right={right}>
+    <Layout title="Property Map" right={right}>
       <div className="filters">
         <div className="seg">
           <button className={listing === '' ? 'active' : ''} onClick={() => setListing('')}>All</button>

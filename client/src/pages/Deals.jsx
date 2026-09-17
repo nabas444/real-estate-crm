@@ -113,7 +113,6 @@ export default function Deals() {
   return (
     <Layout
       title="Sales &amp; Deals"
-      subtitle={pipeline ? `${money(totalValue, { compact: true })} in pipeline · ${wonCount} won (${money(wonValue, { compact: true })})` : 'Loading…'}
       actions={
         <div style={{ display: 'flex', gap: 8 }}>
           <Button variant="ghost" icon="printer" onClick={() => setDocDeal({})}>Doc Generator</Button>

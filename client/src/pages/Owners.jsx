@@ -50,7 +50,6 @@ export default function Owners() {
   return (
     <Layout
       title="Property Owners & Landlords"
-      subtitle={items ? `${num(items.length)} owners & landlords managed` : 'Loading…'}
       actions={<Button variant="primary" icon="plus" onClick={() => setModal({ ...EMPTY })}>Add Owner</Button>}
     >
       <div className="stat-grid mb-20">

@@ -125,7 +125,6 @@ export default function SubscriptionsPlans() {
   return (
     <Layout
       title="Plans & Subscription Tiers"
-      subtitle="Configure SaaS packaging, user/listing quotas, and oversee live tenant billing commitments"
       actions={
         <Button variant="primary" icon="plus" onClick={openNewPlan}>
           Create Plan Tier

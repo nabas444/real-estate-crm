@@ -85,7 +85,6 @@ export default function Finance() {
   return (
     <Layout
       title="Finance"
-      subtitle="Income, expenses & payments"
       right={right}
       actions={
         tab === 'payments'

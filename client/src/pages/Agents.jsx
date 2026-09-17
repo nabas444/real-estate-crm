@@ -28,7 +28,6 @@ export default function Agents() {
   return (
     <Layout
       title="Team"
-      subtitle={items ? `${num(items.length)} members` : 'Loading…'}
       actions={isAdmin && <Button variant="primary" icon="plus" onClick={() => setModal({ ...EMPTY })}>Add Member</Button>}
     >
       <div className="filters">

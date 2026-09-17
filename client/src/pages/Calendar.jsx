@@ -117,7 +117,6 @@ export default function Calendar() {
   return (
     <Layout
       title="Calendar &amp; Appointments"
-      subtitle="Viewings, meetings, deadlines & follow-ups"
       right={right}
       actions={
         <div style={{ display: 'flex', gap: 8 }}>

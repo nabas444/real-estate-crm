@@ -66,7 +66,6 @@ export default function Properties() {
   return (
     <Layout
       title="Properties"
-      subtitle={data ? `${num(data.total)} listings in database` : 'Loading…'}
       actions={
         <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
           {selectedForCompare.length >= 2 && (

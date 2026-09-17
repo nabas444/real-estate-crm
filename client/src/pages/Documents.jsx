@@ -76,7 +76,6 @@ export default function Documents() {
   return (
     <Layout
       title="Document Management"
-      subtitle={items ? `${items.length} central documents across properties, deals & clients` : 'Loading…'}
       actions={
         <div style={{ display: 'flex', gap: 10 }}>
           <Button variant="ghost" icon="printer" onClick={() => setGenModal(true)}>Auto Document Generator</Button>

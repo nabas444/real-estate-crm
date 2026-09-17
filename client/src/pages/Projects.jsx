@@ -81,7 +81,6 @@ export default function Projects() {
   return (
     <Layout
       title="Development Projects & Off-Plan"
-      subtitle="Master-planned communities, under-construction towers, off-plan unit inventory and construction lifecycle"
       actions={
         <div style={{ display: 'flex', gap: 10 }}>
           <Button variant="ghost" icon="refreshCw" onClick={loadProjects}>

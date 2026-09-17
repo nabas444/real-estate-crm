@@ -32,7 +32,6 @@ export default function Clients() {
   return (
     <Layout
       title="Clients"
-      subtitle={items ? `${num(items.length)} contacts` : 'Loading…'}
       actions={<Button variant="primary" icon="plus" onClick={() => setModal({ ...EMPTY })}>Add Client</Button>}
     >
       <div className="filters">

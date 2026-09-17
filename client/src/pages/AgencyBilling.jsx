@@ -48,7 +48,6 @@ export default function AgencyBilling() {
   return (
     <Layout
       title="Agency Subscription & Billing"
-      subtitle="Manage your agency's SaaS tier, seat allocations, property quotas, and billing invoices"
       actions={
         <button className="btn btn-outline" onClick={loadBilling}>
           <Icon name="activity" size={16} /> Refresh

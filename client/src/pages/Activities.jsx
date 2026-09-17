@@ -33,7 +33,6 @@ export default function Activities() {
   return (
     <Layout
       title="System Activity & Audit Log"
-      subtitle="Complete chronological history of user actions, status changes, and records"
     >
       <div className="filters">
         <div className="search">

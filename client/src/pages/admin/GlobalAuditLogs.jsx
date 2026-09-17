@@ -92,7 +92,6 @@ export default function GlobalAuditLogs() {
   return (
     <Layout
       title="Global Audit Logs"
-      subtitle="Security telemetry, cross-tenant operational trail, and regulatory activity stream"
       actions={
         <Button variant="ghost" icon="refreshCw" onClick={loadData}>
           Refresh Stream

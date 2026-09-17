@@ -86,7 +86,6 @@ export default function Dashboard() {
   return (
     <Layout
       title={`Good day, ${firstName || 'there'} 👋`}
-      subtitle={today}
       right={right}
       actions={<Button variant="primary" icon="plus" onClick={() => navigate('/properties/new')}>Add Listing</Button>}
     >

@@ -251,7 +251,6 @@ export default function Organizations() {
   return (
     <Layout
       title="Tenant Organizations"
-      subtitle="Manage multi-tenant brokerage accounts, subscription tiers, seat quotas, and platform access"
       actions={
         <Button variant="primary" icon="plus" onClick={() => { setActionError(null); setShowCreateModal(true); }}>
           Provision New Agency

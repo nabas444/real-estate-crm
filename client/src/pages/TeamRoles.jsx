@@ -131,7 +131,6 @@ export default function TeamRoles() {
     return (
       <Layout
         title="Team & Roles Management"
-        subtitle="Staff accounts, custom RBAC permissions, and department structure"
       >
         <Card style={{ padding: '48px 24px', textAlign: 'center', maxWidth: 640, margin: '40px auto' }}>
           <div
@@ -290,7 +289,6 @@ export default function TeamRoles() {
   return (
     <Layout
       title="Team & Roles Management"
-      subtitle="Staff accounts, custom RBAC permissions, and department structure"
       actions={
         <div style={{ display: 'flex', gap: 10 }}>
           {activeTab === 'members' && (

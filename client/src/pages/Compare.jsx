@@ -56,7 +56,6 @@ export default function Compare() {
   return (
     <Layout
       title="Property Comparison"
-      subtitle="Compare specifications, pricing, and features side-by-side"
       actions={
         <div style={{ display: 'flex', gap: 10 }}>
           <Button variant="ghost" icon="printer" onClick={() => printSection('compare-matrix')}>Print Comparison</Button>

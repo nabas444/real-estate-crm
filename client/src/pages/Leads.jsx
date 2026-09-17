@@ -134,7 +134,6 @@ export default function Leads() {
   return (
     <Layout
       title="Leads"
-      subtitle={`${num(totalLeads)} leads in pipeline`}
       actions={<Button variant="primary" icon="plus" onClick={openNew}>Add Lead</Button>}
     >
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 16 }}>

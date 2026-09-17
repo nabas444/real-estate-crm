@@ -183,7 +183,6 @@ export default function AgencySettings() {
   return (
     <Layout
       title="Agency Branding & Public Presence"
-      subtitle="Configure your brokerage identity, custom theme colors, public portal presence, and directory ranking"
       actions={
         publicAgencyUrl ? (
           <a

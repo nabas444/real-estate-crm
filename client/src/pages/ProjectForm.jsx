@@ -167,7 +167,6 @@ export default function ProjectForm() {
   return (
     <Layout
       title={isEdit ? `Configure: ${form.name}` : 'Provision New Development Project'}
-      subtitle="Establish master-planned community parameters, construction timelines, and off-plan licensing"
       actions={
         <Button variant="ghost" onClick={() => navigate(isEdit ? `/projects/${id}` : '/projects')}>
           Cancel

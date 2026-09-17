@@ -39,7 +39,6 @@ export default function Tasks() {
   return (
     <Layout
       title="Tasks & Follow-ups"
-      subtitle="Stay on top of every commitment"
       actions={<Button variant="primary" icon="plus" onClick={() => setModal({ ...EMPTY, assigned_to: user?.id || '' })}>New Task</Button>}
     >
       <Tabs tabs={SCOPES} active={scope} onChange={setScope} />

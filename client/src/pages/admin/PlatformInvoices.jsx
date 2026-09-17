@@ -193,7 +193,6 @@ export default function PlatformInvoices() {
   return (
     <Layout
       title="Platform SaaS Invoices"
-      subtitle="Billing ledger, monthly subscription charges, revenue settlements, and accounts receivable"
       actions={
         <div style={{ display: 'flex', gap: 10 }}>
           <Button variant="ghost" icon="refreshCw" onClick={loadData}>

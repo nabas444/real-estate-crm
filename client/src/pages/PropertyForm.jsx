@@ -118,8 +118,7 @@ export default function PropertyForm() {
 
   return (
     <Layout
-      title={editing ? 'Edit Property' : 'New Property'}
-      subtitle={editing ? form.title : 'Create a new listing'}
+      title={editing ? (form.title ? `Edit: ${form.title}` : 'Edit Property') : 'New Property'}
       actions={<Button variant="ghost" icon="chevronLeft" onClick={() => navigate(-1)}>Back</Button>}
     >
       <form onSubmit={submit}>
