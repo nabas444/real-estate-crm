@@ -299,27 +299,7 @@ function Topbar({ title, subtitle, actions, onToggleMobile }) {
         <div style={{ minWidth: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             <h1 style={{ whiteSpace: 'nowrap' }}>{title}</h1>
-            {isSuperAdmin ? (
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 5,
-                  background: 'linear-gradient(135deg, #1e1b4b, #312e81)',
-                  color: '#e0e7ff',
-                  padding: '3px 10px',
-                  borderRadius: 14,
-                  fontSize: 11,
-                  fontWeight: 700,
-                  letterSpacing: 0.3,
-                  border: '1px solid #4338ca',
-                  whiteSpace: 'nowrap',
-                  flexShrink: 0,
-                }}
-              >
-                👑 Platform Super Admin
-              </span>
-            ) : (
+            {!isSuperAdmin && user?.organization?.name && (
               <span
                 style={{
                   display: 'inline-flex',
@@ -336,7 +316,7 @@ function Topbar({ title, subtitle, actions, onToggleMobile }) {
                   flexShrink: 0,
                 }}
               >
-                🏢 {user?.organization?.name || 'NATSTONE HOMES'}
+                🏢 {user.organization.name}
               </span>
             )}
           </div>

@@ -41,7 +41,6 @@ export default function PlatformDashboard() {
   return (
     <Layout
       title="Platform Overview"
-      subtitle="NATSTONE HOMES • Executive SaaS telemetry, multi-tenant fleet operations & platform health"
       actions={
         <div style={{ display: 'flex', gap: 10 }}>
           <Button variant="ghost" icon="refreshCw" onClick={loadMetrics}>
