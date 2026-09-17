@@ -64,6 +64,8 @@ export async function runI18nCurrencyMigration() {
       last_updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
       UNIQUE(base_currency, target_currency)
     );
+    ALTER TABLE exchange_rates ADD COLUMN IF NOT EXISTS source VARCHAR(50) DEFAULT 'frankfurter';
+    ALTER TABLE exchange_rates ADD COLUMN IF NOT EXISTS last_updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW();
   `);
 
   // 7. Create content_translations table for dynamic DB content

@@ -204,3 +204,10 @@ export async function runIsolationTests() {
   log('\n🎉 ALL MULTI-TENANT ISOLATION, MARKETPLACE, AND SAAS TESTS PASSED SUCCESSFULLY!');
   return { ok: true, logs };
 }
+
+if (process.argv[1]?.includes('test-multi-tenant-isolation.js')) {
+  runIsolationTests().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}

@@ -31,16 +31,24 @@ async function seed() {
   const adminPw = await bcrypt.hash('admin123', 10);
 
   const users = await pool.query(
-    `INSERT INTO users (name, email, password_hash, phone, role, title, avatar_url, commission_rate) VALUES
-      ('Sarah Coldwell','admin@crm.test',$1,'+1 202 555 0111','admin','Senior Broker','https://i.pravatar.cc/150?img=47',3.00),
-      ('Marcus Vale','marcus@crm.test',$2,'+1 202 555 0122','manager','Sales Manager','https://i.pravatar.cc/150?img=12',2.50),
-      ('Elena Ruiz','elena@crm.test',$2,'+1 202 555 0133','agent','Property Agent','https://i.pravatar.cc/150?img=32',2.00),
-      ('David Okonkwo','david@crm.test',$2,'+1 202 555 0144','agent','Property Agent','https://i.pravatar.cc/150?img=15',2.00),
-      ('Priya Nair','priya@crm.test',$2,'+1 202 555 0155','accountant','Accountant','https://i.pravatar.cc/150?img=45',0.00)
+    `INSERT INTO users (name, email, password_hash, phone, role, title, avatar_url, commission_rate, tenant_id) VALUES
+      ('Sarah Coldwell','admin@crm.test',$1,'+1 202 555 0111','admin','Senior Broker','https://i.pravatar.cc/150?img=47',3.00, 1),
+      ('Marcus Vale','marcus@crm.test',$2,'+1 202 555 0122','manager','Sales Manager','https://i.pravatar.cc/150?img=12',2.50, 1),
+      ('Elena Ruiz','elena@crm.test',$2,'+1 202 555 0133','agent','Property Agent','https://i.pravatar.cc/150?img=32',2.00, 1),
+      ('David Okonkwo','david@crm.test',$2,'+1 202 555 0144','agent','Property Agent','https://i.pravatar.cc/150?img=15',2.00, 1),
+      ('Priya Nair','priya@crm.test',$2,'+1 202 555 0155','accountant','Accountant','https://i.pravatar.cc/150?img=45',0.00, 1)
      RETURNING id, role`,
     [adminPw, pw]
   );
   const [sarah, marcus, elena, david] = users.rows.map((r) => r.id);
+
+  // Ensure SaaS platform owner exists
+  await pool.query(
+    `INSERT INTO users (name, email, password_hash, phone, role, title, tenant_id, active)
+     VALUES ('Platform Owner', 'superadmin@natstonehomes.com', $1, '+1 (202) 555-0001', 'super_admin', 'SaaS Platform Super Admin', NULL, true)
+     ON CONFLICT (email) DO NOTHING;`,
+    [adminPw]
+  );
 
   // ── Properties ───────────────────────────────────────────────────────────
   const props = await pool.query(
@@ -220,6 +228,157 @@ async function seed() {
   await setting('expense_categories', ['Advertising', 'Transportation', 'Office expenses', 'Agent commissions', 'Maintenance', 'Utilities', 'Taxes/fees', 'Other']);
   await setting('income_categories', ['Property sales', 'Rental income', 'Commission', 'Service fees', 'Other income']);
   await setting('payment_methods', ['cash', 'bank_transfer', 'card', 'cheque', 'other']);
+
+  // ── Provision SaaS Demo Tenant Agencies (Apex, Belvedere, Crestview) ────────
+  const testAgencies = [
+    {
+      name: 'Apex Realty Group',
+      slug: 'apex-realty',
+      email: 'contact@apexrealty.test',
+      phone: '+1 (310) 555-1001',
+      address: '9454 Wilshire Blvd, Suite 600',
+      city: 'Beverly Hills, CA',
+      billing_model: 'subscription',
+      custom_price: 149.00,
+      plan_code: 'professional',
+      admin: { name: 'Arthur Vance', email: 'admin@apexrealty.test' },
+      agent: { name: 'Chloe Montgomery', email: 'agent@apexrealty.test' },
+    },
+    {
+      name: 'Belvedere Luxury Estates',
+      slug: 'belvedere-estates',
+      email: 'inquiries@belvedere.test',
+      phone: '+1 (310) 555-2002',
+      address: '10250 Constellation Blvd',
+      city: 'Century City, CA',
+      billing_model: 'commission',
+      custom_commission_rate: 0.50,
+      plan_code: 'starter',
+      admin: { name: 'Julian Thorne', email: 'admin@belvedere.test' },
+      agent: { name: 'Serena Blake', email: 'agent@belvedere.test' },
+    },
+    {
+      name: 'Crestview Commercial Advisory',
+      slug: 'crestview-advisory',
+      email: 'deals@crestview.test',
+      phone: '+1 (213) 555-3003',
+      address: '633 W 5th St, 40th Floor',
+      city: 'Downtown Los Angeles, CA',
+      billing_model: 'hybrid',
+      custom_price: 199.00,
+      custom_commission_rate: 0.25,
+      plan_code: 'enterprise',
+      admin: { name: 'Harrison Shaw', email: 'admin@crestview.test' },
+      agent: { name: 'Dominic Sterling', email: 'agent@crestview.test' },
+    },
+  ];
+
+  for (const agency of testAgencies) {
+    let tenantId;
+    const { rows: existing } = await pool.query('SELECT id FROM organizations WHERE slug = $1', [agency.slug]);
+    if (existing.length > 0) {
+      tenantId = existing[0].id;
+    } else {
+      const { rows: created } = await pool.query(`
+        INSERT INTO organizations (name, slug, email, phone, address, city, billing_model, custom_price, custom_commission_rate, status)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'active')
+        RETURNING id;
+      `, [
+        agency.name,
+        agency.slug,
+        agency.email,
+        agency.phone,
+        agency.address,
+        agency.city,
+        agency.billing_model,
+        agency.custom_price || null,
+        agency.custom_commission_rate || null,
+      ]);
+      tenantId = created[0].id;
+    }
+
+    const { rows: plan } = await pool.query('SELECT id FROM plans WHERE code = $1', [agency.plan_code]);
+    if (plan.length > 0) {
+      await pool.query(`
+        INSERT INTO tenant_subscriptions (tenant_id, plan_id, billing_model, custom_price, custom_commission_rate, status, renewal_date, current_period_end)
+        VALUES ($1, $2, $3, $4, $5, 'active', CURRENT_DATE + INTERVAL '1 month', CURRENT_DATE + INTERVAL '1 month')
+        ON CONFLICT (tenant_id) DO UPDATE SET
+          plan_id = EXCLUDED.plan_id,
+          billing_model = EXCLUDED.billing_model,
+          custom_price = EXCLUDED.custom_price,
+          custom_commission_rate = EXCLUDED.custom_commission_rate;
+      `, [tenantId, plan[0].id, agency.billing_model, agency.custom_price || null, agency.custom_commission_rate || null]);
+    }
+
+    let adminUserId;
+    const { rows: adminRows } = await pool.query('SELECT id FROM users WHERE email = $1', [agency.admin.email]);
+    if (adminRows.length > 0) {
+      adminUserId = adminRows[0].id;
+      await pool.query('UPDATE users SET tenant_id = $1, role = $2 WHERE id = $3', [tenantId, 'admin', adminUserId]);
+    } else {
+      const { rows: newAdmin } = await pool.query(`
+        INSERT INTO users (name, email, password_hash, role, title, tenant_id, active)
+        VALUES ($1, $2, $3, 'admin', 'Principal Agency Broker', $4, true)
+        RETURNING id;
+      `, [agency.admin.name, agency.admin.email, pw, tenantId]);
+      adminUserId = newAdmin[0].id;
+    }
+
+    let agentUserId;
+    const { rows: agentRows } = await pool.query('SELECT id FROM users WHERE email = $1', [agency.agent.email]);
+    if (agentRows.length > 0) {
+      agentUserId = agentRows[0].id;
+      await pool.query('UPDATE users SET tenant_id = $1, role = $2 WHERE id = $3', [tenantId, 'agent', agentUserId]);
+    } else {
+      const { rows: newAgent } = await pool.query(`
+        INSERT INTO users (name, email, password_hash, role, title, tenant_id, active)
+        VALUES ($1, $2, $3, 'agent', 'Licensed Property Associate', $4, true)
+        RETURNING id;
+      `, [agency.agent.name, agency.agent.email, pw, tenantId]);
+      agentUserId = newAgent[0].id;
+    }
+
+    const { rows: propCount } = await pool.query('SELECT COUNT(*)::int AS count FROM properties WHERE tenant_id = $1', [tenantId]);
+    if (propCount[0].count === 0) {
+      await pool.query(`
+        INSERT INTO properties (ref_code, title, type, listing_type, price, location, address, bedrooms, bathrooms, size_sqft, status, published, tenant_id, agent_id)
+        VALUES ($1, $2, 'house', 'sale', 1850000, $3, $4, 4, 3, 3400, 'available', true, $5, $6);
+      `, [
+        `EXCL-${tenantId}-101`,
+        `${agency.name} Signature Residence`,
+        agency.city,
+        agency.address,
+        tenantId,
+        agentUserId,
+      ]);
+
+      await pool.query(`
+        INSERT INTO leads (name, email, phone, intent, status, preferred_location, budget_min, budget_max, tenant_id, assigned_agent_id)
+        VALUES ($1, $2, $3, 'buy', 'interested', $4, 1500000, 2200000, $5, $6);
+      `, [
+        `Prospective Buyer for ${agency.name}`,
+        `buyer.${agency.slug}@testclient.com`,
+        '+1 (310) 555-9999',
+        agency.city,
+        tenantId,
+        agentUserId,
+      ]);
+
+      await pool.query(`
+        INSERT INTO deals (title, stage, value, commission, tenant_id, agent_id)
+        VALUES ($1, 'qualified', 1850000, 46250, $2, $3);
+      `, [
+        `${agency.name} Exclusive Deal #1`,
+        tenantId,
+        agentUserId,
+      ]);
+
+      await pool.query(`
+        INSERT INTO transactions (kind, category, amount, description, tenant_id, agent_id, created_by)
+        VALUES ('income', 'Commission', 46250, 'Escrow Closing Commission Fee', $1, $2, $3);
+      `, [tenantId, agentUserId, adminUserId]);
+    }
+  }
 
   console.log('✓ Seed complete.');
   console.log('\nLogin credentials:');

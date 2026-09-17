@@ -11,6 +11,7 @@ import {
   forceSuspend,
   forceReactivate
 } from '../services/subscriptionLifecycleService.js';
+import { runLifecycleJobWithLock } from '../services/lifecycleCron.js';
 
 const router = Router();
 router.use(authRequired, requireSuperAdmin);
@@ -912,7 +913,7 @@ router.delete(
 router.post(
   '/subscriptions/run-lifecycle-job',
   asyncHandler(async (req, res) => {
-    const summary = await evaluateSubscriptionLifecycle();
+    const summary = await runLifecycleJobWithLock('manual_api');
     res.json({ ok: true, summary });
   })
 );

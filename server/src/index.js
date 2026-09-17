@@ -51,6 +51,7 @@ import { runAccountTypesMigration } from './scripts/migrate-account-types.js';
 import { runI18nCurrencyMigration } from './scripts/migrate-i18n-currency.js';
 import { runIsolationTests } from './scripts/test-multi-tenant-isolation.js';
 import { exchangeRateService } from './services/exchangeRateService.js';
+import { initSubscriptionLifecycleCron } from './services/lifecycleCron.js';
 
 const app = express();
 
@@ -220,6 +221,9 @@ app.listen(config.port, async () => {
       await runI18nCurrencyMigration();
       await exchangeRateService.getRates();
     });
+
+    // Automated daily subscription lifecycle cron (runs at 02:00 AM off-peak)
+    initSubscriptionLifecycleCron();
   } catch (err) {
     console.error('Migration execution error on startup:', err);
   }
