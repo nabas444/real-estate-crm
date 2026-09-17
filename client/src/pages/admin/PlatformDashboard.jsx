@@ -59,7 +59,7 @@ export default function PlatformDashboard() {
       )}
 
       {/* ── High-Level SaaS Financial & Growth KPIs ── */}
-      <div className="stat-grid mb-16">
+      <div className="stat-grid mb-24">
         <StatCard
           icon="dollar"
           tone="purple"
@@ -102,7 +102,7 @@ export default function PlatformDashboard() {
           display: 'flex',
           gap: 12,
           flexWrap: 'wrap',
-          marginBottom: 20,
+          marginBottom: 24,
           padding: '12px 18px',
           background: '#ffffff',
           borderRadius: 16,
