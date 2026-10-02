@@ -5,6 +5,8 @@
  * Exits non-zero on any failure.
  */
 
+import path from 'path';
+import { spawnSync } from 'child_process';
 import jwt from 'jsonwebtoken';
 import config from '../config.js';
 import { pool, one, many, query } from '../db.js';
@@ -474,6 +476,78 @@ async function runAll() {
       })
     });
     assert(resPut.status === 404 || resPut.status === 403, `Expected 404 or 403 on project update, got ${resPut.status}`);
+  });
+
+  // --------------------------------------------------------------------------
+  // B5: Portal Magic Link Hardening & Tenant Validation
+  // --------------------------------------------------------------------------
+  await runTest('SEC-08 (B5)', 'POST /api/portal/auth/magic-link response body never exposes login token or verifyUrl', async () => {
+    const res = await request('/api/portal/auth/magic-link', {
+      method: 'POST',
+      body: {
+        email: 'magic_test_b5@example.com',
+        tenant_id: 1
+      }
+    });
+    assert(res.status === 200, `Expected 200, got ${res.status}`);
+    assert(res.data.testToken === undefined, `Expected testToken to be undefined, got ${res.data.testToken}`);
+    assert(res.data.verifyUrl === undefined, `Expected verifyUrl to be undefined, got ${res.data.verifyUrl}`);
+    assert(res.data.token === undefined, `Expected token to be undefined, got ${res.data.token}`);
+    assert(res.data.ok === true, 'Expected ok: true');
+  });
+
+  await runTest('B5-TenantValidation', 'POST /api/portal/auth/magic-link with unknown tenant_id returns 404 and rejects registration', async () => {
+    const unknownTenantId = 987654;
+    const testEmail = `unknown_tenant_${Date.now()}@example.com`;
+    const res = await request('/api/portal/auth/magic-link', {
+      method: 'POST',
+      body: {
+        email: testEmail,
+        tenant_id: unknownTenantId
+      }
+    });
+    assert(res.status === 404, `Expected 404 for unknown tenant_id, got ${res.status}`);
+    const client = await one('SELECT id FROM clients WHERE lower(email) = $1', [testEmail.toLowerCase()]);
+    assert(!client, 'Client record must not be created for unknown tenant');
+  });
+
+  await runTest('B5-MissingTenantNewClient', 'POST /api/portal/auth/magic-link without tenant_id for new prospect returns 400', async () => {
+    const testEmail = `no_tenant_${Date.now()}@example.com`;
+    const res = await request('/api/portal/auth/magic-link', {
+      method: 'POST',
+      body: {
+        email: testEmail
+      }
+    });
+    assert(res.status === 400, `Expected 400 for new client without tenant_id, got ${res.status}`);
+  });
+
+  await runTest('SEC-09 (B5)', 'Server startup without valid NODE_ENV in production deployment refuses to start', async () => {
+    const serverDir = process.cwd().endsWith('server') ? process.cwd() : path.resolve(process.cwd(), 'server');
+
+    // 1. Bogus NODE_ENV must exit with code 1
+    const r1 = spawnSync(process.execPath, [
+      '--input-type=module',
+      '-e',
+      "import('./src/config.js');"
+    ], {
+      cwd: serverDir,
+      env: { ...process.env, JWT_SECRET: 'test_secret', NODE_ENV: 'bogus_env' }
+    });
+    assert(r1.status === 1, `Expected exit status 1 for invalid NODE_ENV, got ${r1.status}`);
+
+    // 2. Production deployment indicator with unset NODE_ENV must exit with code 1
+    const prodEnv = { ...process.env, JWT_SECRET: 'test_secret', IS_PRODUCTION: 'true' };
+    delete prodEnv.NODE_ENV;
+    const r2 = spawnSync(process.execPath, [
+      '--input-type=module',
+      '-e',
+      "import('./src/config.js');"
+    ], {
+      cwd: serverDir,
+      env: prodEnv
+    });
+    assert(r2.status === 1, `Expected exit status 1 for unset NODE_ENV in deployment, got ${r2.status}`);
   });
 
   console.log('\n========================================================');

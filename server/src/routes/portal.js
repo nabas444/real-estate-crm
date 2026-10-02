@@ -67,20 +67,35 @@ router.post(
 
     const normalizedEmail = email.toLowerCase().trim();
 
+    let resolvedTenantId = null;
+    if (tenant_id !== undefined && tenant_id !== null && tenant_id !== '') {
+      resolvedTenantId = parseInt(tenant_id, 10);
+      if (isNaN(resolvedTenantId)) {
+        return res.status(400).json({ error: 'Invalid tenant_id' });
+      }
+      const org = await one('SELECT id, name FROM organizations WHERE id = $1', [resolvedTenantId]);
+      if (!org) {
+        return res.status(404).json({ error: 'Organization not found' });
+      }
+    }
+
     // 1. Find existing client or create a new prospect client record
     let client = await one(
-      `SELECT * FROM clients WHERE lower(email) = $1 ${tenant_id ? 'AND tenant_id = $2' : ''} LIMIT 1`,
-      tenant_id ? [normalizedEmail, tenant_id] : [normalizedEmail]
+      `SELECT * FROM clients WHERE lower(email) = $1 ${resolvedTenantId ? 'AND tenant_id = $2' : ''} LIMIT 1`,
+      resolvedTenantId ? [normalizedEmail, resolvedTenantId] : [normalizedEmail]
     );
 
     if (!client) {
+      if (!resolvedTenantId) {
+        return res.status(400).json({ error: 'Organization (tenant_id) is required for new portal registration' });
+      }
       const defaultName = normalizedEmail.split('@')[0].replace(/[._-]/g, ' ');
       const clientName = defaultName.charAt(0).toUpperCase() + defaultName.slice(1);
       client = await one(
         `INSERT INTO clients (name, email, type, tenant_id)
          VALUES ($1, $2, 'buyer', $3)
          RETURNING *`,
-        [clientName, normalizedEmail, tenant_id || null]
+        [clientName, normalizedEmail, resolvedTenantId]
       );
     }
 
@@ -111,10 +126,7 @@ router.post(
 
     res.json({
       ok: true,
-      message: 'Magic link dispatched! Please check your inbox to sign in.',
-      // Expose verification token in dev/test for fast automated test assertions
-      testToken: process.env.NODE_ENV !== 'production' ? rawToken : undefined,
-      verifyUrl: process.env.NODE_ENV !== 'production' ? verifyUrl : undefined
+      message: 'Magic link dispatched! Please check your inbox to sign in.'
     });
   })
 );

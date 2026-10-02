@@ -14,6 +14,30 @@ const useDatabaseUrl = Boolean(
       !process.env.PGHOST)
 );
 
+const VALID_ENVS = ['development', 'test', 'production', 'staging'];
+const isRemoteDb = Boolean(
+  useDatabaseUrl &&
+  process.env.DATABASE_URL &&
+  !process.env.DATABASE_URL.includes('localhost') &&
+  !process.env.DATABASE_URL.includes('127.0.0.1')
+);
+const isProdHost = Boolean(process.env.PGHOST && !['localhost', '127.0.0.1'].includes(process.env.PGHOST));
+const isDeployment = isRemoteDb || isProdHost || Boolean(process.env.RENDER || process.env.VERCEL || process.env.FLY_APP_NAME || process.env.AWS_EXECUTION_ENV || process.env.IS_PRODUCTION);
+
+if (isDeployment && process.env.NODE_ENV !== 'production') {
+  console.error(`FATAL: In a production deployment environment, NODE_ENV must be set to "production". Currently: "${process.env.NODE_ENV}". Exiting process.`);
+  process.exit(1);
+}
+
+if (process.env.NODE_ENV && !VALID_ENVS.includes(process.env.NODE_ENV)) {
+  console.error(`FATAL: Invalid NODE_ENV "${process.env.NODE_ENV}". Must be one of: ${VALID_ENVS.join(', ')}. Exiting process.`);
+  process.exit(1);
+}
+
+if (!process.env.NODE_ENV) {
+  console.warn('WARNING: NODE_ENV is not set. Defaulting to development.');
+}
+
 const config = {
   port: parseInt(process.env.PORT || '4000', 10),
   clientUrl: process.env.CLIENT_URL || 'http://localhost:5173',

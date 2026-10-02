@@ -123,17 +123,33 @@ const publicPostLimiter = rateLimit({
   message: { error: 'Too many submissions from this IP, please try again after 15 minutes.' },
 });
 
-// Client portal magic-link request limiter: 5 requests per 15 min per IP
-const magicLinkLimiter = rateLimit({
+// Client portal magic-link request limiters: per IP and per email
+const magicLinkIpLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: process.env.RATE_LIMIT_MAGIC_LINK ? parseInt(process.env.RATE_LIMIT_MAGIC_LINK, 10) : 5,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many requests from this IP, please try again after 15 minutes.' },
 });
+
+const magicLinkEmailLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: process.env.RATE_LIMIT_MAGIC_LINK_EMAIL ? parseInt(process.env.RATE_LIMIT_MAGIC_LINK_EMAIL, 10) : 5,
+  keyGenerator: (req) => {
+    const email = req.body?.email?.toLowerCase()?.trim() || '';
+    return `magic_email_${email || req.ip}`;
+  },
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many magic link requests for this email address. Please try again after 15 minutes.' }
+});
+
 app.use('/api/portal/auth/magic-link', (req, res, next) => {
   if (req.method === 'POST') {
-    return magicLinkLimiter(req, res, next);
+    return magicLinkIpLimiter(req, res, (err) => {
+      if (err) return next(err);
+      return magicLinkEmailLimiter(req, res, next);
+    });
   }
   next();
 });

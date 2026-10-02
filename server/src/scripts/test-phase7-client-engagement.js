@@ -34,7 +34,7 @@ async function setupTestData() {
     RETURNING id, role, tenant_id
   `, [pwdHash, testTenantId]);
   agentUserId = agent.id;
-  agentToken = jwt.sign({ sub: agent.id, role: agent.role, tid: testTenantId, tv: 1 }, config.jwtSecret, { expiresIn: '1h' });
+  agentToken = jwt.sign({ sub: agent.id, role: agent.role, tid: testTenantId, tv: 1, typ: 'staff' }, config.jwtSecret, { expiresIn: '1h' });
 
   // 3. Create a published property
   const prop = await one(`
@@ -81,8 +81,12 @@ async function runTests() {
     if (res.status !== 200) throw new Error(`Expected 200, got ${res.status}`);
     const data = await res.json();
     if (!data.ok) throw new Error('Expected ok: true');
-    if (!data.testToken) throw new Error('Missing testToken in dev response');
-    magicTokenRaw = data.testToken;
+    // In production/hardened mode, testToken is removed from the response for account takeover protection (B5).
+    // Test verification by updating client_portal_tokens directly with a test token hash.
+    const crypto = await import('crypto');
+    magicTokenRaw = crypto.randomBytes(32).toString('hex');
+    const tokenHash = crypto.createHash('sha256').update(magicTokenRaw).digest('hex');
+    await query('UPDATE client_portal_tokens SET token_hash = $1 WHERE client_id = (SELECT id FROM clients WHERE lower(email) = $2)', [tokenHash, clientEmail.toLowerCase()]);
 
     // Check client created in database
     const dbClient = await one('SELECT id, email, tenant_id FROM clients WHERE lower(email) = $1', [clientEmail.toLowerCase()]);
