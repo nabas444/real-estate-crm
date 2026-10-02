@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import fs from 'fs';
 import path from 'path';
+import jwt from 'jsonwebtoken';
+import config from '../config.js';
 import { one, many, query } from '../db.js';
 import { authRequired } from '../middleware/auth.js';
 import { upload, UPLOAD_DIR } from '../middleware/upload.js';
@@ -12,7 +14,59 @@ import {
 } from '../services/storageService.js';
 
 const router = Router();
-router.use(authRequired);
+
+// File view authorization middleware: accepts either a scoped file_view token or an authenticated staff session
+export async function fileViewAuth(req, res, next) {
+  const fileId = Number(req.params.id);
+  const authHeader = req.headers.authorization || '';
+  const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
+  const queryToken = req.query?.token || null;
+  const token = bearerToken || queryToken;
+
+  if (!token) {
+    return res.status(401).json({ error: 'Authentication required' });
+  }
+
+  try {
+    const payload = jwt.verify(token, config.jwtSecret);
+
+    if (payload.typ === 'file_view') {
+      const targetFid = Number(payload.fid || payload.fileId);
+      if (targetFid !== fileId) {
+        return res.status(403).json({ error: 'Forbidden: Token is not authorized for this file' });
+      }
+      req.fileAuth = { typ: 'file_view', fileId: targetFid, tenantId: payload.tenantId };
+      return next();
+    }
+
+    if (payload.typ === 'staff' && payload.tv !== undefined) {
+      const user = await one(`SELECT id, role, active, token_version, tenant_id FROM users WHERE id = $1`, [payload.sub]);
+      if (!user || !user.active) {
+        return res.status(401).json({ error: 'Invalid or deactivated user account' });
+      }
+      if (payload.tv !== user.token_version) {
+        return res.status(401).json({ error: 'Session has been invalidated. Please sign in again.' });
+      }
+      req.user = user;
+      req.tenantId = user.tenant_id;
+      req.isSuperAdmin = user.role === 'super_admin';
+      return next();
+    }
+
+    return res.status(401).json({ error: 'Invalid token type for file access' });
+  } catch (err) {
+    return res.status(401).json({ error: 'Invalid or expired token' });
+  }
+}
+
+// Protect all standard file management routes with staff authRequired
+router.use((req, res, next) => {
+  // Allow fileViewAuth to handle /:id/view and /:id/stream
+  if (req.path.endsWith('/view') || req.path.endsWith('/stream')) {
+    return next();
+  }
+  return authRequired(req, res, next);
+});
 
 const VALID_ENTITIES = ['property', 'client', 'deal', 'lead', 'user', 'site_config'];
 
@@ -260,16 +314,21 @@ function streamFileWithRange(req, res, filePath, mimeType, filename = null) {
 // GET /api/files/:id/stream — streaming video/media playback with explicit HTTP Range support
 router.get(
   '/:id/stream',
+  fileViewAuth,
   asyncHandler(async (req, res) => {
     const file = await one('SELECT * FROM files WHERE id = $1', [req.params.id]);
     if (!file) return res.status(404).json({ error: 'File not found' });
 
-    if (file.tenant_id && !req.isSuperAdmin && file.tenant_id !== req.tenantId) {
+    if (req.fileAuth) {
+      if (file.tenant_id && req.fileAuth.tenantId && file.tenant_id !== req.fileAuth.tenantId) {
+        return res.status(403).json({ error: 'Forbidden: You do not have access to this document' });
+      }
+    } else if (file.tenant_id && !req.isSuperAdmin && file.tenant_id !== req.tenantId) {
       return res.status(403).json({ error: 'Forbidden: You do not have access to this document' });
     }
 
     if (file.storage_provider === 's3') {
-      const signedUrl = await getSignedViewUrl(file, 3600, req.user.id);
+      const signedUrl = await getSignedViewUrl(file, 3600, req.user?.id || null);
       return res.redirect(signedUrl);
     }
 
@@ -285,17 +344,22 @@ router.get(
 // GET /api/files/:id/view — secure authenticated/signed inline file viewer with range support for media
 router.get(
   '/:id/view',
+  fileViewAuth,
   asyncHandler(async (req, res) => {
     const file = await one('SELECT * FROM files WHERE id = $1', [req.params.id]);
     if (!file) return res.status(404).json({ error: 'File not found' });
 
     // Multi-tenant authorization check
-    if (file.tenant_id && !req.isSuperAdmin && file.tenant_id !== req.tenantId) {
+    if (req.fileAuth) {
+      if (file.tenant_id && req.fileAuth.tenantId && file.tenant_id !== req.fileAuth.tenantId) {
+        return res.status(403).json({ error: 'Forbidden: You do not have access to this document' });
+      }
+    } else if (file.tenant_id && !req.isSuperAdmin && file.tenant_id !== req.tenantId) {
       return res.status(403).json({ error: 'Forbidden: You do not have access to this document' });
     }
 
     if (file.storage_provider === 's3') {
-      const signedUrl = await getSignedViewUrl(file, 300, req.user.id);
+      const signedUrl = await getSignedViewUrl(file, 300, req.user?.id || null);
       return res.redirect(signedUrl);
     }
 

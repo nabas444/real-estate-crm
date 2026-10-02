@@ -16,16 +16,14 @@ const router = Router();
 export async function portalAuthRequired(req, res, next) {
   try {
     const authHeader = req.headers.authorization || '';
-    const token = authHeader.startsWith('Bearer ')
-      ? authHeader.slice(7)
-      : (req.query?.token || null);
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
 
     if (!token) {
       return res.status(401).json({ error: 'Client portal authentication required' });
     }
 
     const payload = jwt.verify(token, config.jwtSecret);
-    if (payload.role !== 'client' || !payload.sub) {
+    if (payload.typ !== 'client' || payload.role !== 'client' || !payload.sub) {
       return res.status(403).json({ error: 'Invalid client portal credentials' });
     }
 
@@ -164,7 +162,8 @@ router.post(
         sub: client.id,
         email: client.email,
         tenantId: client.tenant_id,
-        role: 'client'
+        role: 'client',
+        typ: 'client'
       },
       config.jwtSecret,
       { expiresIn: '30d' }

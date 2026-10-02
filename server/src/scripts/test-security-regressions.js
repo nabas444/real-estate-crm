@@ -223,6 +223,78 @@ async function runAll() {
     assert(res.status === 400, `Expected 400 for cross-tenant custom_role_id, got ${res.status}`);
   });
 
+  // --------------------------------------------------------------------------
+  // B2 & B3 Tests: Token Isolation and JWT Token Types
+  // --------------------------------------------------------------------------
+  await runTest('SEC-04 (B2)', 'Portal client token cannot access staff routes (/api/users, /api/auth/me)', async () => {
+    const clientToken = makeToken({
+      sub: 1, // Notice sub is 1, matching staff user 1
+      email: 'client@example.com',
+      tenantId: 1,
+      role: 'client',
+      typ: 'client'
+    });
+
+    const resUsers = await request('/api/users', {
+      headers: { Authorization: `Bearer ${clientToken}` }
+    });
+    assert(resUsers.status === 401, `Expected 401 on /api/users, got ${resUsers.status}`);
+
+    const resMe = await request('/api/auth/me', {
+      headers: { Authorization: `Bearer ${clientToken}` }
+    });
+    assert(resMe.status === 401, `Expected 401 on /api/auth/me, got ${resMe.status}`);
+  });
+
+  await runTest('B2-PortalGuard', 'Staff token cannot access client portal routes (/api/portal/me)', async () => {
+    const res = await request('/api/portal/me', {
+      headers: { Authorization: `Bearer ${tokens.tenant1Admin.token}` }
+    });
+    assert(res.status === 403 || res.status === 401, `Expected 403 or 401 on /api/portal/me, got ${res.status}`);
+  });
+
+  await runTest('SEC-05 (B3)', 'File signed-URL token cannot access staff routes (/api/auth/me, /api/users)', async () => {
+    const fileToken = makeToken({
+      sub: 'file_1',
+      fid: 1,
+      fileId: 1,
+      tenantId: 1,
+      typ: 'file_view'
+    });
+
+    const resMe = await request('/api/auth/me', {
+      headers: { Authorization: `Bearer ${fileToken}` }
+    });
+    assert(resMe.status === 401, `Expected 401 on /api/auth/me, got ${resMe.status}`);
+
+    const resUsers = await request('/api/users', {
+      headers: { Authorization: `Bearer ${fileToken}` }
+    });
+    assert(resUsers.status === 401, `Expected 401 on /api/users, got ${resUsers.status}`);
+  });
+
+  await runTest('SEC-06 (H7/B2/B3)', 'Normal API endpoints reject token in ?token= query parameter', async () => {
+    const res = await request(`/api/users?token=${encodeURIComponent(tokens.tenant1Admin.token)}`);
+    assert(res.status === 401, `Expected 401 on /api/users?token=..., got ${res.status}`);
+  });
+
+  await runTest('B3-FileViewScope', 'File view token for file 1 cannot view file 2', async () => {
+    let file1 = await one("SELECT id FROM files LIMIT 1");
+    if (!file1) {
+      file1 = await one("INSERT INTO files (tenant_id, entity_type, entity_id, original_name, stored_name, file_size, mime_type, storage_provider, uploaded_by) VALUES (1, 'property', 1, 'test.pdf', 'test.pdf', 100, 'application/pdf', 'local', 1) RETURNING id");
+    }
+    const otherId = file1.id + 9999;
+    const fileToken = makeToken({
+      sub: `file_${file1.id}`,
+      fid: file1.id,
+      tenantId: 1,
+      typ: 'file_view'
+    });
+
+    const res = await request(`/api/files/${otherId}/view?token=${encodeURIComponent(fileToken)}`);
+    assert(res.status === 403 || res.status === 401, `Expected 403 or 401 for wrong file id, got ${res.status}`);
+  });
+
   console.log('\n========================================================');
   console.log(`Results: ${passedCount} passed, ${failedCount} failed`);
   console.log('========================================================\n');

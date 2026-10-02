@@ -70,25 +70,27 @@ export const ROLE_DEFAULT_PERMISSIONS = {
 
 export const authenticateToken = authRequired;
 
-/** Optional auth: attaches req.user and req.tenantId if valid token present, but doesn't block */
+/** Optional auth: attaches req.user and req.tenantId if valid staff token present, but doesn't block */
 export async function optionalAuth(req, res, next) {
   try {
     const header = req.headers.authorization || '';
-    const token = header.startsWith('Bearer ') ? header.slice(7) : (req.query?.token || null);
+    const token = header.startsWith('Bearer ') ? header.slice(7) : null;
     if (token) {
       const payload = jwt.verify(token, config.jwtSecret);
-      const user = await one(`SELECT id, role, tenant_id FROM users WHERE id = $1 AND active = true`, [payload.sub]);
-      if (user) {
-        req.user = user;
-        req.tenantId = user.tenant_id;
+      if (payload.typ === 'staff' && payload.tv !== undefined) {
+        const user = await one(`SELECT id, role, tenant_id, token_version, active FROM users WHERE id = $1 AND active = true`, [payload.sub]);
+        if (user && user.token_version === payload.tv) {
+          req.user = user;
+          req.tenantId = user.tenant_id;
+        }
       }
     }
   } catch (_) {}
   next();
 }
 
-/** Verify Bearer token, attach req.user, req.tenantId, req.isSuperAdmin and permissions */
-export async function authRequired(req, res, next) {
+/** Specific auth for SSE streams where browser EventSource cannot send custom headers */
+export async function sseAuthRequired(req, res, next) {
   if (req.user) return next();
   try {
     const header = req.headers.authorization || '';
@@ -96,6 +98,49 @@ export async function authRequired(req, res, next) {
     if (!token) return res.status(401).json({ error: 'Authentication required' });
 
     const payload = jwt.verify(token, config.jwtSecret);
+    if (payload.typ !== 'staff') {
+      return res.status(401).json({ error: 'Invalid token type: staff token required for notifications stream' });
+    }
+    if (payload.tv === undefined || payload.tv === null) {
+      return res.status(401).json({ error: 'Invalid token: token version required' });
+    }
+
+    const user = await one(`SELECT id, role, active, token_version, tenant_id FROM users WHERE id = $1`, [payload.sub]);
+    if (!user || !user.active) {
+      return res.status(401).json({ error: 'Invalid or deactivated user account' });
+    }
+    if (payload.tv !== user.token_version) {
+      return res.status(401).json({ error: 'Session has been invalidated. Please sign in again.' });
+    }
+
+    req.user = user;
+    req.tenantId = user.tenant_id;
+    next();
+  } catch (err) {
+    return res.status(401).json({ error: 'Invalid or expired token' });
+  }
+}
+
+/** Verify Bearer token, attach req.user, req.tenantId, req.isSuperAdmin and permissions */
+export async function authRequired(req, res, next) {
+  if (req.user) return next();
+  try {
+    const header = req.headers.authorization || '';
+    const token = header.startsWith('Bearer ') ? header.slice(7) : null;
+    if (!token) return res.status(401).json({ error: 'Authentication required' });
+
+    const payload = jwt.verify(token, config.jwtSecret);
+
+    // B2: Enforce token type — only 'staff' tokens are accepted on normal API routes
+    if (payload.typ !== 'staff') {
+      return res.status(401).json({ error: 'Invalid token type: staff token required' });
+    }
+
+    // B2: Require token_version (tv) claim
+    if (payload.tv === undefined || payload.tv === null) {
+      return res.status(401).json({ error: 'Invalid token: token version required' });
+    }
+
     const user = await one(`
       SELECT 
         u.id, u.name, u.email, u.role, u.title, u.phone, u.avatar_url, u.active,
@@ -119,7 +164,7 @@ export async function authRequired(req, res, next) {
     }
 
     // Session revocation check via token_version
-    if (payload.tv !== undefined && user.token_version !== undefined && payload.tv !== user.token_version) {
+    if (payload.tv !== user.token_version) {
       return res.status(401).json({ error: 'Session has been invalidated. Please sign in again.' });
     }
 
@@ -223,7 +268,8 @@ export function signToken(user) {
       role: user.role, 
       tenant_id: user.tenant_id,
       is_super_admin: user.role === 'super_admin',
-      tv: user.token_version || 1
+      tv: user.token_version !== undefined ? user.token_version : 1,
+      typ: 'staff'
     }, 
     config.jwtSecret, 
     { expiresIn: config.jwtExpiresIn }

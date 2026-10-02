@@ -397,10 +397,11 @@ export async function getSignedViewUrl(fileRecord, expiresInSeconds = config.sig
   // 2. Local File signed token
   const token = jwt.sign(
     {
-      sub: userId || fileRecord.uploaded_by,
+      sub: `file_${fileRecord.id}`,
+      fid: fileRecord.id,
       fileId: fileRecord.id,
       tenantId: fileRecord.tenant_id,
-      type: 'file_view'
+      typ: 'file_view'
     },
     config.jwtSecret,
     { expiresIn: expiresInSeconds }

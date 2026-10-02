@@ -1,17 +1,19 @@
 import { Router } from 'express';
 import { one, many, query } from '../db.js';
-import { authRequired } from '../middleware/auth.js';
+import { authRequired, sseAuthRequired } from '../middleware/auth.js';
 import { asyncHandler } from '../util/helpers.js';
 import { registerClient, sendToUser } from '../services/sseService.js';
 import { dispatchNotification } from '../services/notificationService.js';
 
 const router = Router();
-router.use(authRequired);
 
-// GET /api/notifications/stream — real-time SSE push stream
-router.get('/stream', (req, res) => {
+// GET /api/notifications/stream — real-time SSE push stream (supports query token for browser EventSource)
+router.get('/stream', sseAuthRequired, (req, res) => {
   registerClient(req, res);
 });
+
+// Protect all standard notification endpoints with standard Bearer authRequired
+router.use(authRequired);
 
 // POST /api/notifications/test-send — trigger test notification (dispatches via SSE + DB)
 router.post(
