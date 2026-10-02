@@ -17,7 +17,7 @@ router.get(
       sort = 'created_at', order = 'desc', limit = 50, offset = 0,
     } = req.query;
 
-    const conds = ['p.published = true'];
+    const conds = ['p.published = true', "(o.status IS NULL OR o.status NOT IN ('suspended', 'cancelled', 'expired'))"];
     const vals = [];
 
     const add = (sqlTemplate, ...vs) => {
@@ -75,7 +75,7 @@ router.get(
     );
 
     const countVals = vals.slice(0, vals.length - 2);
-    const { rows: cr } = await query(`SELECT COUNT(*)::int AS total FROM properties p ${where}`, countVals);
+    const { rows: cr } = await query(`SELECT COUNT(*)::int AS total FROM properties p LEFT JOIN organizations o ON o.id = p.tenant_id ${where}`, countVals);
     res.json({ items, total: cr[0].total });
   })
 );
@@ -85,7 +85,7 @@ router.get(
   '/featured',
   asyncHandler(async (req, res) => {
     const { agency } = req.query;
-    const conds = ['p.published = true', 'p.featured = true'];
+    const conds = ['p.published = true', 'p.featured = true', "(o.status IS NULL OR o.status NOT IN ('suspended', 'cancelled', 'expired'))"];
     const vals = [];
 
     if (agency) {
@@ -134,7 +134,8 @@ router.get(
        FROM properties p
        LEFT JOIN users u ON u.id = p.agent_id
        LEFT JOIN organizations o ON o.id = p.tenant_id
-       WHERE (p.id::text = $1 OR p.slug = $1) AND p.published = true`,
+       WHERE (p.id::text = $1 OR p.slug = $1) AND p.published = true
+         AND (o.status IS NULL OR o.status NOT IN ('suspended', 'cancelled', 'expired'))`,
       [req.params.id]
     );
 
@@ -167,7 +168,7 @@ router.get(
   '/agents',
   asyncHandler(async (req, res) => {
     const { agency } = req.query;
-    const conds = ["u.role IN ('agent', 'manager')", "u.active = true"];
+    const conds = ["u.role IN ('agent', 'manager')", "u.active = true", "(o.status IS NULL OR o.status NOT IN ('suspended', 'cancelled', 'expired'))"];
     const vals = [];
 
     if (agency) {
@@ -695,7 +696,9 @@ router.get(
               (SELECT url FROM files f WHERE f.entity_type='property' AND f.entity_id=p.id AND f.category='photo'
                ORDER BY f.sort_order LIMIT 1) AS cover
        FROM properties p
+       LEFT JOIN organizations o ON o.id = p.tenant_id
        WHERE p.published = true AND p.latitude IS NOT NULL AND p.longitude IS NOT NULL
+         AND (o.status IS NULL OR o.status NOT IN ('suspended', 'cancelled', 'expired'))
        ${areaWhere}
        ORDER BY p.featured DESC, p.created_at DESC`,
       areaVals
@@ -703,23 +706,27 @@ router.get(
 
     // Available areas with counts
     const areas = await many(
-      `SELECT COALESCE(neighborhood, location) AS name,
+      `SELECT COALESCE(p.neighborhood, p.location) AS name,
               COUNT(*)::int AS count,
-              AVG(price)::numeric(12,0) AS avg_price,
-              MIN(latitude) AS sample_lat,
-              MIN(longitude) AS sample_lng
-       FROM properties
-       WHERE published = true AND COALESCE(neighborhood, location) IS NOT NULL
+              AVG(p.price)::numeric(12,0) AS avg_price,
+              MIN(p.latitude) AS sample_lat,
+              MIN(p.longitude) AS sample_lng
+       FROM properties p
+       LEFT JOIN organizations o ON o.id = p.tenant_id
+       WHERE p.published = true AND COALESCE(p.neighborhood, p.location) IS NOT NULL
+         AND (o.status IS NULL OR o.status NOT IN ('suspended', 'cancelled', 'expired'))
        GROUP BY 1
        ORDER BY count DESC`
     );
 
     // Property type distribution
     const typeDistribution = await many(
-      `SELECT type, COUNT(*)::int AS count, AVG(price)::numeric(12,0) AS avg_price
-       FROM properties
-       WHERE published = true
-       GROUP BY type
+      `SELECT p.type, COUNT(*)::int AS count, AVG(p.price)::numeric(12,0) AS avg_price
+       FROM properties p
+       LEFT JOIN organizations o ON o.id = p.tenant_id
+       WHERE p.published = true
+         AND (o.status IS NULL OR o.status NOT IN ('suspended', 'cancelled', 'expired'))
+       GROUP BY p.type
        ORDER BY count DESC`
     );
 
@@ -955,7 +962,7 @@ router.get(
       q, location, project_type, status, min_price, max_price, agency, sort = 'featured', limit = 20, offset = 0
     } = req.query;
 
-    const conds = ['p.published = true'];
+    const conds = ['p.published = true', "(o.status IS NULL OR o.status NOT IN ('suspended', 'cancelled', 'expired'))"];
     const vals = [];
 
     const add = (sqlTemplate, ...vs) => {
@@ -1012,7 +1019,7 @@ router.get(
     );
 
     const countVals = vals.slice(0, vals.length - 2);
-    const { rows: cr } = await query(`SELECT COUNT(*)::int AS total FROM development_projects p ${where}`, countVals);
+    const { rows: cr } = await query(`SELECT COUNT(*)::int AS total FROM development_projects p LEFT JOIN organizations o ON o.id = p.tenant_id ${where}`, countVals);
 
     res.json({ items, total: cr[0]?.total || 0 });
   })
@@ -1039,6 +1046,7 @@ router.get(
        LEFT JOIN users u ON u.id = p.lead_agent_id
        LEFT JOIN properties u_prop ON u_prop.project_id = p.id
        WHERE (p.slug = $1 OR p.id::text = $1) AND p.published = true
+         AND (o.status IS NULL OR o.status NOT IN ('suspended', 'cancelled', 'expired'))
        GROUP BY p.id, u.name, u.avatar_url, u.phone, u.email, u.title, o.name, o.logo_url`,
       [slug]
     );

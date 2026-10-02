@@ -983,6 +983,217 @@ async function runAll() {
     assert(res.data?.error, 'Error message must be present in response');
   });
 
+  // ── H4: Billing Gaps & Subscription Lifecycle Enforcement ─────────────────
+
+  const pastDueOrg = await one(
+    `INSERT INTO organizations (name, slug, status, account_type)
+     VALUES ($1, $2, 'past_due', 'agency') RETURNING *`,
+    [`Past Due Org ${Date.now()}`, `past-due-${Date.now()}`]
+  );
+  await query(
+    `INSERT INTO tenant_subscriptions (tenant_id, plan_id, status, billing_cycle, current_period_start, current_period_end)
+     VALUES ($1, 2, 'past_due', 'monthly', now() - INTERVAL '35 days', now() - INTERVAL '5 days')`,
+    [pastDueOrg.id]
+  );
+  const pastDueAdmin = await one(
+    `INSERT INTO users (name, email, password_hash, role, active, tenant_id, token_version)
+     VALUES ($1, $2, 'dummy_hash', 'admin', true, $3, 1) RETURNING *`,
+    ['Past Due Admin', `pastdue_admin_${Date.now()}@example.com`, pastDueOrg.id]
+  );
+  const pastDueToken = makeToken({
+    sub: pastDueAdmin.id,
+    role: pastDueAdmin.role,
+    tenant_id: pastDueOrg.id,
+    tv: 1,
+    typ: 'staff'
+  });
+
+  const cancelledOrg = await one(
+    `INSERT INTO organizations (name, slug, status, account_type)
+     VALUES ($1, $2, 'cancelled', 'agency') RETURNING *`,
+    [`Cancelled Org ${Date.now()}`, `cancelled-${Date.now()}`]
+  );
+  await query(
+    `INSERT INTO tenant_subscriptions (tenant_id, plan_id, status, billing_cycle, current_period_start, current_period_end)
+     VALUES ($1, 2, 'cancelled', 'monthly', now() - INTERVAL '60 days', now() - INTERVAL '30 days')`,
+    [cancelledOrg.id]
+  );
+  const cancelledAdmin = await one(
+    `INSERT INTO users (name, email, password_hash, role, active, tenant_id, token_version)
+     VALUES ($1, $2, 'dummy_hash', 'admin', true, $3, 1) RETURNING *`,
+    ['Cancelled Admin', `cancelled_admin_${Date.now()}@example.com`, cancelledOrg.id]
+  );
+  const cancelledToken = makeToken({
+    sub: cancelledAdmin.id,
+    role: cancelledAdmin.role,
+    tenant_id: cancelledOrg.id,
+    tv: 1,
+    typ: 'staff'
+  });
+
+  const suspendedOrg = await one(
+    `INSERT INTO organizations (name, slug, status, account_type)
+     VALUES ($1, $2, 'suspended', 'agency') RETURNING *`,
+    [`Suspended Org ${Date.now()}`, `suspended-${Date.now()}`]
+  );
+  const bcryptMod = (await import('bcryptjs')).default;
+  const suspendedPassword = 'SuspendedPass123!';
+  const suspendedHash = await bcryptMod.hash(suspendedPassword, 10);
+  const suspendedUser = await one(
+    `INSERT INTO users (name, email, password_hash, role, active, tenant_id, token_version)
+     VALUES ($1, $2, $3, 'agent', true, $4, 1) RETURNING *`,
+    ['Suspended Agent', `suspended_agent_${Date.now()}@example.com`, suspendedHash, suspendedOrg.id]
+  );
+  const suspendedToken = makeToken({
+    sub: suspendedUser.id,
+    role: suspendedUser.role,
+    tenant_id: suspendedOrg.id,
+    tv: 1,
+    typ: 'staff'
+  });
+
+  const cancelledPassword = 'CancelledPass123!';
+  const cancelledHash = await bcryptMod.hash(cancelledPassword, 10);
+  await query('UPDATE users SET password_hash = $1 WHERE id = $2', [cancelledHash, cancelledAdmin.id]);
+
+  await runTest('BIL-01 (H4)', 'past_due tenant is granted read access (200) but blocked on write access (402 SUBSCRIPTION_PAST_DUE_READ_ONLY)', async () => {
+    // 1. Read access allowed
+    const readRes = await request('/api/properties', {
+      headers: { Authorization: `Bearer ${pastDueToken}` }
+    });
+    assert(readRes.status === 200, `Past-due tenant read must return 200, got ${readRes.status}`);
+
+    // 2. Write access blocked with HTTP 402
+    const writeRes = await request('/api/properties', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${pastDueToken}` },
+      body: {
+        title: 'Past Due Property Attempt',
+        type: 'apartment',
+        listing_type: 'sale',
+        price: 200000
+      }
+    });
+    assert(writeRes.status === 402, `Past-due tenant write must return 402, got ${writeRes.status}`);
+    assert(writeRes.data?.code === 'SUBSCRIPTION_PAST_DUE_READ_ONLY', `Expected SUBSCRIPTION_PAST_DUE_READ_ONLY, got ${writeRes.data?.code}`);
+  });
+
+  await runTest('BIL-02 (H4)', 'past_due tenant cannot add staff (402) or update settings (402)', async () => {
+    // 1. Adding staff blocked with 402
+    const staffRes = await request('/api/tenant/team', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${pastDueToken}` },
+      body: {
+        name: 'New Past Due Staff',
+        email: `staff_pastdue_${Date.now()}@example.com`,
+        role: 'agent'
+      }
+    });
+    assert(staffRes.status === 402, `Past-due tenant adding staff must return 402, got ${staffRes.status}`);
+    assert(staffRes.data?.code === 'SUBSCRIPTION_PAST_DUE_READ_ONLY', `Expected SUBSCRIPTION_PAST_DUE_READ_ONLY, got ${staffRes.data?.code}`);
+
+    // 2. Updating settings blocked with 402
+    const settingsRes = await request('/api/settings', {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${pastDueToken}` },
+      body: {
+        key: 'general',
+        value: { company_name: 'Past Due Tamper' }
+      }
+    });
+    assert(settingsRes.status === 402, `Past-due tenant updating settings must return 402, got ${settingsRes.status}`);
+    assert(settingsRes.data?.code === 'SUBSCRIPTION_PAST_DUE_READ_ONLY', `Expected SUBSCRIPTION_PAST_DUE_READ_ONLY, got ${settingsRes.data?.code}`);
+  });
+
+  await runTest('BIL-03 (H4)', 'cancelled tenant denied access to dashboard, settings, users, reports (403)', async () => {
+    const endpoints = [
+      '/api/dashboard',
+      '/api/settings',
+      '/api/users',
+      '/api/reports/pipeline',
+      '/api/tenant/info'
+    ];
+
+    for (const ep of endpoints) {
+      const res = await request(ep, {
+        headers: { Authorization: `Bearer ${cancelledToken}` }
+      });
+      assert(res.status === 403, `Cancelled tenant accessing ${ep} must return 403, got ${res.status}`);
+    }
+  });
+
+  await runTest('BIL-04 (H4)', 'suspended and cancelled tenant users are denied login and API access (403)', async () => {
+    // 1. Suspended user login blocked
+    const suspLogin = await request('/api/auth/login', {
+      method: 'POST',
+      body: {
+        email: suspendedUser.email,
+        password: suspendedPassword
+      }
+    });
+    assert(suspLogin.status === 403, `Suspended user login must return 403, got ${suspLogin.status}`);
+
+    // 2. Suspended user API blocked
+    const suspApi = await request('/api/properties', {
+      headers: { Authorization: `Bearer ${suspendedToken}` }
+    });
+    assert(suspApi.status === 403, `Suspended user API call must return 403, got ${suspApi.status}`);
+
+    // 3. Cancelled user login blocked
+    const cancLogin = await request('/api/auth/login', {
+      method: 'POST',
+      body: {
+        email: cancelledAdmin.email,
+        password: cancelledPassword
+      }
+    });
+    assert(cancLogin.status === 403, `Cancelled user login must return 403, got ${cancLogin.status}`);
+
+    // 4. Cancelled user API blocked
+    const cancApi = await request('/api/properties', {
+      headers: { Authorization: `Bearer ${cancelledToken}` }
+    });
+    assert(cancApi.status === 403, `Cancelled user API call must return 403, got ${cancApi.status}`);
+  });
+
+  await runTest('BIL-05 (H4)', 'cancelled and suspended agency listings are hidden from public property endpoints', async () => {
+    // Create published properties for cancelled and suspended orgs
+    const cancProp = await one(
+      `INSERT INTO properties (tenant_id, title, price, type, status, published)
+       VALUES ($1, 'Cancelled Agency Penthouse', 990000, 'apartment', 'available', true) RETURNING *`,
+      [cancelledOrg.id]
+    );
+    const suspProp = await one(
+      `INSERT INTO properties (tenant_id, title, price, type, status, published)
+       VALUES ($1, 'Suspended Agency Villa', 880000, 'house', 'available', true) RETURNING *`,
+      [suspendedOrg.id]
+    );
+
+    try {
+      // 1. Public list excludes cancelled and suspended agency properties
+      const listRes = await request('/api/public/properties?limit=100');
+      assert(listRes.status === 200, `Public properties list must return 200, got ${listRes.status}`);
+      const ids = (listRes.data?.items || []).map(p => p.id);
+      assert(!ids.includes(cancProp.id), `Public properties list must not include cancelled agency property ${cancProp.id}`);
+      assert(!ids.includes(suspProp.id), `Public properties list must not include suspended agency property ${suspProp.id}`);
+
+      // 2. Public detail for cancelled agency returns 404
+      const cancDetail = await request(`/api/public/properties/${cancProp.id}`);
+      assert(cancDetail.status === 404, `Public detail for cancelled agency property must return 404, got ${cancDetail.status}`);
+
+      // 3. Public detail for suspended agency returns 404
+      const suspDetail = await request(`/api/public/properties/${suspProp.id}`);
+      assert(suspDetail.status === 404, `Public detail for suspended agency property must return 404, got ${suspDetail.status}`);
+    } finally {
+      await query('DELETE FROM properties WHERE id IN ($1, $2)', [cancProp.id, suspProp.id]);
+    }
+  });
+
+  // Cleanup H4 test data
+  await query('DELETE FROM tenant_subscriptions WHERE tenant_id IN ($1, $2, $3)', [pastDueOrg.id, cancelledOrg.id, suspendedOrg.id]);
+  await query('DELETE FROM users WHERE tenant_id IN ($1, $2, $3)', [pastDueOrg.id, cancelledOrg.id, suspendedOrg.id]);
+  await query('DELETE FROM organizations WHERE id IN ($1, $2, $3)', [pastDueOrg.id, cancelledOrg.id, suspendedOrg.id]);
+
   console.log('\n========================================================');
   console.log(`Results: ${passedCount} passed, ${failedCount} failed`);
   console.log('========================================================\n');

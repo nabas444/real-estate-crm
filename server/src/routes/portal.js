@@ -29,7 +29,7 @@ export async function portalAuthRequired(req, res, next) {
 
     const client = await one(`
       SELECT c.*,
-             o.name AS organization_name, o.logo_url AS organization_logo, o.slug AS organization_slug,
+             o.name AS organization_name, o.logo_url AS organization_logo, o.slug AS organization_slug, o.status AS organization_status,
              u.id AS agent_id, u.name AS agent_name, u.email AS agent_email, u.phone AS agent_phone,
              u.avatar_url AS agent_avatar, u.title AS agent_title
       FROM clients c
@@ -40,6 +40,13 @@ export async function portalAuthRequired(req, res, next) {
 
     if (!client) {
       return res.status(401).json({ error: 'Client account not found' });
+    }
+
+    if (['suspended', 'cancelled', 'expired'].includes(client.organization_status)) {
+      return res.status(403).json({
+        error: `Portal access is unavailable because the agency is ${client.organization_status}.`,
+        code: client.organization_status === 'expired' ? 'SUBSCRIPTION_EXPIRED' : (client.organization_status === 'cancelled' ? 'SUBSCRIPTION_CANCELLED' : 'SUBSCRIPTION_SUSPENDED')
+      });
     }
 
     req.client = client;
@@ -73,9 +80,15 @@ router.post(
       if (isNaN(resolvedTenantId)) {
         return res.status(400).json({ error: 'Invalid tenant_id' });
       }
-      const org = await one('SELECT id, name FROM organizations WHERE id = $1', [resolvedTenantId]);
+      const org = await one('SELECT id, name, status FROM organizations WHERE id = $1', [resolvedTenantId]);
       if (!org) {
         return res.status(404).json({ error: 'Organization not found' });
+      }
+      if (['suspended', 'cancelled', 'expired'].includes(org.status)) {
+        return res.status(403).json({
+          error: `Portal access is unavailable because the agency is ${org.status}.`,
+          code: org.status === 'expired' ? 'SUBSCRIPTION_EXPIRED' : (org.status === 'cancelled' ? 'SUBSCRIPTION_CANCELLED' : 'SUBSCRIPTION_SUSPENDED')
+        });
       }
     }
 
@@ -84,6 +97,16 @@ router.post(
       `SELECT * FROM clients WHERE lower(email) = $1 ${resolvedTenantId ? 'AND tenant_id = $2' : ''} LIMIT 1`,
       resolvedTenantId ? [normalizedEmail, resolvedTenantId] : [normalizedEmail]
     );
+
+    if (client) {
+      const org = await one('SELECT id, name, status FROM organizations WHERE id = $1', [client.tenant_id]);
+      if (org && ['suspended', 'cancelled', 'expired'].includes(org.status)) {
+        return res.status(403).json({
+          error: `Portal access is unavailable because the agency is ${org.status}.`,
+          code: org.status === 'expired' ? 'SUBSCRIPTION_EXPIRED' : (org.status === 'cancelled' ? 'SUBSCRIPTION_CANCELLED' : 'SUBSCRIPTION_SUSPENDED')
+        });
+      }
+    }
 
     if (!client) {
       if (!resolvedTenantId) {
@@ -160,7 +183,7 @@ router.post(
 
     const client = await one(`
       SELECT c.*,
-             o.name AS organization_name, o.logo_url AS organization_logo, o.slug AS organization_slug,
+             o.name AS organization_name, o.logo_url AS organization_logo, o.slug AS organization_slug, o.status AS organization_status,
              u.id AS agent_id, u.name AS agent_name, u.email AS agent_email, u.phone AS agent_phone,
              u.avatar_url AS agent_avatar, u.title AS agent_title
       FROM clients c
@@ -168,6 +191,17 @@ router.post(
       LEFT JOIN users u ON u.id = c.assigned_agent_id
       WHERE c.id = $1
     `, [record.client_id]);
+
+    if (!client) {
+      return res.status(401).json({ error: 'Client account not found' });
+    }
+
+    if (['suspended', 'cancelled', 'expired'].includes(client.organization_status)) {
+      return res.status(403).json({
+        error: `Portal access is unavailable because the agency is ${client.organization_status}.`,
+        code: client.organization_status === 'expired' ? 'SUBSCRIPTION_EXPIRED' : (client.organization_status === 'cancelled' ? 'SUBSCRIPTION_CANCELLED' : 'SUBSCRIPTION_SUSPENDED')
+      });
+    }
 
     const sessionToken = jwt.sign(
       {

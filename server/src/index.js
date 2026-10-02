@@ -256,7 +256,10 @@ app.use([
   '/api/settings',
   '/api/reports',
   '/api/reviews',
-  '/api/partners'
+  '/api/partners',
+  '/api/dashboard',
+  '/api/activities',
+  '/api/notifications'
 ], authRequired, requireActiveSubscription);
 
 // API routes

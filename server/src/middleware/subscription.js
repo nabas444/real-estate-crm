@@ -33,13 +33,25 @@ export async function requireActiveSubscription(req, res, next) {
 
     // 1. Expired, Suspended, or Cancelled: block all access
     if (status === 'expired' || status === 'suspended' || status === 'cancelled') {
+      const code = status === 'expired' ? 'SUBSCRIPTION_EXPIRED' : (status === 'cancelled' ? 'SUBSCRIPTION_CANCELLED' : 'SUBSCRIPTION_SUSPENDED');
       return res.status(403).json({
         error: `Your workspace subscription is ${status}. Access is restricted until renewed.`,
-        code: status === 'expired' ? 'SUBSCRIPTION_EXPIRED' : 'SUBSCRIPTION_SUSPENDED'
+        code
       });
     }
 
-    // 2. 'active', 'past_due', 'grace_period', 'trial': has access per spec
+    // 2. Past due / grace period: read-only access (GET/HEAD/OPTIONS allowed, writes blocked with HTTP 402)
+    if (status === 'past_due' || status === 'grace_period') {
+      const isReadMethod = ['GET', 'HEAD', 'OPTIONS'].includes(req.method.toUpperCase());
+      if (!isReadMethod) {
+        return res.status(402).json({
+          error: 'Your workspace subscription is past due. Writes are restricted until payment is made.',
+          code: 'SUBSCRIPTION_PAST_DUE_READ_ONLY'
+        });
+      }
+    }
+
+    // 3. 'active', 'trial': full access
     next();
   } catch (err) {
     next(err);

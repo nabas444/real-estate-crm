@@ -212,7 +212,7 @@ async function runTest() {
 
   // 5b. Test requireActiveSubscription enforcement on past_due tenant
   const tenantAdminToken = jwt.sign(
-    { sub: orgAdmin.id, role: orgAdmin.role, tenant_id: testOrg.id, tv: 1 },
+    { sub: orgAdmin.id, role: orgAdmin.role, tenant_id: testOrg.id, tv: 1, typ: 'staff' },
     config.jwtSecret,
     { expiresIn: '1h' }
   );
@@ -245,8 +245,8 @@ async function runTest() {
 
   // 5c. Super Admin Records Payment & Reactivates Workspace
   console.log('\n💳 6. Testing Super Admin Payment Recording & Full Reactivation...');
-  const saUser = await one(`SELECT id, role FROM users WHERE role = 'super_admin' LIMIT 1`);
-  const saToken = jwt.sign({ sub: saUser.id, role: 'super_admin' }, config.jwtSecret, { expiresIn: '1h' });
+  const saUser = await one(`SELECT id, role, token_version FROM users WHERE role = 'super_admin' LIMIT 1`);
+  const saToken = jwt.sign({ sub: saUser.id, role: 'super_admin', tv: saUser.token_version || 1, typ: 'staff' }, config.jwtSecret, { expiresIn: '1h' });
 
   const payRes = await fetch(`${API}/platform/organizations/${testOrg.id}/subscription/override`, {
     method: 'POST',

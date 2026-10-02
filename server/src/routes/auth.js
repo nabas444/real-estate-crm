@@ -42,8 +42,11 @@ router.post(
       });
     }
 
-    if (user.role !== 'super_admin' && user.tenant_id && user.organization_status === 'suspended') {
-      return res.status(403).json({ error: 'Your agency account has been suspended. Please contact platform administration.' });
+    if (user.role !== 'super_admin' && user.tenant_id && ['suspended', 'cancelled', 'expired'].includes(user.organization_status)) {
+      return res.status(403).json({
+        error: `Your agency account is ${user.organization_status}. Please contact platform administration.`,
+        code: user.organization_status === 'expired' ? 'SUBSCRIPTION_EXPIRED' : (user.organization_status === 'cancelled' ? 'SUBSCRIPTION_CANCELLED' : 'SUBSCRIPTION_SUSPENDED')
+      });
     }
 
     const ok = await bcrypt.compare(password, user.password_hash);

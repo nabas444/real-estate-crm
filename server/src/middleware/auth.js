@@ -177,9 +177,12 @@ export async function authRequired(req, res, next) {
 
     const isSuperAdmin = user.role === 'super_admin';
 
-    // Prevent non-super_admins from accessing if their organization is suspended or cancelled
-    if (!isSuperAdmin && user.tenant_id && user.organization_status === 'suspended') {
-      return res.status(403).json({ error: 'Your organization account is suspended. Please contact platform support.' });
+    // Prevent non-super_admins from accessing if their organization is suspended, cancelled, or expired
+    if (!isSuperAdmin && user.tenant_id && ['suspended', 'cancelled', 'expired'].includes(user.organization_status)) {
+      return res.status(403).json({
+        error: `Your organization account is ${user.organization_status}. Please contact platform support.`,
+        code: user.organization_status === 'expired' ? 'SUBSCRIPTION_EXPIRED' : (user.organization_status === 'cancelled' ? 'SUBSCRIPTION_CANCELLED' : 'SUBSCRIPTION_SUSPENDED')
+      });
     }
 
     // Build effective permissions array
