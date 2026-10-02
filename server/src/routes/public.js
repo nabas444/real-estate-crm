@@ -206,36 +206,105 @@ router.post(
       return res.status(400).json({ error: 'Please provide either a phone number or an email address' });
     }
 
-    const { lead, property, agentId, tenantId } = await withTransaction(async (dbClient) => {
+    const { lead, property, agentId, tenantId, orgName } = await withTransaction(async (dbClient) => {
       let prop = null;
       let targetAgentId = null;
       let targetTenantId = null;
+      let targetOrgName = null;
 
       if (property_id) {
         const propRes = await dbClient.query(
-          'SELECT id, title, ref_code, type, listing_type, location, price, agent_id, tenant_id FROM properties WHERE id = $1 FOR UPDATE',
+          `SELECT p.id, p.title, p.ref_code, p.type, p.listing_type, p.location, p.price, p.agent_id, p.tenant_id,
+                  o.name AS agency_name, o.status AS agency_status
+           FROM properties p
+           LEFT JOIN organizations o ON o.id = p.tenant_id
+           WHERE p.id = $1 FOR UPDATE`,
           [property_id]
         );
         prop = propRes.rows[0] || null;
         if (prop) {
+          if (['suspended', 'cancelled', 'expired'].includes(prop.agency_status)) {
+            const err = new Error('This listing belongs to an agency that is currently not accepting inquiries');
+            err.statusCode = 403;
+            throw err;
+          }
           targetAgentId = prop.agent_id;
           targetTenantId = prop.tenant_id;
+          targetOrgName = prop.agency_name;
           // Increment inquiry counter on property
           await dbClient.query('UPDATE properties SET inquiries = inquiries + 1 WHERE id = $1', [prop.id]);
         }
       }
 
-      // Default to first active agent if unassigned
-      if (!targetAgentId) {
-        const defaultAgentRes = await dbClient.query("SELECT id, tenant_id FROM users WHERE role IN ('agent', 'manager') AND active = true ORDER BY id ASC LIMIT 1");
-        const defaultAgent = defaultAgentRes.rows[0];
-        targetAgentId = defaultAgent?.id || null;
-        targetTenantId = targetTenantId || defaultAgent?.tenant_id || null;
+      // If no property or property unassigned to tenant, resolve from agency/tenant_id
+      if (!targetTenantId) {
+        const agencyRef = req.body.tenant_id || req.body.agency || req.body.agency_slug || req.query.agency;
+        if (agencyRef) {
+          const orgRes = await dbClient.query(
+            `SELECT id, name, status FROM organizations WHERE (slug = $1 OR id::text = $1) LIMIT 1`,
+            [String(agencyRef).trim()]
+          );
+          const org = orgRes.rows[0];
+          if (!org) {
+            const err = new Error('Agency not found');
+            err.statusCode = 404;
+            throw err;
+          }
+          if (['suspended', 'cancelled', 'expired'].includes(org.status)) {
+            const err = new Error('This agency is currently not accepting inquiries');
+            err.statusCode = 403;
+            throw err;
+          }
+          targetTenantId = org.id;
+          targetOrgName = org.name;
+        }
+      }
+
+      // If still unassigned (general platform marketplace inquiry), default to platform primary agency
+      if (!targetTenantId) {
+        const defaultOrgRes = await dbClient.query("SELECT id, name FROM organizations ORDER BY id ASC LIMIT 1");
+        targetTenantId = defaultOrgRes.rows[0]?.id || 1;
+        targetOrgName = defaultOrgRes.rows[0]?.name || 'Real Estate CRM';
+      }
+
+      if (!targetOrgName) {
+        const orgRes = await dbClient.query('SELECT name FROM organizations WHERE id = $1', [targetTenantId]);
+        targetOrgName = orgRes.rows[0]?.name || 'Real Estate CRM';
+      }
+
+      // Route to an active agent in this specific tenant
+      if (targetAgentId) {
+        // Verify targetAgentId belongs to targetTenantId and is active
+        const agentCheck = await dbClient.query(
+          "SELECT id FROM users WHERE id = $1 AND tenant_id = $2 AND active = true",
+          [targetAgentId, targetTenantId]
+        );
+        if (!agentCheck.rows[0]) {
+          targetAgentId = null;
+        }
+      }
+
+      if (!targetAgentId && targetTenantId) {
+        // Prefer an active agent or manager within this tenant
+        const defaultAgentRes = await dbClient.query(
+          "SELECT id FROM users WHERE tenant_id = $1 AND role IN ('agent', 'manager') AND active = true ORDER BY id ASC LIMIT 1",
+          [targetTenantId]
+        );
+        targetAgentId = defaultAgentRes.rows[0]?.id || null;
+
+        // Fallback to any active user (such as admin) in this tenant
+        if (!targetAgentId) {
+          const fallbackUser = await dbClient.query(
+            "SELECT id FROM users WHERE tenant_id = $1 AND active = true ORDER BY id ASC LIMIT 1",
+            [targetTenantId]
+          );
+          targetAgentId = fallbackUser.rows[0]?.id || null;
+        }
       }
 
       const leadNotes = prop
         ? `Public Portal Inquiry for "${prop.title}" (${prop.ref_code}):\n${message || 'Interested in scheduling a viewing.'}`
-        : `General Website Inquiry:\n${message || 'Requesting more information.'}`;
+        : `General Website Inquiry for ${targetOrgName}:\n${message || 'Requesting more information.'}`;
 
       // Create lead in CRM with tenant_id attached
       const leadRes = await dbClient.query(
@@ -269,14 +338,14 @@ router.post(
           [
             targetAgentId,
             `New Portal Lead: ${name}`,
-            prop ? `Inquiry on ${prop.title}` : 'General inquiry received via NATSTONE HOMES portal',
+            prop ? `Inquiry on ${prop.title}` : `General inquiry received via ${targetOrgName} portal`,
             '/leads',
             targetTenantId
           ]
         );
       }
 
-      return { lead: newLead, property: prop, agentId: targetAgentId, tenantId: targetTenantId };
+      return { lead: newLead, property: prop, agentId: targetAgentId, tenantId: targetTenantId, orgName: targetOrgName };
     });
 
     // Send confirmation email to prospective client if email was provided
@@ -295,7 +364,7 @@ router.post(
         userId: agentId,
         type: 'lead',
         title: `New Portal Lead: ${name}`,
-        body: property ? `Inquiry on ${property.title}` : 'General inquiry received via NATSTONE HOMES portal',
+        body: property ? `Inquiry on ${property.title}` : `General inquiry received via ${orgName} portal`,
         link: '/leads',
         tenantId
       }).catch((err) => console.error('Agent lead dispatch failed:', err.message));
@@ -313,7 +382,7 @@ router.post(
 
     res.status(201).json({
       ok: true,
-      message: 'Thank you! Your inquiry has been received. Our NATSTONE HOMES agent will contact you shortly.',
+      message: `Thank you! Your inquiry has been received. Our ${orgName} agent will contact you shortly.`,
       lead_id: lead.id,
     });
   })

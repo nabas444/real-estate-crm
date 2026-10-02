@@ -1397,6 +1397,51 @@ async function runAll() {
     }
   });
 
+  // ── H8: Public Inquiry Tenant Routing ───────────────────────────────────
+
+  await runTest('ISO-13 (H8)', 'Public general inquiry from Agency B routes to Agency B and its agent', async () => {
+    const org2 = await one("SELECT id, slug, name FROM organizations WHERE id = 2");
+    assert(org2, 'Tenant 2 organization must exist');
+
+    // 1. Submit general inquiry specifying agency slug
+    const res = await request('/api/public/inquiries', {
+      method: 'POST',
+      body: {
+        name: 'Agency 2 Prospect',
+        email: `inquiry_t2_${Date.now()}@example.com`,
+        message: 'Looking for property in Apex area',
+        agency: org2.slug
+      }
+    });
+
+    assert(res.status === 201, `Expected 201 on general inquiry for tenant 2, got ${res.status}: ${JSON.stringify(res.data)}`);
+    assert(res.data.lead_id, 'Response must return lead_id');
+    assert(res.data.message && res.data.message.includes(org2.name), `Response message should include agency name ${org2.name}, got ${res.data.message}`);
+
+    const lead = await one('SELECT id, tenant_id, assigned_agent_id FROM leads WHERE id = $1', [res.data.lead_id]);
+    assert(lead, 'Lead must exist in database');
+    assert(lead.tenant_id === 2, `Lead must belong to tenant 2, got tenant_id ${lead.tenant_id}`);
+
+    if (lead.assigned_agent_id) {
+      const agent = await one('SELECT id, tenant_id FROM users WHERE id = $1', [lead.assigned_agent_id]);
+      assert(agent && agent.tenant_id === 2, `Assigned agent must belong to tenant 2, got ${agent?.tenant_id}`);
+    }
+
+    // 2. Reject inquiry for nonexistent agency
+    const res404 = await request('/api/public/inquiries', {
+      method: 'POST',
+      body: {
+        name: 'Ghost Prospect',
+        email: 'ghost@example.com',
+        agency: 'nonexistent-ghost-agency-999'
+      }
+    });
+    assert(res404.status === 404, `Expected 404 for invalid agency, got ${res404.status}`);
+
+    // Cleanup
+    await query('DELETE FROM leads WHERE id = $1', [lead.id]);
+  });
+
   console.log('\n========================================================');
   console.log(`Results: ${passedCount} passed, ${failedCount} failed`);
   console.log('========================================================\n');

@@ -99,6 +99,8 @@ export default function AgencyPublicPage() {
       setSubmittingInquiry(true);
       const res = await publicApi.post('/inquiries', {
         ...inquiryForm,
+        agency: slug,
+        tenant_id: agency?.id,
         property_id: inquiryModalProp?.id || null,
         intent: inquiryModalProp?.listing_type || 'buy',
       });

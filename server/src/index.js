@@ -333,7 +333,7 @@ app.use((err, req, res, next) => {
     stack: err.stack
   });
 
-  const status = err.status || (err.message && (err.message.includes('Security validation failed') || err.message.includes('SVG')) ? 400 : 500);
+  const status = err.status || err.statusCode || (err.message && (err.message.includes('Security validation failed') || err.message.includes('SVG')) ? 400 : 500);
 
   res.status(status).json({
     error: err.message || 'Server error',
