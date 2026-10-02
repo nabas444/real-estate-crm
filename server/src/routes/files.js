@@ -4,7 +4,7 @@ import path from 'path';
 import jwt from 'jsonwebtoken';
 import config from '../config.js';
 import { one, many, query } from '../db.js';
-import { authRequired } from '../middleware/auth.js';
+import { authRequired, requirePermission } from '../middleware/auth.js';
 import { upload, UPLOAD_DIR, PRIVATE_UPLOAD_DIR } from '../middleware/upload.js';
 import { asyncHandler, logActivity } from '../util/helpers.js';
 import {
@@ -85,6 +85,7 @@ const VALID_ENTITIES = ['property', 'client', 'deal', 'lead', 'user', 'site_conf
 //   multipart/form-data:  files[], entity_type, entity_id, category, doc_type, expiry_date, notes
 router.post(
   '/',
+  requirePermission('files:write'),
   upload.array('files', 20),
   asyncHandler(async (req, res) => {
     const { entity_type, entity_id, category = 'document', doc_type, expiry_date, notes } = req.body;
@@ -190,6 +191,7 @@ router.post(
 // GET /api/files/stats — stats for document management hub
 router.get(
   '/stats',
+  requirePermission('files:read'),
   asyncHandler(async (req, res) => {
     const tid = req.tenantId || (req.isSuperAdmin && req.query.tenant_id ? parseInt(req.query.tenant_id, 10) : null);
     const tfWhere = tid ? `WHERE tenant_id = ${tid}` : '';
@@ -210,6 +212,7 @@ router.get(
 // GET /api/files — list with search, entity_type, category, doc_type, expiring filters
 router.get(
   '/',
+  requirePermission('files:read'),
   asyncHandler(async (req, res) => {
     const { entity_type, entity_id, category, doc_type, q, expiring } = req.query;
     const conds = [];
@@ -259,6 +262,7 @@ router.get(
 // PUT /api/files/:id — update metadata
 router.put(
   '/:id',
+  requirePermission('files:write'),
   asyncHandler(async (req, res) => {
     const { category, doc_type, expiry_date, notes, sort_order } = req.body;
     let tenantScope = '';
@@ -395,6 +399,7 @@ router.get(
 // GET /api/files/:id/download — secure authenticated file download
 router.get(
   '/:id/download',
+  requirePermission('files:read'),
   asyncHandler(async (req, res) => {
     const file = await one('SELECT * FROM files WHERE id = $1', [req.params.id]);
     if (!file) return res.status(404).json({ error: 'File not found' });
@@ -421,6 +426,7 @@ router.get(
 // GET /api/files/:id/signed-url — get short-lived signed URL for client access
 router.get(
   '/:id/signed-url',
+  requirePermission('files:read'),
   asyncHandler(async (req, res) => {
     const file = await one('SELECT * FROM files WHERE id = $1', [req.params.id]);
     if (!file) return res.status(404).json({ error: 'File not found' });
@@ -438,6 +444,7 @@ router.get(
 // DELETE /api/files/:id — remove record and delete from storage
 router.delete(
   '/:id',
+  requirePermission('files:delete'),
   asyncHandler(async (req, res) => {
     let tenantScope = '';
     const vals = [req.params.id];

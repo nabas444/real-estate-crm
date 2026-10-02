@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { one, many, query } from '../db.js';
-import { authRequired, requireRole } from '../middleware/auth.js';
+import { authRequired, requirePermission } from '../middleware/auth.js';
 import { requireFeature } from '../middleware/planLimits.js';
 import { asyncHandler, logActivity, buildUpdate } from '../util/helpers.js';
 import { validateTenantForeignKeys } from '../util/tenantGuard.js';
@@ -9,11 +9,10 @@ const router = Router();
 router.use(authRequired);
 router.use(requireFeature('finance.all'));
 
-const financeRole = requireRole('admin', 'manager', 'accountant');
-
 // ── Transactions ────────────────────────────────────────────────────────────
 router.get(
   '/transactions',
+  requirePermission('transactions:read'),
   asyncHandler(async (req, res) => {
     const { kind, category, from, to } = req.query;
     const conds = [];
@@ -43,7 +42,7 @@ router.get(
 
 router.post(
   '/transactions',
-  financeRole,
+  requirePermission('transactions:write'),
   asyncHandler(async (req, res) => {
     const b = req.body;
     if (!b.kind || !b.category) return res.status(400).json({ error: 'kind and category are required' });
@@ -67,7 +66,7 @@ router.post(
 
 router.put(
   '/transactions/:id',
-  financeRole,
+  requirePermission('transactions:write'),
   asyncHandler(async (req, res) => {
     if (req.body.deal_id !== undefined || req.body.property_id !== undefined || req.body.agent_id !== undefined) {
       await validateTenantForeignKeys({
@@ -93,7 +92,7 @@ router.put(
 
 router.delete(
   '/transactions/:id',
-  financeRole,
+  requirePermission('transactions:delete'),
   asyncHandler(async (req, res) => {
     const vals = [req.params.id];
     let tenantScope = '';
@@ -109,6 +108,7 @@ router.delete(
 // ── Payments ─────────────────────────────────────────────────────────────────
 router.get(
   '/payments',
+  requirePermission('transactions:read'),
   asyncHandler(async (req, res) => {
     const { status } = req.query;
     const conds = [];
@@ -135,7 +135,7 @@ router.get(
 
 router.post(
   '/payments',
-  financeRole,
+  requirePermission('transactions:write'),
   asyncHandler(async (req, res) => {
     const b = req.body;
     const tenantId = req.tenantId || b.tenant_id;
@@ -159,7 +159,7 @@ router.post(
 
 router.put(
   '/payments/:id',
-  financeRole,
+  requirePermission('transactions:write'),
   asyncHandler(async (req, res) => {
     if (req.body.client_id !== undefined || req.body.property_id !== undefined || req.body.deal_id !== undefined) {
       await validateTenantForeignKeys({
@@ -185,7 +185,7 @@ router.put(
 
 router.patch(
   '/payments/:id/status',
-  financeRole,
+  requirePermission('transactions:write'),
   asyncHandler(async (req, res) => {
     const { status } = req.body;
     const paidAt = status === 'paid' ? new Date() : null;
@@ -206,7 +206,7 @@ router.patch(
 
 router.delete(
   '/payments/:id',
-  financeRole,
+  requirePermission('transactions:delete'),
   asyncHandler(async (req, res) => {
     const vals = [req.params.id];
     let tenantScope = '';
@@ -222,6 +222,7 @@ router.delete(
 // ── Summary / financial report ──────────────────────────────────────────────
 router.get(
   '/summary',
+  requirePermission('transactions:read'),
   asyncHandler(async (req, res) => {
     const tid = req.tenantId || (req.isSuperAdmin && req.query.tenant_id ? parseInt(req.query.tenant_id, 10) : null);
     const tenantFilter = tid ? `AND tenant_id = ${tid}` : '';

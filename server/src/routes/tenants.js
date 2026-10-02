@@ -117,6 +117,13 @@ router.get(
       ORDER BY u.active DESC, u.name ASC
     `, [req.tenantId]);
 
+    const isAdmin = req.isSuperAdmin || req.user.role === 'admin';
+    if (!isAdmin) {
+      for (const member of members) {
+        delete member.commission_rate;
+      }
+    }
+
     res.json(members);
   })
 );

@@ -57,6 +57,26 @@ async function initTokens() {
   const tenant2Admin = await one("SELECT id, email, role, tenant_id, token_version FROM users WHERE role = 'admin' AND tenant_id = 2 LIMIT 1");
   // Tenant 2 (Apex Realty) agent
   const tenant2Agent = await one("SELECT id, email, role, tenant_id, token_version FROM users WHERE role = 'agent' AND tenant_id = 2 LIMIT 1");
+  // Tenant 1 Accountant
+  let tenant1Accountant = await one("SELECT id, email, role, tenant_id, token_version FROM users WHERE role = 'accountant' AND tenant_id = 1 LIMIT 1");
+  // Tenant 1 Marketing
+  let tenant1Marketing = await one("SELECT id, email, role, tenant_id, token_version FROM users WHERE role = 'marketing' AND tenant_id = 1 LIMIT 1");
+  if (!tenant1Marketing) {
+    tenant1Marketing = await one(
+      `INSERT INTO users (name, email, password_hash, role, tenant_id, active, token_version)
+       VALUES ('Test Marketing', 'marketing.test@natstone.com', 'dummy_hash', 'marketing', 1, true, 1)
+       RETURNING id, email, role, tenant_id, token_version`
+    );
+  }
+  // Tenant 1 Receptionist
+  let tenant1Receptionist = await one("SELECT id, email, role, tenant_id, token_version FROM users WHERE role = 'receptionist' AND tenant_id = 1 LIMIT 1");
+  if (!tenant1Receptionist) {
+    tenant1Receptionist = await one(
+      `INSERT INTO users (name, email, password_hash, role, tenant_id, active, token_version)
+       VALUES ('Test Receptionist', 'receptionist.test@natstone.com', 'dummy_hash', 'receptionist', 1, true, 1)
+       RETURNING id, email, role, tenant_id, token_version`
+    );
+  }
 
   tokens = {
     tenant1Admin: {
@@ -76,6 +96,36 @@ async function initTokens() {
         role: tenant1Agent.role,
         tenant_id: tenant1Agent.tenant_id,
         tv: tenant1Agent.token_version,
+        typ: 'staff'
+      })
+    },
+    tenant1Accountant: {
+      user: tenant1Accountant,
+      token: makeToken({
+        sub: tenant1Accountant.id,
+        role: tenant1Accountant.role,
+        tenant_id: tenant1Accountant.tenant_id,
+        tv: tenant1Accountant.token_version,
+        typ: 'staff'
+      })
+    },
+    tenant1Marketing: {
+      user: tenant1Marketing,
+      token: makeToken({
+        sub: tenant1Marketing.id,
+        role: tenant1Marketing.role,
+        tenant_id: tenant1Marketing.tenant_id,
+        tv: tenant1Marketing.token_version,
+        typ: 'staff'
+      })
+    },
+    tenant1Receptionist: {
+      user: tenant1Receptionist,
+      token: makeToken({
+        sub: tenant1Receptionist.id,
+        role: tenant1Receptionist.role,
+        tenant_id: tenant1Receptionist.tenant_id,
+        tv: tenant1Receptionist.token_version,
         typ: 'staff'
       })
     },
@@ -731,6 +781,123 @@ async function runAll() {
       await deleteStoredFile(photoRow);
       await query('DELETE FROM files WHERE id = $1', [photoRow.id]);
     }
+  });
+
+  // ── H2: Roles & Permissions Enforcement (RBAC) ───────────────────────────
+
+  await runTest('RBAC-01 (H2)', 'Agent cannot access finance summary, transactions, or sales report (403)', async () => {
+    const summaryRes = await request('/api/finance/summary', {
+      headers: { Authorization: `Bearer ${tokens.tenant1Agent.token}` }
+    });
+    assert(summaryRes.status === 403, `Agent accessing /api/finance/summary must return 403, got ${summaryRes.status}`);
+
+    const txRes = await request('/api/finance/transactions', {
+      headers: { Authorization: `Bearer ${tokens.tenant1Agent.token}` }
+    });
+    assert(txRes.status === 403, `Agent accessing /api/finance/transactions must return 403, got ${txRes.status}`);
+
+    const reportRes = await request('/api/reports/sales', {
+      headers: { Authorization: `Bearer ${tokens.tenant1Agent.token}` }
+    });
+    assert(reportRes.status === 403, `Agent accessing /api/reports/sales must return 403, got ${reportRes.status}`);
+  });
+
+  await runTest('RBAC-02 (H2)', 'Staff list hides commission rates from non-admin users', async () => {
+    // 1. Agent listing staff via /api/users
+    const usersRes = await request('/api/users', {
+      headers: { Authorization: `Bearer ${tokens.tenant1Agent.token}` }
+    });
+    assert(usersRes.status === 200, `Agent listing /api/users must return 200, got ${usersRes.status}`);
+    assert(Array.isArray(usersRes.data) && usersRes.data.length > 0, 'Users response must be non-empty array');
+    const hasAnyCommission = usersRes.data.some(u => u.commission_rate !== undefined);
+    assert(!hasAnyCommission, 'Agent must not receive commission_rate on any staff member');
+
+    // 2. Admin listing staff still sees commission rates
+    const adminRes = await request('/api/users', {
+      headers: { Authorization: `Bearer ${tokens.tenant1Admin.token}` }
+    });
+    assert(adminRes.status === 200, `Admin listing /api/users must return 200, got ${adminRes.status}`);
+    const adminHasCommission = adminRes.data.some(u => u.commission_rate !== undefined);
+    assert(adminHasCommission, 'Admin must receive commission_rate');
+
+    // 3. Agent viewing admin user detail
+    const detailRes = await request(`/api/users/${tokens.tenant1Admin.user.id}`, {
+      headers: { Authorization: `Bearer ${tokens.tenant1Agent.token}` }
+    });
+    assert(detailRes.status === 200, `Agent viewing user detail must return 200, got ${detailRes.status}`);
+    assert(detailRes.data.commission_rate === undefined, 'Agent must not see commission_rate on another user');
+    if (detailRes.data.performance) {
+      assert(detailRes.data.performance.commission_earned === undefined, 'Agent must not see commission_earned on another user');
+    }
+  });
+
+  await runTest('RBAC-03 (H2)', 'Accountant is denied creating leads, clients, and properties (403)', async () => {
+    const leadRes = await request('/api/leads', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tokens.tenant1Accountant.token}` },
+      body: { name: 'Test Lead by Accountant', email: 'lead.acc@example.com', source: 'website' }
+    });
+    assert(leadRes.status === 403, `Accountant creating lead must return 403, got ${leadRes.status}`);
+
+    const clientRes = await request('/api/clients', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tokens.tenant1Accountant.token}` },
+      body: { name: 'Test Client by Accountant', email: 'client.acc@example.com' }
+    });
+    assert(clientRes.status === 403, `Accountant creating client must return 403, got ${clientRes.status}`);
+
+    const propRes = await request('/api/properties', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tokens.tenant1Accountant.token}` },
+      body: { title: 'Test Property by Accountant', price: 500000, type: 'house', status: 'available' }
+    });
+    assert(propRes.status === 403, `Accountant creating property must return 403, got ${propRes.status}`);
+  });
+
+  await runTest('RBAC-04 (H2)', 'Agent and receptionist are denied deleting leads, clients, tasks, and files (403)', async () => {
+    // 1. Agent cannot delete lead
+    const leadDel = await request('/api/leads/1', {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${tokens.tenant1Agent.token}` }
+    });
+    assert(leadDel.status === 403, `Agent deleting lead must return 403, got ${leadDel.status}`);
+
+    // 2. Agent cannot delete client
+    const clientDel = await request('/api/clients/1', {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${tokens.tenant1Agent.token}` }
+    });
+    assert(clientDel.status === 403, `Agent deleting client must return 403, got ${clientDel.status}`);
+
+    // 3. Receptionist cannot delete task
+    const taskDel = await request('/api/tasks/1', {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${tokens.tenant1Receptionist.token}` }
+    });
+    assert(taskDel.status === 403, `Receptionist deleting task must return 403, got ${taskDel.status}`);
+
+    // 4. Agent cannot delete file
+    const fileDel = await request('/api/files/1', {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${tokens.tenant1Agent.token}` }
+    });
+    assert(fileDel.status === 403, `Agent deleting file must return 403, got ${fileDel.status}`);
+  });
+
+  await runTest('RBAC-05 (H2)', 'Marketing role is denied writing finance transactions and payments (403)', async () => {
+    const txRes = await request('/api/finance/transactions', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tokens.tenant1Marketing.token}` },
+      body: { kind: 'income', category: 'Advertising', amount: 1000 }
+    });
+    assert(txRes.status === 403, `Marketing creating transaction must return 403, got ${txRes.status}`);
+
+    const pmRes = await request('/api/finance/payments', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tokens.tenant1Marketing.token}` },
+      body: { amount: 500, method: 'cash' }
+    });
+    assert(pmRes.status === 403, `Marketing creating payment must return 403, got ${pmRes.status}`);
   });
 
   console.log('\n========================================================');

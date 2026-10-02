@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { one, many, query } from '../db.js';
-import { authRequired } from '../middleware/auth.js';
+import { authRequired, requirePermission } from '../middleware/auth.js';
 import { asyncHandler, logActivity, buildUpdate } from '../util/helpers.js';
 import { validateTenantForeignKeys } from '../util/tenantGuard.js';
 
@@ -20,6 +20,7 @@ const SELECT = `
 // GET /api/appointments?from=&to=&agent_id=&status=&type=
 router.get(
   '/',
+  requirePermission('appointments:read'),
   asyncHandler(async (req, res) => {
     const { from, to, agent_id, status, type } = req.query;
     const conds = [];
@@ -45,6 +46,7 @@ router.get(
 // POST /api/appointments
 router.post(
   '/',
+  requirePermission('appointments:write'),
   asyncHandler(async (req, res) => {
     const b = req.body;
     if (!b.title || !b.starts_at) return res.status(400).json({ error: 'Title and start time are required' });
@@ -73,6 +75,7 @@ router.post(
 // PUT /api/appointments/:id
 router.put(
   '/:id',
+  requirePermission('appointments:write'),
   asyncHandler(async (req, res) => {
     if (req.body.client_id !== undefined || req.body.property_id !== undefined || req.body.agent_id !== undefined) {
       await validateTenantForeignKeys({
@@ -99,6 +102,7 @@ router.put(
 // PATCH /api/appointments/:id/status
 router.patch(
   '/:id/status',
+  requirePermission('appointments:write'),
   asyncHandler(async (req, res) => {
     const { status } = req.body;
     if (!STATUSES.includes(status)) return res.status(400).json({ error: 'Invalid status' });
@@ -117,6 +121,7 @@ router.patch(
 // DELETE /api/appointments/:id
 router.delete(
   '/:id',
+  requirePermission('appointments:delete'),
   asyncHandler(async (req, res) => {
     const vals = [req.params.id];
     let tenantScope = '';

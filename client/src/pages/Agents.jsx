@@ -55,7 +55,9 @@ export default function Agents() {
               </div>
               <div className="ac-foot">
                 <Badge status={u.role === 'admin' ? 'negotiation' : u.role === 'manager' ? 'viewing' : u.role === 'accountant' ? 'agreement' : 'new'}>{fmtLabel(u.role)}</Badge>
-                <span className="muted" style={{ fontSize: 12, fontWeight: 700 }}>{num(u.commission_rate)}% comm.</span>
+                {u.commission_rate != null && (
+                  <span className="muted" style={{ fontSize: 12, fontWeight: 700 }}>{num(u.commission_rate)}% comm.</span>
+                )}
               </div>
             </div>
           ))}

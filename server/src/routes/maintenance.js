@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { one, many, query } from '../db.js';
-import { authRequired } from '../middleware/auth.js';
+import { authRequired, requirePermission } from '../middleware/auth.js';
 import { asyncHandler, logActivity, buildUpdate } from '../util/helpers.js';
 import { validateTenantForeignKeys } from '../util/tenantGuard.js';
 
@@ -18,6 +18,7 @@ const SELECT = `
 
 router.get(
   '/',
+  requirePermission('maintenance:read'),
   asyncHandler(async (req, res) => {
     const { status } = req.query;
     const conds = [];
@@ -38,6 +39,7 @@ router.get(
 
 router.post(
   '/',
+  requirePermission('maintenance:write'),
   asyncHandler(async (req, res) => {
     const b = req.body;
     if (!b.title) return res.status(400).json({ error: 'Title is required' });
@@ -61,6 +63,7 @@ router.post(
 
 router.put(
   '/:id',
+  requirePermission('maintenance:write'),
   asyncHandler(async (req, res) => {
     if (req.body.property_id !== undefined || req.body.tenant_client_id !== undefined || req.body.assigned_to !== undefined) {
       await validateTenantForeignKeys({
@@ -86,6 +89,7 @@ router.put(
 
 router.delete(
   '/:id',
+  requirePermission('maintenance:delete'),
   asyncHandler(async (req, res) => {
     const vals = [req.params.id];
     let tenantScope = '';

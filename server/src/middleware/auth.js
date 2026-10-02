@@ -18,7 +18,8 @@ export const ROLE_DEFAULT_PERMISSIONS = {
     'team:read', 'team:write', 'team:delete',
     'roles:read', 'roles:write',
     'settings:read', 'settings:write',
-    'billing:read', 'billing:write'
+    'billing:read', 'billing:write',
+    'files:read', 'files:write', 'files:delete'
   ],
   manager: [
     'properties:read', 'properties:write',
@@ -31,7 +32,8 @@ export const ROLE_DEFAULT_PERMISSIONS = {
     'appointments:read', 'appointments:write',
     'maintenance:read', 'maintenance:write',
     'reports:read',
-    'team:read'
+    'team:read',
+    'files:read', 'files:write'
   ],
   agent: [
     'properties:read', 'properties:write',
@@ -41,29 +43,34 @@ export const ROLE_DEFAULT_PERMISSIONS = {
     'deals:read', 'deals:write',
     'tasks:read', 'tasks:write',
     'appointments:read', 'appointments:write',
-    'maintenance:read'
+    'maintenance:read',
+    'files:read', 'files:write'
   ],
   accountant: [
     'transactions:read', 'transactions:write', 'transactions:delete',
     'deals:read',
     'reports:read',
-    'billing:read'
+    'billing:read',
+    'files:read', 'files:write'
   ],
   property_manager: [
     'properties:read', 'properties:write',
     'maintenance:read', 'maintenance:write', 'maintenance:delete',
     'tasks:read', 'tasks:write',
-    'clients:read'
+    'clients:read',
+    'files:read', 'files:write'
   ],
   marketing: [
     'properties:read',
     'leads:read', 'leads:write',
-    'reports:read'
+    'reports:read',
+    'files:read', 'files:write'
   ],
   receptionist: [
     'leads:read', 'leads:write',
     'appointments:read', 'appointments:write',
-    'tasks:read', 'tasks:write'
+    'tasks:read', 'tasks:write',
+    'files:read', 'files:write'
   ],
   custom: []
 };

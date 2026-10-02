@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { one, many, query } from '../db.js';
-import { authRequired, requireRole } from '../middleware/auth.js';
+import { authRequired, requireRole, requirePermission } from '../middleware/auth.js';
 import { asyncHandler, logActivity, buildUpdate } from '../util/helpers.js';
 import { requirePropertyQuota } from '../middleware/planLimits.js';
 import { matchAndNotifyPropertyAlerts } from '../services/propertyAlertMatcher.js';
@@ -19,6 +19,7 @@ const UPDATABLE = [
 // GET /api/properties  — list with search + filters + pagination
 router.get(
   '/',
+  requirePermission('properties:read'),
   asyncHandler(async (req, res) => {
     const {
       q, type, status, listing_type, agent_id, owner_id, min_price, max_price,
@@ -92,6 +93,7 @@ router.get(
 // GET /api/properties/map  — lightweight list for the map view
 router.get(
   '/map',
+  requirePermission('properties:read'),
   asyncHandler(async (req, res) => {
     const conds = ['p.latitude IS NOT NULL', 'p.longitude IS NOT NULL'];
     const vals = [];
@@ -107,8 +109,8 @@ router.get(
                ORDER BY f.sort_order LIMIT 1) AS cover,
               (SELECT COALESCE(thumbnail_url, variants->'thumbnail'->>'url', url) FROM files f WHERE f.entity_type='property' AND f.entity_id=p.id AND f.category='photo'
                ORDER BY f.sort_order LIMIT 1) AS cover_thumbnail
-       FROM properties p LEFT JOIN users u ON u.id = p.agent_id
-       ${where}`,
+        FROM properties p LEFT JOIN users u ON u.id = p.agent_id
+        ${where}`,
       vals
     );
     res.json(rows);
@@ -118,6 +120,7 @@ router.get(
 // GET /api/properties/:id — full details incl. media & documents
 router.get(
   '/:id',
+  requirePermission('properties:read'),
   asyncHandler(async (req, res) => {
     const conds = ['p.id = $1'];
     const vals = [req.params.id];
@@ -152,6 +155,7 @@ router.get(
 // POST /api/properties
 router.post(
   '/',
+  requirePermission('properties:write'),
   requirePropertyQuota,
   asyncHandler(async (req, res) => {
     const b = req.body;
@@ -205,6 +209,7 @@ router.post(
 // PUT /api/properties/:id
 router.put(
   '/:id',
+  requirePermission('properties:write'),
   asyncHandler(async (req, res) => {
     if (req.body.owner_id !== undefined || req.body.agent_id !== undefined || req.body.project_id !== undefined) {
       await validateTenantForeignKeys({
@@ -247,6 +252,7 @@ router.put(
 // PATCH /api/properties/:id/status
 router.patch(
   '/:id/status',
+  requirePermission('properties:write'),
   asyncHandler(async (req, res) => {
     const { status } = req.body;
     const vals = [status, req.params.id];
@@ -274,7 +280,7 @@ router.post(
 // DELETE /api/properties/:id
 router.delete(
   '/:id',
-  requireRole('admin', 'manager'),
+  requirePermission('properties:delete'),
   asyncHandler(async (req, res) => {
     const vals = [req.params.id];
     let tenantScope = '';

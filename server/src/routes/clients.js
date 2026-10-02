@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { one, many, query } from '../db.js';
-import { authRequired } from '../middleware/auth.js';
+import { authRequired, requirePermission } from '../middleware/auth.js';
 import { asyncHandler, logActivity, buildUpdate } from '../util/helpers.js';
 import { validateTenantForeignKeys, verifyTenantOwnership } from '../util/tenantGuard.js';
 
@@ -12,6 +12,7 @@ const UPDATABLE = ['name', 'type', 'phone', 'email', 'address', 'company', 'note
 // GET /api/clients
 router.get(
   '/',
+  requirePermission('clients:read'),
   asyncHandler(async (req, res) => {
     const { q, type, agent_id, limit = 100, offset = 0 } = req.query;
     const conds = [];
@@ -43,6 +44,7 @@ router.get(
 // GET /api/clients/:id — full 360° view
 router.get(
   '/:id',
+  requirePermission('clients:read'),
   asyncHandler(async (req, res) => {
     const id = req.params.id;
     const conds = ['c.id = $1'];
@@ -90,6 +92,7 @@ router.get(
 // POST /api/clients
 router.post(
   '/',
+  requirePermission('clients:write'),
   asyncHandler(async (req, res) => {
     const b = req.body;
     if (!b.name) return res.status(400).json({ error: 'Name is required' });
@@ -111,6 +114,7 @@ router.post(
 // PUT /api/clients/:id
 router.put(
   '/:id',
+  requirePermission('clients:write'),
   asyncHandler(async (req, res) => {
     if (req.body.assigned_agent_id !== undefined) {
       await validateTenantForeignKeys({
@@ -136,6 +140,7 @@ router.put(
 // POST /api/clients/:id/communications
 router.post(
   '/:id/communications',
+  requirePermission('clients:write'),
   asyncHandler(async (req, res) => {
     await verifyTenantOwnership('client', req.params.id, req.tenantId, { status: 404 });
     const { type = 'note', direction = 'outbound', subject, body, occurred_at } = req.body;
@@ -151,6 +156,7 @@ router.post(
 // Favorites / shortlist -------------------------------------------------------
 router.post(
   '/:id/favorites',
+  requirePermission('clients:write'),
   asyncHandler(async (req, res) => {
     await verifyTenantOwnership('client', req.params.id, req.tenantId, { status: 404 });
     const { property_id, note } = req.body;
@@ -167,6 +173,7 @@ router.post(
 
 router.delete(
   '/:id/favorites/:propertyId',
+  requirePermission('clients:write'),
   asyncHandler(async (req, res) => {
     await verifyTenantOwnership('client', req.params.id, req.tenantId, { status: 404 });
     await verifyTenantOwnership('property', req.params.propertyId, req.tenantId, { status: 400 });
@@ -179,6 +186,7 @@ router.delete(
 // DELETE /api/clients/:id
 router.delete(
   '/:id',
+  requirePermission('clients:delete'),
   asyncHandler(async (req, res) => {
     const vals = [req.params.id];
     let tenantScope = '';
@@ -197,6 +205,7 @@ router.delete(
 // GET /api/clients/:id/messages
 router.get(
   '/:id/messages',
+  requirePermission('clients:read'),
   asyncHandler(async (req, res) => {
     const clientId = req.params.id;
     await verifyTenantOwnership('client', clientId, req.tenantId, { status: 404 });
@@ -221,6 +230,7 @@ router.get(
 // POST /api/clients/:id/messages
 router.post(
   '/:id/messages',
+  requirePermission('clients:write'),
   asyncHandler(async (req, res) => {
     const clientId = req.params.id;
     const { message } = req.body;

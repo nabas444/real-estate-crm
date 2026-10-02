@@ -52,7 +52,9 @@ export default function AgentDetail() {
       <div className="kv"><span className="k">Role</span><span className="v">{fmtLabel(a.role)}</span></div>
       <div className="kv"><span className="k">Email</span><span className="v">{a.email}</span></div>
       <div className="kv"><span className="k">Phone</span><span className="v">{a.phone || '—'}</span></div>
-      <div className="kv"><span className="k">Commission</span><span className="v">{num(a.commission_rate)}%</span></div>
+      {a.commission_rate != null && (
+        <div className="kv"><span className="k">Commission</span><span className="v">{num(a.commission_rate)}%</span></div>
+      )}
       <div className="kv"><span className="k">Joined</span><span className="v">{dateShort(a.created_at)}</span></div>
       {(isAdmin || isSelf) && (
         <>
@@ -79,7 +81,9 @@ export default function AgentDetail() {
       <div className="stat-grid">
         <StatCard icon="briefcase" tone="purple" label="Deals Closed" value={num(p.deals_closed)} />
         <StatCard icon="dollar" tone="green" label="Revenue Generated" value={money(p.revenue_generated, { compact: true })} />
-        <StatCard icon="award" tone="orange" label="Commission Earned" value={money(p.commission_earned, { compact: true })} />
+        {p.commission_earned != null && (
+          <StatCard icon="award" tone="orange" label="Commission Earned" value={money(p.commission_earned, { compact: true })} />
+        )}
         <StatCard icon="home" tone="teal" label="Active Listings" value={num(p.listings)} />
       </div>
 

@@ -1,11 +1,12 @@
 import { Router } from 'express';
 import { one, many } from '../db.js';
-import { authRequired } from '../middleware/auth.js';
+import { authRequired, requirePermission } from '../middleware/auth.js';
 import { requireFeature } from '../middleware/planLimits.js';
 import { asyncHandler } from '../util/helpers.js';
 
 const router = Router();
 router.use(authRequired);
+router.use(requirePermission('reports:read'));
 
 // GET /api/reports/properties
 router.get(

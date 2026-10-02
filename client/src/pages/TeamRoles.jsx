@@ -465,7 +465,7 @@ export default function TeamRoles() {
                     </td>
 
                     <td style={{ padding: '12px 18px', fontSize: 13, fontWeight: 600 }}>
-                      {m.commission_rate || 2.5}%
+                      {m.commission_rate != null ? `${m.commission_rate}%` : '—'}
                     </td>
 
                     <td style={{ padding: '12px 18px', textAlign: 'center' }}>

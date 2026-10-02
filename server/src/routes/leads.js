@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { one, many, query, withTransaction } from '../db.js';
-import { authRequired } from '../middleware/auth.js';
+import { authRequired, requirePermission } from '../middleware/auth.js';
 import { asyncHandler, logActivity, notify, buildUpdate } from '../util/helpers.js';
 import { validateTenantForeignKeys, verifyTenantOwnership } from '../util/tenantGuard.js';
 
@@ -18,6 +18,7 @@ const STAGES = ['new', 'contacted', 'interested', 'viewing', 'negotiation', 'con
 // GET /api/leads — list with filters
 router.get(
   '/',
+  requirePermission('leads:read'),
   asyncHandler(async (req, res) => {
     const { q, status, source, intent, agent_id, limit = 100, offset = 0 } = req.query;
     const conds = [];
@@ -55,6 +56,7 @@ router.get(
 // GET /api/leads/pipeline — grouped by status for kanban
 router.get(
   '/pipeline',
+  requirePermission('leads:read'),
   asyncHandler(async (req, res) => {
     const vals = [];
     let where = '';
@@ -79,6 +81,7 @@ router.get(
 // GET /api/leads/:id
 router.get(
   '/:id',
+  requirePermission('leads:read'),
   asyncHandler(async (req, res) => {
     const conds = ['l.id = $1'];
     const vals = [req.params.id];
@@ -108,6 +111,7 @@ router.get(
 // GET /api/leads/:id/matches — smart property matching engine
 router.get(
   '/:id/matches',
+  requirePermission('leads:read'),
   asyncHandler(async (req, res) => {
     const lead = await one('SELECT * FROM leads WHERE id = $1', [req.params.id]);
     if (!lead) return res.status(404).json({ error: 'Lead not found' });
@@ -179,6 +183,7 @@ router.get(
 // POST /api/leads
 router.post(
   '/',
+  requirePermission('leads:write'),
   asyncHandler(async (req, res) => {
     const b = req.body;
     if (!b.name) return res.status(400).json({ error: 'Name is required' });
@@ -226,6 +231,7 @@ router.post(
 // PUT /api/leads/:id
 router.put(
   '/:id',
+  requirePermission('leads:write'),
   asyncHandler(async (req, res) => {
     if (req.body.interested_property_id !== undefined || req.body.assigned_agent_id !== undefined) {
       await validateTenantForeignKeys({
@@ -252,6 +258,7 @@ router.put(
 // PATCH /api/leads/:id/status — pipeline move
 router.patch(
   '/:id/status',
+  requirePermission('leads:write'),
   asyncHandler(async (req, res) => {
     const { status } = req.body;
     if (!STAGES.includes(status)) return res.status(400).json({ error: 'Invalid status' });
@@ -271,6 +278,7 @@ router.patch(
 // POST /api/leads/:id/convert — turn a lead into a client
 router.post(
   '/:id/convert',
+  requirePermission('leads:write'),
   asyncHandler(async (req, res) => {
     const result = await withTransaction(async (client) => {
       const leadConds = ['id = $1'];
@@ -318,6 +326,7 @@ router.post(
 // POST /api/leads/:id/communications — log an interaction
 router.post(
   '/:id/communications',
+  requirePermission('leads:write'),
   asyncHandler(async (req, res) => {
     const lead = await one('SELECT id, tenant_id FROM leads WHERE id = $1', [req.params.id]);
     if (!lead) return res.status(404).json({ error: 'Lead not found' });
@@ -339,6 +348,7 @@ router.post(
 // DELETE /api/leads/:id
 router.delete(
   '/:id',
+  requirePermission('leads:delete'),
   asyncHandler(async (req, res) => {
     const vals = [req.params.id];
     let tenantScope = '';

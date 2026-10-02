@@ -31,6 +31,12 @@ router.get(
        ${where} ORDER BY u.name`,
       vals
     );
+    const isAdmin = req.isSuperAdmin || req.user.role === 'admin';
+    if (!isAdmin) {
+      for (const row of rows) {
+        delete row.commission_rate;
+      }
+    }
     res.json(rows);
   })
 );
@@ -72,6 +78,13 @@ router.get(
         (SELECT COUNT(*) FROM properties WHERE agent_id = $1)                                        AS listings`,
       [id]
     );
+    const isAdmin = req.isSuperAdmin || req.user.role === 'admin';
+    if (!isAdmin && user.id !== req.user.id) {
+      delete user.commission_rate;
+      if (perf) {
+        delete perf.commission_earned;
+      }
+    }
     res.json({ ...user, performance: perf });
   })
 );

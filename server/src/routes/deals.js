@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { one, many, query, withTransaction } from '../db.js';
-import { authRequired, requireRole } from '../middleware/auth.js';
+import { authRequired, requirePermission } from '../middleware/auth.js';
 import { asyncHandler, logActivity, buildUpdate } from '../util/helpers.js';
 import { validateTenantForeignKeys } from '../util/tenantGuard.js';
 
@@ -20,6 +20,7 @@ const DEAL_SELECT = `
 // GET /api/deals
 router.get(
   '/',
+  requirePermission('deals:read'),
   asyncHandler(async (req, res) => {
     const { stage, agent_id } = req.query;
     const conds = [];
@@ -63,6 +64,7 @@ router.get(
 // GET /api/deals/:id
 router.get(
   '/:id',
+  requirePermission('deals:read'),
   asyncHandler(async (req, res) => {
     const conds = ['d.id = $1'];
     const vals = [req.params.id];
@@ -81,6 +83,7 @@ router.get(
 // POST /api/deals
 router.post(
   '/',
+  requirePermission('deals:write'),
   asyncHandler(async (req, res) => {
     const b = req.body;
     if (!b.title) return res.status(400).json({ error: 'Title is required' });
@@ -131,6 +134,7 @@ router.post(
 // PUT /api/deals/:id
 router.put(
   '/:id',
+  requirePermission('deals:write'),
   asyncHandler(async (req, res) => {
     const { clause, values, nextIndex } = buildUpdate(req.body, UPDATABLE);
     if (!clause) return res.status(400).json({ error: 'No fields to update' });
@@ -190,6 +194,7 @@ router.put(
 // PATCH /api/deals/:id/stage — kanban move
 router.patch(
   '/:id/stage',
+  requirePermission('deals:write'),
   asyncHandler(async (req, res) => {
     const { stage } = req.body;
     if (!STAGES.includes(stage)) return res.status(400).json({ error: 'Invalid stage' });
@@ -245,7 +250,7 @@ router.patch(
 // DELETE /api/deals/:id
 router.delete(
   '/:id',
-  requireRole('admin', 'manager'),
+  requirePermission('deals:delete'),
   asyncHandler(async (req, res) => {
     const vals = [req.params.id];
     let tenantScope = '';

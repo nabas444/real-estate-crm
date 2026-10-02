@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { one, many, query } from '../db.js';
-import { authRequired } from '../middleware/auth.js';
+import { authRequired, requirePermission } from '../middleware/auth.js';
 import { asyncHandler, logActivity, buildUpdate } from '../util/helpers.js';
 import { verifyTenantOwnership } from '../util/tenantGuard.js';
 
@@ -12,6 +12,7 @@ const UPDATABLE = ['title', 'description', 'type', 'related_type', 'related_id',
 // GET /api/tasks?scope=today|upcoming|overdue|completed&assigned_to=&priority=
 router.get(
   '/',
+  requirePermission('tasks:read'),
   asyncHandler(async (req, res) => {
     const { scope, assigned_to, priority, related_type, related_id } = req.query;
     const conds = [];
@@ -47,6 +48,7 @@ router.get(
 // POST /api/tasks
 router.post(
   '/',
+  requirePermission('tasks:write'),
   asyncHandler(async (req, res) => {
     const b = req.body;
     if (!b.title) return res.status(400).json({ error: 'Title is required' });
@@ -79,6 +81,7 @@ router.post(
 // PUT /api/tasks/:id
 router.put(
   '/:id',
+  requirePermission('tasks:write'),
   asyncHandler(async (req, res) => {
     if (req.body.assigned_to !== undefined && req.body.assigned_to !== null) {
       await verifyTenantOwnership('agent', req.body.assigned_to, req.tenantId, { fieldName: 'assigned_to' });
@@ -112,6 +115,7 @@ router.put(
 // PATCH /api/tasks/:id/complete — toggle completion
 router.patch(
   '/:id/complete',
+  requirePermission('tasks:write'),
   asyncHandler(async (req, res) => {
     const vals = [req.params.id];
     let tenantScope = '';
@@ -133,6 +137,7 @@ router.patch(
 // DELETE /api/tasks/:id
 router.delete(
   '/:id',
+  requirePermission('tasks:delete'),
   asyncHandler(async (req, res) => {
     const vals = [req.params.id];
     let tenantScope = '';
