@@ -147,7 +147,7 @@ router.get(
 
     // Only load public media files (photos, floorplans, videos). Exclude private contracts/documents.
     const files = await many(
-      `SELECT id, category, url, original_name, mime_type, size_bytes, sort_order
+      `SELECT id, category, url, original_name, mime_type, size, size AS size_bytes, sort_order
        FROM files
        WHERE entity_type='property' AND entity_id=$1 AND category IN ('photo', 'floorplan', 'video')
        ORDER BY category, sort_order, created_at`,

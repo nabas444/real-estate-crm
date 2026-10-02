@@ -550,6 +550,31 @@ async function runAll() {
     assert(r2.status === 1, `Expected exit status 1 for unset NODE_ENV in deployment, got ${r2.status}`);
   });
 
+  // --------------------------------------------------------------------------
+  // B6: Public Property Detail (PUB-02) - size column fix
+  // --------------------------------------------------------------------------
+  await runTest('PUB-02 (B6)', 'GET /api/public/properties/:id returns 200 without size_bytes column 500 error', async () => {
+    let pubProp = await one("SELECT id, slug FROM properties WHERE published = true LIMIT 1");
+    if (!pubProp) {
+      pubProp = await one("INSERT INTO properties (title, type, listing_type, price, location, published, tenant_id) VALUES ('Public Property Test', 'apartment', 'sale', 300000, 'Bole', true, 1) RETURNING id, slug");
+    }
+
+    // Attach a photo file so the query in public.js executes files query
+    let pubFile = await one("SELECT id FROM files WHERE entity_type = 'property' AND entity_id = $1 AND category = 'photo' LIMIT 1", [pubProp.id]);
+    if (!pubFile) {
+      await query("INSERT INTO files (tenant_id, entity_type, entity_id, category, original_name, stored_name, mime_type, size, storage_provider, url) VALUES (1, 'property', $1, 'photo', 'photo.jpg', 'photo.jpg', 'image/jpeg', 2048, 'local', '/uploads/photo.jpg')", [pubProp.id]);
+    }
+
+    const resById = await request(`/api/public/properties/${pubProp.id}`);
+    assert(resById.status === 200, `Expected 200 for property by id, got ${resById.status}`);
+    assert(Array.isArray(resById.data.photos), 'Expected photos array in property response');
+
+    if (pubProp.slug) {
+      const resBySlug = await request(`/api/public/properties/${pubProp.slug}`);
+      assert(resBySlug.status === 200, `Expected 200 for property by slug, got ${resBySlug.status}`);
+    }
+  });
+
   console.log('\n========================================================');
   console.log(`Results: ${passedCount} passed, ${failedCount} failed`);
   console.log('========================================================\n');
