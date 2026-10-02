@@ -12,6 +12,7 @@ import {
   getSignedViewUrl,
   deleteStoredFile
 } from '../services/storageService.js';
+import { verifyTenantOwnership } from '../util/tenantGuard.js';
 
 const router = Router();
 
@@ -91,6 +92,8 @@ router.post(
       if (!req.isSuperAdmin && String(entity_id) !== String(tenantId)) {
         return res.status(403).json({ error: 'Cannot upload configuration assets for another tenant' });
       }
+    } else if (['property', 'client', 'deal', 'lead', 'user'].includes(entity_type)) {
+      await verifyTenantOwnership(entity_type === 'user' ? 'agent' : entity_type, entity_id, tenantId);
     }
 
     // Storage quota validation per tenant plan

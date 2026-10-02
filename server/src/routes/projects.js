@@ -3,9 +3,34 @@ import { one, many, query, withTransaction } from '../db.js';
 import { authRequired, requireRole } from '../middleware/auth.js';
 import { requirePropertyQuota, getTenantPlanAndQuotas } from '../middleware/planLimits.js';
 import { asyncHandler, logActivity, buildUpdate } from '../util/helpers.js';
+import { validateTenantForeignKeys, verifyTenantOwnership } from '../util/tenantGuard.js';
 
 const router = Router();
 router.use(authRequired);
+
+// Ensure any route referencing :id belongs to caller's tenant
+router.param('id', async (req, res, next, id) => {
+  const numId = parseInt(id, 10);
+  if (isNaN(numId)) {
+    return res.status(400).json({ error: 'Invalid project ID' });
+  }
+  try {
+    const conds = ['id = $1'];
+    const vals = [numId];
+    if (req.tenantId) {
+      vals.push(req.tenantId);
+      conds.push('tenant_id = $2');
+    }
+    const project = await one(`SELECT * FROM development_projects WHERE ${conds.join(' AND ')}`, vals);
+    if (!project) {
+      return res.status(404).json({ error: 'Project not found' });
+    }
+    req.project = project;
+    next();
+  } catch (err) {
+    next(err);
+  }
+});
 
 // Helper to sanitize slug
 function slugify(text) {
@@ -240,9 +265,9 @@ router.get(
         // Project Media & Docs
         many(
           `SELECT * FROM files 
-           WHERE entity_type = 'project' AND entity_id = $1
+           WHERE entity_type = 'project' AND entity_id = $1 AND (tenant_id = $2 OR tenant_id IS NULL)
            ORDER BY sort_order ASC, created_at DESC`,
-          [id]
+          [id, project.tenant_id]
         )
       ]);
 
@@ -292,6 +317,10 @@ router.post(
       amenities = [],
       cover_image
     } = req.body;
+
+    if (lead_agent_id) {
+      await verifyTenantOwnership('agent', lead_agent_id, tenantId);
+    }
 
     if (!name?.trim()) {
       return res.status(400).json({ error: 'Project name is required' });
@@ -409,6 +438,10 @@ router.put(
 
     if (fields.construction_progress !== undefined) {
       fields.construction_progress = Math.min(100, Math.max(0, parseInt(fields.construction_progress, 10) || 0));
+    }
+
+    if (fields.lead_agent_id !== undefined && fields.lead_agent_id !== null) {
+      await verifyTenantOwnership('agent', fields.lead_agent_id, req.tenantId || existing.tenant_id);
     }
 
     const { clause, values } = buildUpdate(fields);
@@ -581,7 +614,7 @@ router.post(
 router.put(
   '/:id/phases/:phaseId',
   asyncHandler(async (req, res) => {
-    const { phaseId } = req.params;
+    const { phaseId, id } = req.params;
     const { name, description, status, progress, start_date, expected_completion_date } = req.body;
 
     const fields = {};
@@ -595,11 +628,12 @@ router.put(
     const { clause, values } = buildUpdate(fields);
     if (!clause) return res.status(400).json({ error: 'No fields to update' });
 
-    values.push(phaseId);
+    values.push(phaseId, id);
     const updated = await one(
-      `UPDATE development_phases SET ${clause} WHERE id = $${values.length} RETURNING *`,
+      `UPDATE development_phases SET ${clause} WHERE id = $${values.length - 1} AND project_id = $${values.length} RETURNING *`,
       values
     );
+    if (!updated) return res.status(404).json({ error: 'Phase not found' });
 
     res.json(updated);
   })
@@ -608,8 +642,9 @@ router.put(
 router.delete(
   '/:id/phases/:phaseId',
   asyncHandler(async (req, res) => {
-    const { phaseId } = req.params;
-    await query('DELETE FROM development_phases WHERE id = $1', [phaseId]);
+    const { phaseId, id } = req.params;
+    const deleted = await one('DELETE FROM development_phases WHERE id = $1 AND project_id = $2 RETURNING id', [phaseId, id]);
+    if (!deleted) return res.status(404).json({ error: 'Phase not found' });
     res.json({ ok: true });
   })
 );
@@ -651,7 +686,7 @@ router.post(
 router.put(
   '/:id/buildings/:buildingId',
   asyncHandler(async (req, res) => {
-    const { buildingId } = req.params;
+    const { buildingId, id } = req.params;
     const { name, building_code, description, floors, total_units, status, construction_progress, phase_id } = req.body;
 
     const fields = {};
@@ -667,11 +702,12 @@ router.put(
     const { clause, values } = buildUpdate(fields);
     if (!clause) return res.status(400).json({ error: 'No fields to update' });
 
-    values.push(buildingId);
+    values.push(buildingId, id);
     const updated = await one(
-      `UPDATE development_buildings SET ${clause} WHERE id = $${values.length} RETURNING *`,
+      `UPDATE development_buildings SET ${clause} WHERE id = $${values.length - 1} AND project_id = $${values.length} RETURNING *`,
       values
     );
+    if (!updated) return res.status(404).json({ error: 'Building not found' });
 
     res.json(updated);
   })
@@ -680,8 +716,9 @@ router.put(
 router.delete(
   '/:id/buildings/:buildingId',
   asyncHandler(async (req, res) => {
-    const { buildingId } = req.params;
-    await query('DELETE FROM development_buildings WHERE id = $1', [buildingId]);
+    const { buildingId, id } = req.params;
+    const deleted = await one('DELETE FROM development_buildings WHERE id = $1 AND project_id = $2 RETURNING id', [buildingId, id]);
+    if (!deleted) return res.status(404).json({ error: 'Building not found' });
     res.json({ ok: true });
   })
 );
@@ -848,8 +885,15 @@ router.post(
 router.put(
   '/:id/units/:unitId',
   asyncHandler(async (req, res) => {
-    const { unitId } = req.params;
+    const { unitId, id } = req.params;
     const { unit_number, unit_type, price, status, floor, bedrooms, bathrooms, size_sqft, description, building_id, phase_id } = req.body;
+
+    if (building_id) {
+      await verifyTenantOwnership('building', building_id, req.tenantId || req.project?.tenant_id);
+    }
+    if (phase_id) {
+      await verifyTenantOwnership('phase', phase_id, req.tenantId || req.project?.tenant_id);
+    }
 
     const fields = {};
     if (unit_number !== undefined) fields.unit_number = unit_number;
@@ -867,11 +911,12 @@ router.put(
     const { clause, values } = buildUpdate(fields);
     if (!clause) return res.status(400).json({ error: 'No fields to update' });
 
-    values.push(unitId);
+    values.push(unitId, id);
     const updated = await one(
-      `UPDATE properties SET ${clause} WHERE id = $${values.length} RETURNING *`,
+      `UPDATE properties SET ${clause} WHERE id = $${values.length - 1} AND project_id = $${values.length} RETURNING *`,
       values
     );
+    if (!updated) return res.status(404).json({ error: 'Unit not found' });
 
     res.json(updated);
   })
@@ -880,8 +925,9 @@ router.put(
 router.delete(
   '/:id/units/:unitId',
   asyncHandler(async (req, res) => {
-    const { unitId } = req.params;
-    await query('DELETE FROM properties WHERE id = $1', [unitId]);
+    const { unitId, id } = req.params;
+    const deleted = await one('DELETE FROM properties WHERE id = $1 AND project_id = $2 RETURNING id', [unitId, id]);
+    if (!deleted) return res.status(404).json({ error: 'Unit not found' });
     res.json({ ok: true });
   })
 );
@@ -922,7 +968,7 @@ router.post(
 router.put(
   '/:id/payment-plans/:planId',
   asyncHandler(async (req, res) => {
-    const { planId } = req.params;
+    const { planId, id } = req.params;
     const { name, description, deposit_percentage, construction_percentage, handover_percentage, is_default, milestones } = req.body;
 
     const fields = {};
@@ -937,11 +983,12 @@ router.put(
     const { clause, values } = buildUpdate(fields);
     if (!clause) return res.status(400).json({ error: 'No fields to update' });
 
-    values.push(planId);
+    values.push(planId, id);
     const updated = await one(
-      `UPDATE payment_plans SET ${clause} WHERE id = $${values.length} RETURNING *`,
+      `UPDATE payment_plans SET ${clause} WHERE id = $${values.length - 1} AND project_id = $${values.length} RETURNING *`,
       values
     );
+    if (!updated) return res.status(404).json({ error: 'Payment plan not found' });
 
     res.json(updated);
   })
@@ -950,8 +997,9 @@ router.put(
 router.delete(
   '/:id/payment-plans/:planId',
   asyncHandler(async (req, res) => {
-    const { planId } = req.params;
-    await query('DELETE FROM payment_plans WHERE id = $1', [planId]);
+    const { planId, id } = req.params;
+    const deleted = await one('DELETE FROM payment_plans WHERE id = $1 AND project_id = $2 RETURNING id', [planId, id]);
+    if (!deleted) return res.status(404).json({ error: 'Payment plan not found' });
     res.json({ ok: true });
   })
 );
@@ -974,6 +1022,14 @@ router.post(
       expires_in_days = 14,
       notes
     } = req.body;
+
+    await validateTenantForeignKeys({
+      property_id: ['property', property_id],
+      client_id: ['client', client_id],
+      lead_id: ['lead', lead_id],
+      agent_id: ['agent', agent_id],
+      payment_plan_id: ['payment_plan', payment_plan_id]
+    }, req.tenantId || req.project?.tenant_id);
 
     const reservationResult = await withTransaction(async (client) => {
       const projRes = await client.query('SELECT * FROM development_projects WHERE id = $1', [id]);
@@ -1149,8 +1205,10 @@ router.post(
     const { id } = req.params;
     const { user_id, role = 'sales_agent' } = req.body;
 
-    const proj = await one('SELECT * FROM development_projects WHERE id = $1', [id]);
+    const proj = req.project || await one('SELECT * FROM development_projects WHERE id = $1', [id]);
     if (!proj) return res.status(404).json({ error: 'Project not found' });
+
+    await verifyTenantOwnership('agent', user_id, req.tenantId || proj.tenant_id);
 
     const assignment = await one(
       `INSERT INTO project_agents (tenant_id, project_id, user_id, role)
@@ -1169,7 +1227,8 @@ router.delete(
   '/:id/agents/:userId',
   asyncHandler(async (req, res) => {
     const { id, userId } = req.params;
-    await query('DELETE FROM project_agents WHERE project_id = $1 AND user_id = $2', [id, userId]);
+    const deleted = await one('DELETE FROM project_agents WHERE project_id = $1 AND user_id = $2 RETURNING id', [id, userId]);
+    if (!deleted) return res.status(404).json({ error: 'Agent assignment not found' });
     res.json({ ok: true });
   })
 );

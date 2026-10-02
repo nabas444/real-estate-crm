@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { one, many, query, withTransaction } from '../db.js';
 import { authRequired } from '../middleware/auth.js';
 import { asyncHandler, logActivity, notify, buildUpdate } from '../util/helpers.js';
+import { validateTenantForeignKeys, verifyTenantOwnership } from '../util/tenantGuard.js';
 
 const router = Router();
 router.use(authRequired);
@@ -110,6 +111,9 @@ router.get(
   asyncHandler(async (req, res) => {
     const lead = await one('SELECT * FROM leads WHERE id = $1', [req.params.id]);
     if (!lead) return res.status(404).json({ error: 'Lead not found' });
+    if (req.tenantId && !req.isSuperAdmin && lead.tenant_id !== req.tenantId) {
+      return res.status(404).json({ error: 'Lead not found' });
+    }
 
     const listingType = lead.intent === 'rent' ? 'rent' : 'sale';
     const propConds = ['p.status = $1', 'p.listing_type = $2'];
@@ -179,6 +183,11 @@ router.post(
     const b = req.body;
     if (!b.name) return res.status(400).json({ error: 'Name is required' });
     const tenantId = req.tenantId || b.tenant_id;
+    await validateTenantForeignKeys({
+      interested_property_id: ['property', b.interested_property_id],
+      assigned_agent_id: ['agent', b.assigned_agent_id]
+    }, tenantId);
+
     const agentId = b.assigned_agent_id || (req.user.role === 'agent' ? req.user.id : null);
     const lead = await one(
       `INSERT INTO leads
@@ -218,6 +227,13 @@ router.post(
 router.put(
   '/:id',
   asyncHandler(async (req, res) => {
+    if (req.body.interested_property_id !== undefined || req.body.assigned_agent_id !== undefined) {
+      await validateTenantForeignKeys({
+        interested_property_id: ['property', req.body.interested_property_id],
+        assigned_agent_id: ['agent', req.body.assigned_agent_id]
+      }, req.tenantId);
+    }
+
     const { clause, values, nextIndex } = buildUpdate(req.body, UPDATABLE);
     if (!clause) return res.status(400).json({ error: 'No fields to update' });
     values.push(req.params.id);
@@ -303,6 +319,12 @@ router.post(
 router.post(
   '/:id/communications',
   asyncHandler(async (req, res) => {
+    const lead = await one('SELECT id, tenant_id FROM leads WHERE id = $1', [req.params.id]);
+    if (!lead) return res.status(404).json({ error: 'Lead not found' });
+    if (req.tenantId && !req.isSuperAdmin && lead.tenant_id !== req.tenantId) {
+      return res.status(404).json({ error: 'Lead not found' });
+    }
+
     const { type = 'note', direction = 'outbound', subject, body, occurred_at } = req.body;
     const row = await one(
       `INSERT INTO communications (lead_id, type, direction, subject, body, occurred_at, user_id, tenant_id)

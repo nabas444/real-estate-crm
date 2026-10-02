@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { one, many, query } from '../db.js';
 import { authRequired } from '../middleware/auth.js';
 import { asyncHandler, logActivity, buildUpdate } from '../util/helpers.js';
+import { validateTenantForeignKeys } from '../util/tenantGuard.js';
 
 const router = Router();
 router.use(authRequired);
@@ -41,6 +42,13 @@ router.post(
     const b = req.body;
     if (!b.title) return res.status(400).json({ error: 'Title is required' });
     const tenantId = req.tenantId || b.tenant_id;
+
+    await validateTenantForeignKeys({
+      property_id: ['property', b.property_id],
+      tenant_client_id: ['client', b.tenant_client_id],
+      assigned_to: ['agent', b.assigned_to]
+    }, tenantId);
+
     const row = await one(
       `INSERT INTO maintenance (property_id, tenant_client_id, title, problem, priority, assigned_to, cost, status, notes, tenant_id)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
@@ -54,6 +62,14 @@ router.post(
 router.put(
   '/:id',
   asyncHandler(async (req, res) => {
+    if (req.body.property_id !== undefined || req.body.tenant_client_id !== undefined || req.body.assigned_to !== undefined) {
+      await validateTenantForeignKeys({
+        property_id: ['property', req.body.property_id],
+        tenant_client_id: ['client', req.body.tenant_client_id],
+        assigned_to: ['agent', req.body.assigned_to]
+      }, req.tenantId);
+    }
+
     const { clause, values, nextIndex } = buildUpdate(req.body, UPDATABLE);
     if (!clause) return res.status(400).json({ error: 'No fields to update' });
     values.push(req.params.id);

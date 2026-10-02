@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { one, many, query, withTransaction } from '../db.js';
 import { authRequired, requireRole } from '../middleware/auth.js';
 import { asyncHandler, logActivity, buildUpdate } from '../util/helpers.js';
+import { validateTenantForeignKeys } from '../util/tenantGuard.js';
 
 const router = Router();
 router.use(authRequired);
@@ -71,7 +72,7 @@ router.get(
     }
     const deal = await one(`${DEAL_SELECT} WHERE ${conds.join(' AND ')}`, vals);
     if (!deal) return res.status(404).json({ error: 'Deal not found' });
-    deal.documents = await many(`SELECT * FROM files WHERE entity_type='deal' AND entity_id=$1 ORDER BY created_at DESC`, [req.params.id]);
+    deal.documents = await many(`SELECT * FROM files WHERE entity_type='deal' AND entity_id=$1 AND (tenant_id = $2 OR tenant_id IS NULL) ORDER BY created_at DESC`, [req.params.id, deal.tenant_id]);
     deal.payments = await many('SELECT * FROM payments WHERE deal_id = $1 ORDER BY created_at DESC', [req.params.id]);
     res.json(deal);
   })
@@ -85,6 +86,12 @@ router.post(
     if (!b.title) return res.status(400).json({ error: 'Title is required' });
     const tenantId = req.tenantId || b.tenant_id;
     const stage = b.stage || 'new';
+
+    await validateTenantForeignKeys({
+      client_id: ['client', b.client_id],
+      property_id: ['property', b.property_id],
+      agent_id: ['agent', b.agent_id]
+    }, tenantId);
 
     const deal = await withTransaction(async (client) => {
       const result = await client.query(
@@ -127,6 +134,12 @@ router.put(
   asyncHandler(async (req, res) => {
     const { clause, values, nextIndex } = buildUpdate(req.body, UPDATABLE);
     if (!clause) return res.status(400).json({ error: 'No fields to update' });
+
+    await validateTenantForeignKeys({
+      client_id: ['client', req.body.client_id],
+      property_id: ['property', req.body.property_id],
+      agent_id: ['agent', req.body.agent_id]
+    }, req.tenantId);
 
     const deal = await withTransaction(async (client) => {
       const lockVals = [req.params.id];

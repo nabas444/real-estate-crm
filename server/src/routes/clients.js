@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { one, many, query } from '../db.js';
 import { authRequired } from '../middleware/auth.js';
 import { asyncHandler, logActivity, buildUpdate } from '../util/helpers.js';
+import { validateTenantForeignKeys, verifyTenantOwnership } from '../util/tenantGuard.js';
 
 const router = Router();
 router.use(authRequired);
@@ -69,8 +70,8 @@ router.get(
       [id]
     );
     client.documents = await many(
-      `SELECT * FROM files WHERE entity_type = 'client' AND entity_id = $1 ORDER BY created_at DESC`,
-      [id]
+      `SELECT * FROM files WHERE entity_type = 'client' AND entity_id = $1 AND (tenant_id = $2 OR tenant_id IS NULL) ORDER BY created_at DESC`,
+      [id, client.tenant_id]
     );
     client.appointments = await many(
       `SELECT a.*, p.title AS property_title FROM appointments a
@@ -93,6 +94,10 @@ router.post(
     const b = req.body;
     if (!b.name) return res.status(400).json({ error: 'Name is required' });
     const tenantId = req.tenantId || b.tenant_id;
+    await validateTenantForeignKeys({
+      assigned_agent_id: ['agent', b.assigned_agent_id]
+    }, tenantId);
+
     const client = await one(
       `INSERT INTO clients (name,type,phone,email,address,company,notes,assigned_agent_id,tenant_id)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
@@ -107,6 +112,12 @@ router.post(
 router.put(
   '/:id',
   asyncHandler(async (req, res) => {
+    if (req.body.assigned_agent_id !== undefined) {
+      await validateTenantForeignKeys({
+        assigned_agent_id: ['agent', req.body.assigned_agent_id]
+      }, req.tenantId);
+    }
+
     const { clause, values, nextIndex } = buildUpdate(req.body, UPDATABLE);
     if (!clause) return res.status(400).json({ error: 'No fields to update' });
     values.push(req.params.id);
@@ -126,6 +137,7 @@ router.put(
 router.post(
   '/:id/communications',
   asyncHandler(async (req, res) => {
+    await verifyTenantOwnership('client', req.params.id, req.tenantId, { status: 404 });
     const { type = 'note', direction = 'outbound', subject, body, occurred_at } = req.body;
     const row = await one(
       `INSERT INTO communications (client_id, type, direction, subject, body, occurred_at, user_id, tenant_id)
@@ -140,7 +152,10 @@ router.post(
 router.post(
   '/:id/favorites',
   asyncHandler(async (req, res) => {
+    await verifyTenantOwnership('client', req.params.id, req.tenantId, { status: 404 });
     const { property_id, note } = req.body;
+    await verifyTenantOwnership('property', property_id, req.tenantId, { status: 400 });
+
     const row = await one(
       `INSERT INTO favorites (client_id, property_id, note, tenant_id) VALUES ($1,$2,$3,$4)
        ON CONFLICT (client_id, property_id) DO UPDATE SET note = EXCLUDED.note RETURNING *`,
@@ -153,6 +168,9 @@ router.post(
 router.delete(
   '/:id/favorites/:propertyId',
   asyncHandler(async (req, res) => {
+    await verifyTenantOwnership('client', req.params.id, req.tenantId, { status: 404 });
+    await verifyTenantOwnership('property', req.params.propertyId, req.tenantId, { status: 400 });
+
     await query('DELETE FROM favorites WHERE client_id = $1 AND property_id = $2', [req.params.id, req.params.propertyId]);
     res.json({ ok: true });
   })
@@ -181,6 +199,7 @@ router.get(
   '/:id/messages',
   asyncHandler(async (req, res) => {
     const clientId = req.params.id;
+    await verifyTenantOwnership('client', clientId, req.tenantId, { status: 404 });
     let tenantScope = '';
     const vals = [clientId];
     if (req.tenantId) {
@@ -211,6 +230,9 @@ router.post(
 
     const client = await one('SELECT id, name, email, tenant_id FROM clients WHERE id = $1', [clientId]);
     if (!client) return res.status(404).json({ error: 'Client not found' });
+    if (req.tenantId && !req.isSuperAdmin && client.tenant_id !== req.tenantId) {
+      return res.status(404).json({ error: 'Client not found' });
+    }
 
     const created = await one(
       `INSERT INTO client_messages (client_id, agent_id, tenant_id, sender_type, sender_name, message)

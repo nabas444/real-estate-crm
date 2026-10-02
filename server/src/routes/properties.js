@@ -4,6 +4,7 @@ import { authRequired, requireRole } from '../middleware/auth.js';
 import { asyncHandler, logActivity, buildUpdate } from '../util/helpers.js';
 import { requirePropertyQuota } from '../middleware/planLimits.js';
 import { matchAndNotifyPropertyAlerts } from '../services/propertyAlertMatcher.js';
+import { validateTenantForeignKeys } from '../util/tenantGuard.js';
 
 const router = Router();
 router.use(authRequired);
@@ -137,8 +138,8 @@ router.get(
     if (!property) return res.status(404).json({ error: 'Property not found' });
 
     const files = await many(
-      `SELECT * FROM files WHERE entity_type='property' AND entity_id=$1 ORDER BY category, sort_order, created_at`,
-      [req.params.id]
+      `SELECT * FROM files WHERE entity_type='property' AND entity_id=$1 AND (tenant_id = $2 OR tenant_id IS NULL) ORDER BY category, sort_order, created_at`,
+      [req.params.id, property.tenant_id]
     );
     property.photos = files.filter((f) => f.category === 'photo');
     property.videos = files.filter((f) => f.category === 'video');
@@ -156,6 +157,12 @@ router.post(
     const b = req.body;
     const tenantId = req.tenantId || b.tenant_id;
     if (!tenantId) return res.status(400).json({ error: 'Tenant organization is required' });
+
+    await validateTenantForeignKeys({
+      owner_id: ['owner', b.owner_id],
+      agent_id: ['agent', b.agent_id],
+      project_id: ['project', b.project_id]
+    }, tenantId);
 
     const agentId = b.agent_id || (req.user.role === 'agent' ? req.user.id : null);
     const ownerId = b.owner_id || null;
@@ -199,6 +206,14 @@ router.post(
 router.put(
   '/:id',
   asyncHandler(async (req, res) => {
+    if (req.body.owner_id !== undefined || req.body.agent_id !== undefined || req.body.project_id !== undefined) {
+      await validateTenantForeignKeys({
+        owner_id: ['owner', req.body.owner_id],
+        agent_id: ['agent', req.body.agent_id],
+        project_id: ['project', req.body.project_id]
+      }, req.tenantId);
+    }
+
     const body = { ...req.body };
     if (body.features && !Array.isArray(body.features)) delete body.features;
     const { clause, values, nextIndex } = buildUpdate(body, UPDATABLE);

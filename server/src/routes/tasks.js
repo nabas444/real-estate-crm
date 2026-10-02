@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { one, many, query } from '../db.js';
 import { authRequired } from '../middleware/auth.js';
 import { asyncHandler, logActivity, buildUpdate } from '../util/helpers.js';
+import { verifyTenantOwnership } from '../util/tenantGuard.js';
 
 const router = Router();
 router.use(authRequired);
@@ -50,6 +51,17 @@ router.post(
     const b = req.body;
     if (!b.title) return res.status(400).json({ error: 'Title is required' });
     const tenantId = req.tenantId || b.tenant_id;
+
+    if (b.assigned_to) {
+      await verifyTenantOwnership('agent', b.assigned_to, tenantId, { fieldName: 'assigned_to' });
+    }
+    if (b.related_id && b.related_type) {
+      const type = b.related_type === 'deal' ? 'deal' : b.related_type === 'lead' ? 'lead' : b.related_type === 'client' ? 'client' : b.related_type === 'property' ? 'property' : null;
+      if (type) {
+        await verifyTenantOwnership(type, b.related_id, tenantId, { fieldName: 'related_id' });
+      }
+    }
+
     const task = await one(
       `INSERT INTO tasks (title,description,type,related_type,related_id,assigned_to,priority,due_date,reminder_at,tenant_id)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
@@ -68,6 +80,21 @@ router.post(
 router.put(
   '/:id',
   asyncHandler(async (req, res) => {
+    if (req.body.assigned_to !== undefined && req.body.assigned_to !== null) {
+      await verifyTenantOwnership('agent', req.body.assigned_to, req.tenantId, { fieldName: 'assigned_to' });
+    }
+    if (req.body.related_id !== undefined && req.body.related_id !== null) {
+      let rType = req.body.related_type;
+      if (!rType) {
+        const cur = await one('SELECT related_type FROM tasks WHERE id = $1', [req.params.id]);
+        rType = cur?.related_type;
+      }
+      const type = rType === 'deal' ? 'deal' : rType === 'lead' ? 'lead' : rType === 'client' ? 'client' : rType === 'property' ? 'property' : null;
+      if (type) {
+        await verifyTenantOwnership(type, req.body.related_id, req.tenantId, { fieldName: 'related_id' });
+      }
+    }
+
     const { clause, values, nextIndex } = buildUpdate(req.body, UPDATABLE);
     if (!clause) return res.status(400).json({ error: 'No fields to update' });
     values.push(req.params.id);

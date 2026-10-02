@@ -3,6 +3,7 @@ import { one, many, query } from '../db.js';
 import { authRequired, requireRole } from '../middleware/auth.js';
 import { requireFeature } from '../middleware/planLimits.js';
 import { asyncHandler, logActivity, buildUpdate } from '../util/helpers.js';
+import { validateTenantForeignKeys } from '../util/tenantGuard.js';
 
 const router = Router();
 router.use(authRequired);
@@ -47,6 +48,13 @@ router.post(
     const b = req.body;
     if (!b.kind || !b.category) return res.status(400).json({ error: 'kind and category are required' });
     const tenantId = req.tenantId || b.tenant_id;
+
+    await validateTenantForeignKeys({
+      deal_id: ['deal', b.deal_id],
+      property_id: ['property', b.property_id],
+      agent_id: ['agent', b.agent_id]
+    }, tenantId);
+
     const tx = await one(
       `INSERT INTO transactions (kind, category, amount, currency, date, description, deal_id, property_id, agent_id, created_by, tenant_id)
        VALUES ($1,$2,$3,$4,COALESCE($5, CURRENT_DATE),$6,$7,$8,$9,$10,$11) RETURNING *`,
@@ -61,6 +69,14 @@ router.put(
   '/transactions/:id',
   financeRole,
   asyncHandler(async (req, res) => {
+    if (req.body.deal_id !== undefined || req.body.property_id !== undefined || req.body.agent_id !== undefined) {
+      await validateTenantForeignKeys({
+        deal_id: ['deal', req.body.deal_id],
+        property_id: ['property', req.body.property_id],
+        agent_id: ['agent', req.body.agent_id]
+      }, req.tenantId);
+    }
+
     const { clause, values, nextIndex } = buildUpdate(req.body, ['kind', 'category', 'amount', 'currency', 'date', 'description', 'deal_id', 'property_id', 'agent_id']);
     if (!clause) return res.status(400).json({ error: 'No fields to update' });
     values.push(req.params.id);
@@ -123,6 +139,13 @@ router.post(
   asyncHandler(async (req, res) => {
     const b = req.body;
     const tenantId = req.tenantId || b.tenant_id;
+
+    await validateTenantForeignKeys({
+      client_id: ['client', b.client_id],
+      property_id: ['property', b.property_id],
+      deal_id: ['deal', b.deal_id]
+    }, tenantId);
+
     const pm = await one(
       `INSERT INTO payments (client_id, property_id, deal_id, amount, method, due_date, paid_at, status, reference, notes, tenant_id)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
@@ -138,6 +161,14 @@ router.put(
   '/payments/:id',
   financeRole,
   asyncHandler(async (req, res) => {
+    if (req.body.client_id !== undefined || req.body.property_id !== undefined || req.body.deal_id !== undefined) {
+      await validateTenantForeignKeys({
+        client_id: ['client', req.body.client_id],
+        property_id: ['property', req.body.property_id],
+        deal_id: ['deal', req.body.deal_id]
+      }, req.tenantId);
+    }
+
     const { clause, values, nextIndex } = buildUpdate(req.body, ['client_id', 'property_id', 'deal_id', 'amount', 'method', 'due_date', 'paid_at', 'status', 'reference', 'notes']);
     if (!clause) return res.status(400).json({ error: 'No fields to update' });
     values.push(req.params.id);

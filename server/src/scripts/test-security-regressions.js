@@ -119,7 +119,9 @@ async function request(path, options = {}) {
   const res = await fetch(url, {
     method: options.method || 'GET',
     headers,
-    body: options.body ? JSON.stringify(options.body) : undefined
+    body: options.body !== undefined
+      ? (typeof options.body === 'string' ? options.body : JSON.stringify(options.body))
+      : undefined
   });
   let data;
   try {
@@ -293,6 +295,185 @@ async function runAll() {
 
     const res = await request(`/api/files/${otherId}/view?token=${encodeURIComponent(fileToken)}`);
     assert(res.status === 403 || res.status === 401, `Expected 403 or 401 for wrong file id, got ${res.status}`);
+  });
+
+  // --------------------------------------------------------------------------
+  // B4: Multi-Tenant Data Isolation (ISO-01 to ISO-09 & Project/File Scoping)
+  // --------------------------------------------------------------------------
+  // Ensure seed resources exist for Tenant 1 and Tenant 2
+  let t2Client = await one("SELECT id FROM clients WHERE tenant_id = 2 LIMIT 1");
+  if (!t2Client) {
+    t2Client = await one("INSERT INTO clients (name, type, email, phone, tenant_id) VALUES ('Tenant 2 Client', 'buyer', 't2client@test.com', '123456789', 2) RETURNING id");
+  }
+  let t2Prop = await one("SELECT id FROM properties WHERE tenant_id = 2 LIMIT 1");
+  if (!t2Prop) {
+    t2Prop = await one("INSERT INTO properties (title, type, listing_type, price, location, tenant_id) VALUES ('Tenant 2 Property', 'apartment', 'sale', 250000, 'Addis Ababa', 2) RETURNING id");
+  }
+  let t2Deal = await one("SELECT id FROM deals WHERE tenant_id = 2 LIMIT 1");
+  if (!t2Deal) {
+    t2Deal = await one("INSERT INTO deals (title, stage, value, tenant_id) VALUES ('Tenant 2 Deal', 'new', 100000, 2) RETURNING id");
+  }
+  let t2Lead = await one("SELECT id FROM leads WHERE tenant_id = 2 LIMIT 1");
+  if (!t2Lead) {
+    t2Lead = await one("INSERT INTO leads (name, phone, email, status, tenant_id) VALUES ('Tenant 2 Lead', '987654321', 't2lead@test.com', 'new', 2) RETURNING id");
+  }
+  let t2Project = await one("SELECT id FROM development_projects WHERE tenant_id = 2 LIMIT 1");
+  if (!t2Project) {
+    t2Project = await one("INSERT INTO development_projects (name, slug, project_type, status, tenant_id) VALUES ('Tenant 2 Project', 'tenant-2-project', 'residential', 'planning', 2) RETURNING id");
+  }
+
+  let t1Client = await one("SELECT id FROM clients WHERE tenant_id = 1 LIMIT 1");
+  if (!t1Client) {
+    t1Client = await one("INSERT INTO clients (name, type, email, phone, tenant_id) VALUES ('Tenant 1 Client', 'buyer', 't1client@test.com', '123456788', 1) RETURNING id");
+  }
+
+  await runTest('ISO-01 (B4)', 'Tenant 2 agent cannot read Tenant 1 client via GET /api/clients/:id', async () => {
+    const res = await request(`/api/clients/${t1Client.id}`, {
+      headers: { Authorization: `Bearer ${tokens.tenant2Agent?.token || tokens.tenant2Admin.token}` }
+    });
+    assert(res.status === 404 || res.status === 403, `Expected 404 or 403, got ${res.status}`);
+  });
+
+  await runTest('ISO-02 (B4)', 'Tenant 1 agent cannot create deal referencing Tenant 2 property_id', async () => {
+    const res = await request('/api/deals', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${tokens.tenant1Admin.token}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        title: 'Cross-tenant deal attempt',
+        property_id: t2Prop.id,
+        value: 500000
+      })
+    });
+    assert(res.status === 400 || res.status === 403, `Expected 400 or 403, got ${res.status}`);
+  });
+
+  await runTest('ISO-03 (B4)', 'Tenant 1 agent cannot create deal referencing Tenant 2 client_id', async () => {
+    const res = await request('/api/deals', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${tokens.tenant1Admin.token}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        title: 'Cross-tenant deal attempt with client',
+        client_id: t2Client.id,
+        value: 500000
+      })
+    });
+    assert(res.status === 400 || res.status === 403, `Expected 400 or 403, got ${res.status}`);
+  });
+
+  await runTest('ISO-04 (B4)', 'Tenant 1 agent cannot create appointment referencing Tenant 2 property_id', async () => {
+    const res = await request('/api/appointments', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${tokens.tenant1Admin.token}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        title: 'Viewing property across tenant',
+        property_id: t2Prop.id,
+        starts_at: new Date(Date.now() + 86400000).toISOString()
+      })
+    });
+    assert(res.status === 400 || res.status === 403, `Expected 400 or 403, got ${res.status}`);
+  });
+
+  await runTest('ISO-05 (B4)', 'Tenant 1 agent cannot create task referencing Tenant 2 deal', async () => {
+    const res = await request('/api/tasks', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${tokens.tenant1Admin.token}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        title: 'Follow up on foreign deal',
+        related_type: 'deal',
+        related_id: t2Deal.id
+      })
+    });
+    assert(res.status === 400 || res.status === 403, `Expected 400 or 403, got ${res.status}`);
+  });
+
+  await runTest('ISO-06 (B4)', 'Tenant 1 agent cannot create maintenance referencing Tenant 2 property_id', async () => {
+    const res = await request('/api/maintenance', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${tokens.tenant1Admin.token}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        title: 'Fix plumbing in foreign unit',
+        problem: 'Leaking pipe',
+        property_id: t2Prop.id
+      })
+    });
+    assert(res.status === 400 || res.status === 403, `Expected 400 or 403, got ${res.status}`);
+  });
+
+  await runTest('ISO-07 (B4)', 'Tenant 1 agent cannot favorite a Tenant 2 property for a Tenant 1 client', async () => {
+    const res = await request(`/api/clients/${t1Client.id}/favorites`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${tokens.tenant1Admin.token}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        property_id: t2Prop.id,
+        note: 'Shortlist cross tenant property'
+      })
+    });
+    assert(res.status === 400 || res.status === 403, `Expected 400 or 403, got ${res.status}`);
+  });
+
+  await runTest('ISO-08 (B4)', 'Tenant 1 agent cannot send message to client of Tenant 2', async () => {
+    const res = await request(`/api/clients/${t2Client.id}/messages`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${tokens.tenant1Admin.token}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        message: 'Hello foreign client'
+      })
+    });
+    assert(res.status === 404 || res.status === 403, `Expected 404 or 403, got ${res.status}`);
+  });
+
+  await runTest('ISO-09 (B4)', 'Tenant 1 agent cannot view property matches for Tenant 2 lead', async () => {
+    const res = await request(`/api/leads/${t2Lead.id}/matches`, {
+      headers: { Authorization: `Bearer ${tokens.tenant1Admin.token}` }
+    });
+    assert(res.status === 404 || res.status === 403, `Expected 404 or 403, got ${res.status}`);
+  });
+
+  await runTest('B4-ProjectSubroutes', 'Tenant 1 cannot modify Tenant 2 project sub-routes (phases, units, updates)', async () => {
+    const resPhase = await request(`/api/projects/${t2Project.id}/phases`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${tokens.tenant1Admin.token}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        name: 'Injected Phase'
+      })
+    });
+    assert(resPhase.status === 404 || resPhase.status === 403, `Expected 404 or 403 on project sub-route, got ${resPhase.status}`);
+
+    const resPut = await request(`/api/projects/${t2Project.id}`, {
+      method: 'PUT',
+      headers: {
+        Authorization: `Bearer ${tokens.tenant1Admin.token}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        name: 'Tampered Project Name'
+      })
+    });
+    assert(resPut.status === 404 || resPut.status === 403, `Expected 404 or 403 on project update, got ${resPut.status}`);
   });
 
   console.log('\n========================================================');

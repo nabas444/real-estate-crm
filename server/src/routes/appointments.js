@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { one, many, query } from '../db.js';
 import { authRequired } from '../middleware/auth.js';
 import { asyncHandler, logActivity, buildUpdate } from '../util/helpers.js';
+import { validateTenantForeignKeys } from '../util/tenantGuard.js';
 
 const router = Router();
 router.use(authRequired);
@@ -48,6 +49,13 @@ router.post(
     const b = req.body;
     if (!b.title || !b.starts_at) return res.status(400).json({ error: 'Title and start time are required' });
     const tenantId = req.tenantId || b.tenant_id;
+
+    await validateTenantForeignKeys({
+      client_id: ['client', b.client_id],
+      property_id: ['property', b.property_id],
+      agent_id: ['agent', b.agent_id]
+    }, tenantId);
+
     const appt = await one(
       `INSERT INTO appointments (title,client_id,property_id,agent_id,starts_at,ends_at,location,type,status,notes,tenant_id)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
@@ -66,6 +74,14 @@ router.post(
 router.put(
   '/:id',
   asyncHandler(async (req, res) => {
+    if (req.body.client_id !== undefined || req.body.property_id !== undefined || req.body.agent_id !== undefined) {
+      await validateTenantForeignKeys({
+        client_id: ['client', req.body.client_id],
+        property_id: ['property', req.body.property_id],
+        agent_id: ['agent', req.body.agent_id]
+      }, req.tenantId);
+    }
+
     const { clause, values, nextIndex } = buildUpdate(req.body, UPDATABLE);
     if (!clause) return res.status(400).json({ error: 'No fields to update' });
     values.push(req.params.id);
