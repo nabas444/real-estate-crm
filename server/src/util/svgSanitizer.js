@@ -84,8 +84,16 @@ export function sanitizeSvg(content) {
   }
 
   // 5. Fail-closed safety net: check for any residual script tags, event handlers, or javascript: pseudo-protocols
-  const residualScriptPattern = /<script\b|(\bon[a-z0-9_-]+\s*=)|javascript:|data:text\/html/i;
-  if (residualScriptPattern.test(sanitized)) {
+  // Also decode numeric, hex, and named HTML entities to prevent obfuscation bypasses
+  const decodedSanitized = sanitized
+    .replace(/&#x([0-9a-f]+);?/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+    .replace(/&#([0-9]+);?/g, (_, dec) => String.fromCharCode(parseInt(dec, 10)))
+    .replace(/&colon;/gi, ':')
+    .replace(/&tab;/gi, '\t')
+    .replace(/&newline;/gi, '\n');
+
+  const residualScriptPattern = /<script\b|(\bon[a-z0-9_-]+\s*=)|javascript:|vbscript:|data:text\/html/i;
+  if (residualScriptPattern.test(sanitized) || residualScriptPattern.test(decodedSanitized)) {
     return {
       isClean: false,
       sanitized: '',

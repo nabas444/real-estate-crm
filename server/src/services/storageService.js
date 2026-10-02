@@ -151,7 +151,9 @@ export async function uploadFile({
   if (isSvg) {
     const { isClean, sanitized, error } = sanitizeSvg(fileBuffer.toString('utf8'));
     if (!isClean) {
-      throw new Error(`Security validation failed: SVG contains prohibited content (${error || 'Script tags/handlers'})`);
+      const err = new Error(`Security validation failed: SVG contains prohibited content (${error || 'Script tags/handlers'})`);
+      err.status = 400;
+      throw err;
     }
     fileBuffer = Buffer.from(sanitized, 'utf8');
 

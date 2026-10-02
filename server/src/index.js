@@ -127,7 +127,7 @@ const publicPostLimiter = rateLimit({
 // Client portal magic-link request limiters: per IP and per email
 const magicLinkIpLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: process.env.RATE_LIMIT_MAGIC_LINK ? parseInt(process.env.RATE_LIMIT_MAGIC_LINK, 10) : 5,
+  max: parseInt(process.env.RATE_LIMIT_MAGIC_LINK_IP || process.env.RATE_LIMIT_MAGIC_LINK || '15', 10),
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many requests from this IP, please try again after 15 minutes.' },
@@ -135,7 +135,7 @@ const magicLinkIpLimiter = rateLimit({
 
 const magicLinkEmailLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: process.env.RATE_LIMIT_MAGIC_LINK_EMAIL ? parseInt(process.env.RATE_LIMIT_MAGIC_LINK_EMAIL, 10) : 5,
+  max: parseInt(process.env.RATE_LIMIT_MAGIC_LINK_EMAIL || '10', 10),
   keyGenerator: (req) => {
     const email = req.body?.email?.toLowerCase()?.trim() || '';
     return `magic_email_${email || req.ip}`;
@@ -314,7 +314,9 @@ app.use((err, req, res, next) => {
     stack: err.stack
   });
 
-  res.status(err.status || 500).json({
+  const status = err.status || (err.message && (err.message.includes('Security validation failed') || err.message.includes('SVG')) ? 400 : 500);
+
+  res.status(status).json({
     error: err.message || 'Server error',
     requestId: reqId
   });

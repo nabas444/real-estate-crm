@@ -134,15 +134,20 @@ router.post(
     const created = [];
 
     for (const [i, f] of req.files.entries()) {
-      const uploaded = await uploadFile({
-        buffer: f.buffer,
-        originalname: f.originalname,
-        mimetype: f.mimetype,
-        entityType: entity_type,
-        entityId: entity_id,
-        tenantId,
-        isPrivate
-      });
+      let uploaded;
+      try {
+        uploaded = await uploadFile({
+          buffer: f.buffer,
+          originalname: f.originalname,
+          mimetype: f.mimetype,
+          entityType: entity_type,
+          entityId: entity_id,
+          tenantId,
+          isPrivate
+        });
+      } catch (err) {
+        return res.status(err.status || 400).json({ error: err.message });
+      }
 
       const row = await one(
         `INSERT INTO files
@@ -467,15 +472,20 @@ router.post(
   upload.single('file'),
   asyncHandler(async (req, res) => {
     if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
-    const uploaded = await uploadFile({
-      buffer: req.file.buffer,
-      originalname: req.file.originalname,
-      mimetype: req.file.mimetype,
-      entityType: 'user',
-      entityId: req.user.id,
-      tenantId: req.user.tenant_id,
-      isPrivate: false
-    });
+    let uploaded;
+    try {
+      uploaded = await uploadFile({
+        buffer: req.file.buffer,
+        originalname: req.file.originalname,
+        mimetype: req.file.mimetype,
+        entityType: 'user',
+        entityId: req.user.id,
+        tenantId: req.user.tenant_id,
+        isPrivate: false
+      });
+    } catch (err) {
+      return res.status(err.status || 400).json({ error: err.message });
+    }
     const user = await one(
       `UPDATE users SET avatar_url = $1 WHERE id = $2
        RETURNING id, name, email, role, title, phone, avatar_url, active`,

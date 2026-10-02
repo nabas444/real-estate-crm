@@ -5,6 +5,7 @@
  * Exits non-zero on any failure.
  */
 
+import fs from 'fs';
 import path from 'path';
 import { spawnSync } from 'child_process';
 import jwt from 'jsonwebtoken';
@@ -165,16 +166,18 @@ async function initTokens() {
 
 async function request(path, options = {}) {
   const url = `${BASE_URL}${path}`;
+  const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
   const headers = {
-    'Content-Type': 'application/json',
+    ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
     ...(options.headers || {})
   };
+  const body = options.body !== undefined
+    ? (isFormData || typeof options.body === 'string' ? options.body : JSON.stringify(options.body))
+    : undefined;
   const res = await fetch(url, {
     method: options.method || 'GET',
     headers,
-    body: options.body !== undefined
-      ? (typeof options.body === 'string' ? options.body : JSON.stringify(options.body))
-      : undefined
+    body
   });
   let data;
   try {
@@ -898,6 +901,86 @@ async function runAll() {
       body: { amount: 500, method: 'cash' }
     });
     assert(pmRes.status === 403, `Marketing creating payment must return 403, got ${pmRes.status}`);
+  });
+
+  // ── H3: SVG Sanitization & Malformed Input Handling ──────────────────────
+
+  await runTest('SEC-16 (H3)', 'Upload SVG with entity-encoded javascript: href is stripped or rejected', async () => {
+    const payload = '<svg xmlns="http://www.w3.org/2000/svg"><a href="jav&#x61;script:alert(1)"><text>Click</text></a></svg>';
+    const formData = new FormData();
+    formData.append('files', new Blob([payload], { type: 'image/svg+xml' }), 'xss-entity.svg');
+    formData.append('entity_type', 'property');
+    formData.append('entity_id', '1');
+    formData.append('category', 'photo');
+
+    const res = await request('/api/files', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tokens.tenant1Admin.token}` },
+      body: formData
+    });
+
+    if (res.status === 200 || res.status === 201) {
+      const fileId = Array.isArray(res.data) ? res.data[0]?.id : res.data?.id;
+      const fileRow = await one('SELECT * FROM files WHERE id = $1', [fileId]);
+      assert(fileRow, 'Uploaded file record must exist in database');
+      const filePath = path.join(process.cwd(), 'uploads', fileRow.stored_name);
+      if (fs.existsSync(filePath)) {
+        const diskContent = fs.readFileSync(filePath, 'utf8');
+        assert(!diskContent.includes('javascript:') && !diskContent.includes('&#x61;'), 'Entity-encoded javascript must be stripped from saved SVG');
+      }
+      await deleteStoredFile(fileRow);
+      await query('DELETE FROM files WHERE id = $1', [fileRow.id]);
+    } else {
+      assert(res.status === 400, `SVG upload with entity-encoded JS must return 400 if rejected, got ${res.status}`);
+    }
+  });
+
+  await runTest('SEC-17 (H3)', 'Upload SVG with script and foreignObject is stripped or rejected', async () => {
+    const payload = '<svg xmlns="http://www.w3.org/2000/svg"><script>alert("XSS")</script><foreignObject><body>evil</body></foreignObject><circle r="10"/></svg>';
+    const formData = new FormData();
+    formData.append('files', new Blob([payload], { type: 'image/svg+xml' }), 'xss-script.svg');
+    formData.append('entity_type', 'property');
+    formData.append('entity_id', '1');
+    formData.append('category', 'photo');
+
+    const res = await request('/api/files', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tokens.tenant1Admin.token}` },
+      body: formData
+    });
+
+    if (res.status === 200 || res.status === 201) {
+      const fileId = Array.isArray(res.data) ? res.data[0]?.id : res.data?.id;
+      const fileRow = await one('SELECT * FROM files WHERE id = $1', [fileId]);
+      assert(fileRow, 'Uploaded file record must exist in database');
+      const filePath = path.join(process.cwd(), 'uploads', fileRow.stored_name);
+      if (fs.existsSync(filePath)) {
+        const diskContent = fs.readFileSync(filePath, 'utf8');
+        assert(!diskContent.includes('<script') && !diskContent.includes('foreignObject'), 'Script and foreignObject must be stripped from saved SVG');
+      }
+      await deleteStoredFile(fileRow);
+      await query('DELETE FROM files WHERE id = $1', [fileRow.id]);
+    } else {
+      assert(res.status === 400, `SVG upload with script must return 400 if rejected, got ${res.status}`);
+    }
+  });
+
+  await runTest('H3-MalformedSVG', 'Malformed SVG upload returns 400, not 500', async () => {
+    const malformedPayload = '<svg><unclosed onload=alert(1)<circle<<<';
+    const formData = new FormData();
+    formData.append('files', new Blob([malformedPayload], { type: 'image/svg+xml' }), 'malformed.svg');
+    formData.append('entity_type', 'property');
+    formData.append('entity_id', '1');
+    formData.append('category', 'photo');
+
+    const res = await request('/api/files', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tokens.tenant1Admin.token}` },
+      body: formData
+    });
+
+    assert(res.status === 400, `Malformed SVG must return 400 Bad Request, got ${res.status}`);
+    assert(res.data?.error, 'Error message must be present in response');
   });
 
   console.log('\n========================================================');

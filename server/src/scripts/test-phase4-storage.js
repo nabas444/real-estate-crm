@@ -89,7 +89,7 @@ async function runTest() {
   console.log('\n📦 2. Testing Storage Service Driver & Database Persistence...');
 
   // Get test tenants and users
-  const adminUser = await one(`SELECT id, email, role, tenant_id FROM users WHERE role = 'admin' AND tenant_id IS NOT NULL LIMIT 1`);
+  const adminUser = await one(`SELECT id, email, role, tenant_id, token_version FROM users WHERE role = 'admin' AND tenant_id IS NOT NULL LIMIT 1`);
   assert.ok(adminUser, 'Admin user with tenant_id required for testing');
   console.log(`   Using Tenant Admin: ${adminUser.email} (Tenant ID: ${adminUser.tenant_id})`);
 
@@ -188,7 +188,7 @@ async function runTest() {
   console.log('\n🏢 4. Testing Multi-Tenant Authorization on Document Access...');
 
   // Generate auth token for authorized tenant user
-  const tenantToken = jwt.sign({ sub: adminUser.id, role: adminUser.role }, config.jwtSecret, { expiresIn: '1h' });
+  const tenantToken = jwt.sign({ sub: adminUser.id, role: adminUser.role, typ: 'staff', tv: adminUser.token_version }, config.jwtSecret, { expiresIn: '1h' });
 
   // Test authorized document fetch
   const authRes = await fetch(`http://localhost:4001/api/files/${docRow.id}/view`, {
@@ -200,9 +200,9 @@ async function runTest() {
   // Find or create another tenant to test unauthorized cross-tenant breach attempt
   const otherTenant = await one(`SELECT id FROM organizations WHERE id != $1 LIMIT 1`, [adminUser.tenant_id]);
   if (otherTenant) {
-    const otherUser = await one(`SELECT id, role FROM users WHERE tenant_id = $1 LIMIT 1`, [otherTenant.id]);
+    const otherUser = await one(`SELECT id, role, token_version FROM users WHERE tenant_id = $1 LIMIT 1`, [otherTenant.id]);
     if (otherUser) {
-      const crossTenantToken = jwt.sign({ sub: otherUser.id, role: otherUser.role }, config.jwtSecret, { expiresIn: '1h' });
+      const crossTenantToken = jwt.sign({ sub: otherUser.id, role: otherUser.role, typ: 'staff', tv: otherUser.token_version }, config.jwtSecret, { expiresIn: '1h' });
       const crossRes = await fetch(`http://localhost:4001/api/files/${docRow.id}/view`, {
         headers: { Authorization: `Bearer ${crossTenantToken}` }
       });
