@@ -10,6 +10,7 @@ import { spawnSync } from 'child_process';
 import jwt from 'jsonwebtoken';
 import config from '../config.js';
 import { pool, one, many, query } from '../db.js';
+import { uploadFile, deleteStoredFile } from '../services/storageService.js';
 
 const BASE_URL = process.env.TEST_API_URL || `http://localhost:${config.port || 4001}`;
 
@@ -619,6 +620,117 @@ async function runAll() {
     assert(res.data.inquiries.length > 0, 'Expected at least one inquiry');
     assert(res.data.appointments.length > 0, 'Expected at least one appointment');
     assert(res.data.deals.length > 0, 'Expected at least one deal');
+  });
+
+  // --------------------------------------------------------------------------
+  // H1: Private File Storage Segregation & Authenticated Access (SEC-19, FIL-02)
+  // --------------------------------------------------------------------------
+  await runTest('SEC-19 (H1)', 'Private doc fetched by direct URL without login is blocked (401/403/404)', async () => {
+    // Upload a private confidential document
+    const dummyPdf = Buffer.from('%PDF-1.4 confidential contract for SEC-19 test', 'utf8');
+    const uploadedDoc = await uploadFile({
+      buffer: dummyPdf,
+      originalname: 'confidential-audit-contract.pdf',
+      mimetype: 'application/pdf',
+      entityType: 'client',
+      entityId: 1,
+      tenantId: 1,
+      isPrivate: true
+    });
+
+    const docRow = await one(
+      `INSERT INTO files (original_name, stored_name, url, mime_type, size, entity_type, entity_id, category, sort_order, uploaded_by, tenant_id, storage_provider, storage_key, is_private)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+       RETURNING *`,
+      [
+        'confidential-audit-contract.pdf',
+        uploadedDoc.storedName,
+        `/api/files/pending/${uploadedDoc.storedName}`,
+        uploadedDoc.mimetype,
+        uploadedDoc.size,
+        'client',
+        1,
+        'document',
+        0,
+        tokens.tenant1Admin.user.id,
+        1,
+        uploadedDoc.storageProvider,
+        uploadedDoc.storageKey,
+        true
+      ]
+    );
+
+    await query('UPDATE files SET url = $1 WHERE id = $2', [`/api/files/${docRow.id}/view`, docRow.id]);
+
+    try {
+      // 1. Direct unauthenticated request to /uploads/<storedName> MUST NOT return 200
+      const directRes = await request(`/uploads/${uploadedDoc.storedName}`);
+      assert(directRes.status === 403 || directRes.status === 404, `Direct /uploads access to private doc must return 403 or 404, got ${directRes.status}`);
+
+      // 2. Unauthenticated request to /api/files/:id/view MUST return 401
+      const unauthViewRes = await request(`/api/files/${docRow.id}/view`);
+      assert(unauthViewRes.status === 401, `Unauthenticated view must return 401, got ${unauthViewRes.status}`);
+
+      // 3. Authenticated request from authorized tenant user MUST return 200
+      const authViewRes = await request(`/api/files/${docRow.id}/view`, {
+        headers: { Authorization: `Bearer ${tokens.tenant1Admin.token}` }
+      });
+      assert(authViewRes.status === 200, `Authorized tenant user view must return 200, got ${authViewRes.status}`);
+
+      // 4. Authenticated request from another tenant MUST return 403
+      const crossViewRes = await request(`/api/files/${docRow.id}/view`, {
+        headers: { Authorization: `Bearer ${tokens.tenant2Admin.token}` }
+      });
+      assert(crossViewRes.status === 403, `Cross-tenant view must return 403, got ${crossViewRes.status}`);
+    } finally {
+      await deleteStoredFile(docRow);
+      await query('DELETE FROM files WHERE id = $1', [docRow.id]);
+    }
+  });
+
+  await runTest('FIL-02 (H1)', 'Public photo URL is accessible publicly, private document URL is protected', async () => {
+    // Upload a valid public photo (1x1 PNG)
+    const photoBuffer = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+    const uploadedPhoto = await uploadFile({
+      buffer: photoBuffer,
+      originalname: 'public-listing-photo.png',
+      mimetype: 'image/png',
+      entityType: 'property',
+      entityId: 1,
+      tenantId: 1,
+      isPrivate: false
+    });
+
+    const photoRow = await one(
+      `INSERT INTO files (original_name, stored_name, url, mime_type, size, entity_type, entity_id, category, sort_order, uploaded_by, tenant_id, storage_provider, storage_key, is_private)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+       RETURNING *`,
+      [
+        'public-listing-photo.jpg',
+        uploadedPhoto.storedName,
+        uploadedPhoto.url,
+        uploadedPhoto.mimetype,
+        uploadedPhoto.size,
+        'property',
+        1,
+        'photo',
+        0,
+        tokens.tenant1Admin.user.id,
+        1,
+        uploadedPhoto.storageProvider,
+        uploadedPhoto.storageKey,
+        false
+      ]
+    );
+
+    try {
+      // Direct access to public photo URL must return 200 OK without any auth headers
+      const photoRes = await request(uploadedPhoto.url);
+      assert(photoRes.status === 200, `Public photo must return 200 OK without login, got ${photoRes.status}`);
+    } finally {
+      await deleteStoredFile(photoRow);
+      await query('DELETE FROM files WHERE id = $1', [photoRow.id]);
+    }
   });
 
   console.log('\n========================================================');

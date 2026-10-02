@@ -10,7 +10,7 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import jwt from 'jsonwebtoken';
 import config from '../config.js';
 import { sanitizeSvg } from '../util/svgSanitizer.js';
-import { UPLOAD_DIR, fileUrl } from '../middleware/upload.js';
+import { UPLOAD_DIR, PRIVATE_UPLOAD_DIR, fileUrl } from '../middleware/upload.js';
 import { logger } from '../util/logger.js';
 import {
   sanitizeFilename,
@@ -106,8 +106,9 @@ async function persistBuffer({
       mimetype
     };
   } else {
-    // Durable Local Disk Storage
-    const filePath = path.join(UPLOAD_DIR, storedName);
+    // Durable Local Disk Storage - Segregate private files from static public uploads
+    const targetDir = isPrivate ? PRIVATE_UPLOAD_DIR : UPLOAD_DIR;
+    const filePath = path.join(targetDir, storedName);
     await fs.promises.writeFile(filePath, buffer);
 
     const publicUrl = isPrivate
@@ -120,7 +121,8 @@ async function persistBuffer({
       storedName,
       url: publicUrl,
       size: buffer.length,
-      mimetype
+      mimetype,
+      isPrivate
     };
   }
 }
@@ -440,6 +442,7 @@ export async function deleteStoredFile(fileRecord) {
         );
       } else {
         await fs.promises.unlink(path.join(UPLOAD_DIR, storedName)).catch(() => {});
+        await fs.promises.unlink(path.join(PRIVATE_UPLOAD_DIR, storedName)).catch(() => {});
       }
     } catch (err) {
       logger.error(`Failed to delete stored file variant ${storedName}:`, err.message);

@@ -8,6 +8,7 @@ if (process.env.SENTRY_DSN_SERVER) {
 }
 
 import express from 'express';
+import fs from 'fs';
 import path from 'path';
 import cors from 'cors';
 import morgan from 'morgan';
@@ -16,8 +17,8 @@ import helmet from 'helmet';
 import compression from 'compression';
 import rateLimit from 'express-rate-limit';
 import config from './config.js';
-import { pool, withAdvisoryLock } from './db.js';
-import { UPLOAD_DIR } from './middleware/upload.js';
+import { pool, one, many, withAdvisoryLock } from './db.js';
+import { UPLOAD_DIR, PRIVATE_UPLOAD_DIR } from './middleware/upload.js';
 import { requireActiveSubscription } from './middleware/subscription.js';
 import { authRequired, requireSuperAdmin } from './middleware/auth.js';
 
@@ -182,7 +183,21 @@ app.use(
 app.use(express.json({ limit: '5mb' }));
 app.use(httpLoggerMiddleware);
 
-// Serve uploaded files with optimal caching and immutable headers for hashed/versioned files
+// Defense-in-depth: Deny direct unauthenticated access to private documents via /uploads
+app.use('/uploads', async (req, res, next) => {
+  const filename = path.basename(req.path);
+  if (filename) {
+    try {
+      const fileRecord = await one('SELECT id, is_private FROM files WHERE stored_name = $1 LIMIT 1', [filename]);
+      if (fileRecord && fileRecord.is_private) {
+        return res.status(403).json({ error: 'Direct access to private files is forbidden. Please access via authenticated routes.' });
+      }
+    } catch (_) {}
+  }
+  next();
+});
+
+// Serve uploaded public files with optimal caching and immutable headers for hashed/versioned files
 app.use(
   '/uploads',
   express.static(UPLOAD_DIR, {
@@ -305,6 +320,20 @@ app.use((err, req, res, next) => {
   });
 });
 
+async function runPrivateFilesSegregation() {
+  try {
+    const rows = await many('SELECT stored_name FROM files WHERE is_private = true');
+    for (const r of rows) {
+      if (!r.stored_name) continue;
+      const oldPath = path.join(UPLOAD_DIR, r.stored_name);
+      const newPath = path.join(PRIVATE_UPLOAD_DIR, r.stored_name);
+      if (fs.existsSync(oldPath) && !fs.existsSync(newPath)) {
+        await fs.promises.rename(oldPath, newPath).catch(() => {});
+      }
+    }
+  } catch (_) {}
+}
+
 app.listen(config.port, async () => {
   console.log(`\n🏠 Real Estate CRM API running on http://localhost:${config.port}`);
   console.log(`   CORS origin: ${config.clientUrl}`);
@@ -314,6 +343,7 @@ app.listen(config.port, async () => {
       await runDataIntegrityMigration();
       await runNotificationPreferencesMigration();
       await runStorageMigration();
+      await runPrivateFilesSegregation();
       await runAuthAndLifecycleMigration();
       await runObservabilityAndActorsMigration();
       await runClientEngagementMigration();

@@ -5,7 +5,7 @@ import jwt from 'jsonwebtoken';
 import config from '../config.js';
 import { one, many, query } from '../db.js';
 import { authRequired } from '../middleware/auth.js';
-import { upload, UPLOAD_DIR } from '../middleware/upload.js';
+import { upload, UPLOAD_DIR, PRIVATE_UPLOAD_DIR } from '../middleware/upload.js';
 import { asyncHandler, logActivity } from '../util/helpers.js';
 import {
   uploadFile,
@@ -13,6 +13,16 @@ import {
   deleteStoredFile
 } from '../services/storageService.js';
 import { verifyTenantOwnership } from '../util/tenantGuard.js';
+
+export function resolveLocalFilePath(file) {
+  if (file.is_private) {
+    const privPath = path.join(PRIVATE_UPLOAD_DIR, file.stored_name);
+    if (fs.existsSync(privPath)) return privPath;
+  }
+  const pubPath = path.join(UPLOAD_DIR, file.stored_name);
+  if (fs.existsSync(pubPath)) return pubPath;
+  return path.join(file.is_private ? PRIVATE_UPLOAD_DIR : UPLOAD_DIR, file.stored_name);
+}
 
 const router = Router();
 
@@ -335,7 +345,7 @@ router.get(
       return res.redirect(signedUrl);
     }
 
-    const filePath = path.join(UPLOAD_DIR, file.stored_name);
+    const filePath = resolveLocalFilePath(file);
     if (!fs.existsSync(filePath)) {
       return res.status(404).json({ error: 'File not found on storage disk' });
     }
@@ -366,7 +376,7 @@ router.get(
       return res.redirect(signedUrl);
     }
 
-    const filePath = path.join(UPLOAD_DIR, file.stored_name);
+    const filePath = resolveLocalFilePath(file);
     if (!fs.existsSync(filePath)) {
       return res.status(404).json({ error: 'File not found on storage disk' });
     }
@@ -399,7 +409,7 @@ router.get(
       return res.redirect(signedUrl);
     }
 
-    const filePath = path.join(UPLOAD_DIR, file.stored_name);
+    const filePath = resolveLocalFilePath(file);
     if (!fs.existsSync(filePath)) {
       return res.status(404).json({ error: 'File not found on storage disk' });
     }
