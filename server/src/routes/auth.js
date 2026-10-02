@@ -5,7 +5,7 @@ import config from '../config.js';
 import { one, query } from '../db.js';
 import { signToken, authRequired } from '../middleware/auth.js';
 import { asyncHandler, logActivity } from '../util/helpers.js';
-import { sendEmail } from '../services/notificationService.js';
+import { sendEmail, escapeHtml } from '../services/notificationService.js';
 
 const router = Router();
 
@@ -125,7 +125,7 @@ router.post(
         to: user.email,
         subject: 'Reset Your Password — Real Estate CRM',
         html: `
-          <p>Hello ${user.name},</p>
+          <p>Hello ${escapeHtml(user.name)},</p>
           <p>We received a request to reset your password for your Real Estate CRM account.</p>
           <p style="margin: 24px 0;">
             <a href="${resetUrl}" style="background-color: #0284c7; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: 600; display: inline-block;">

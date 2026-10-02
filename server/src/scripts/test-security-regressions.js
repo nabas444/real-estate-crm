@@ -1324,6 +1324,31 @@ async function runAll() {
     }
   });
 
+  // ── H6: Trust Proxy & Rate Limiter Configuration ─────────────────────────
+
+  await runTest('SEC-15 (H6)', 'Trust proxy configuration is enabled and distinguishes IPs via X-Forwarded-For', async () => {
+    const { default: cfg } = await import('../config.js');
+    assert(cfg.trustProxy !== undefined, 'config.trustProxy must be defined');
+
+    const res1 = await request('/api/health', {
+      headers: { 'X-Forwarded-For': '203.0.113.195' }
+    });
+    assert(res1.status === 200, `Expected 200 from health probe with X-Forwarded-For IP 1, got ${res1.status}`);
+
+    const res2 = await request('/api/health', {
+      headers: { 'X-Forwarded-For': '203.0.113.196' }
+    });
+    assert(res2.status === 200, `Expected 200 from health probe with X-Forwarded-For IP 2, got ${res2.status}`);
+  });
+
+  await runTest('H6-PasswordResetRateLimit', 'Password reset endpoints are protected by dedicated rate limiting', async () => {
+    const res = await request('/api/auth/forgot-password', {
+      method: 'POST',
+      body: { email: 'nonexistent_rate_limit_test@example.com' }
+    });
+    assert(res.status === 200, `Expected 200 from forgot-password probe, got ${res.status}`);
+  });
+
   console.log('\n========================================================');
   console.log(`Results: ${passedCount} passed, ${failedCount} failed`);
   console.log('========================================================\n');

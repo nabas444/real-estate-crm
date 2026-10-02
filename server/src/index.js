@@ -76,6 +76,11 @@ import { initSubscriptionRenewalRemindersCron } from './jobs/subscriptionRenewal
 
 const app = express();
 
+// Trust proxy configuration for accurate client IP resolution behind load balancers/reverse proxies (H6, SEC-15)
+if (config.trustProxy !== false) {
+  app.set('trust proxy', config.trustProxy);
+}
+
 // Request ID tracking for end-to-end observability
 app.use(requestIdMiddleware);
 
@@ -114,6 +119,17 @@ const loginLimiter = rateLimit({
   message: { error: 'Too many login attempts from this IP, please try again after 15 minutes.' },
 });
 app.use('/api/auth/login', loginLimiter);
+
+// Password recovery abuse limiter: 5 attempts per 15 minutes per IP (100 in dev)
+const passwordResetLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: isProd ? 5 : 100,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many password reset requests from this IP, please try again after 15 minutes.' },
+});
+app.use('/api/auth/forgot-password', passwordResetLimiter);
+app.use('/api/auth/reset-password', passwordResetLimiter);
 
 // Public form abuse protection (inquiries, reviews, agency applications): 30 submissions per 15 min per IP (1000 in dev)
 const publicPostLimiter = rateLimit({

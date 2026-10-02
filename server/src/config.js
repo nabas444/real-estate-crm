@@ -40,6 +40,11 @@ if (!process.env.NODE_ENV) {
 
 const config = {
   port: parseInt(process.env.PORT || '4000', 10),
+  trustProxy: process.env.TRUST_PROXY
+    ? (['true', 'false'].includes(process.env.TRUST_PROXY)
+        ? process.env.TRUST_PROXY === 'true'
+        : (!isNaN(Number(process.env.TRUST_PROXY)) ? Number(process.env.TRUST_PROXY) : process.env.TRUST_PROXY))
+    : (process.env.NODE_ENV === 'production' ? 1 : false),
   clientUrl: process.env.CLIENT_URL || 'http://localhost:5173',
   jwtSecret: process.env.JWT_SECRET,
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
