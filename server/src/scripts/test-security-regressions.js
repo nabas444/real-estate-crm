@@ -9,6 +9,7 @@ import fs from 'fs';
 import path from 'path';
 import { spawnSync } from 'child_process';
 import jwt from 'jsonwebtoken';
+import bcrypt from 'bcryptjs';
 import config from '../config.js';
 import { pool, one, many, query } from '../db.js';
 import { uploadFile, deleteStoredFile } from '../services/storageService.js';
@@ -1347,6 +1348,53 @@ async function runAll() {
       body: { email: 'nonexistent_rate_limit_test@example.com' }
     });
     assert(res.status === 200, `Expected 200 from forgot-password probe, got ${res.status}`);
+  });
+
+  // ── H7: Login Response & Token Security ──────────────────────────────────
+
+  await runTest('SEC-07 (H7)', 'Login response body and /api/auth/me never contain sensitive internal fields', async () => {
+    // 1. Check /api/auth/me using authenticated token
+    const resMe = await request('/api/auth/me', {
+      headers: { Authorization: `Bearer ${tokens.tenant1Admin.token}` }
+    });
+    assert(resMe.status === 200, `Expected 200 on /api/auth/me, got ${resMe.status}`);
+    const meBody = resMe.data;
+    assert(!('password_hash' in meBody), 'password_hash must not be present in /api/auth/me');
+    assert(!('password_reset_token' in meBody), 'password_reset_token must not be present in /api/auth/me');
+    assert(!('password_reset_expires_at' in meBody), 'password_reset_expires_at must not be present in /api/auth/me');
+    assert(!('token_version' in meBody), 'token_version must not be present in /api/auth/me');
+    assert(!('failed_login_attempts' in meBody), 'failed_login_attempts must not be present in /api/auth/me');
+    assert(!('invitation_token' in meBody), 'invitation_token must not be present in /api/auth/me');
+    assert(!('invitation_expires_at' in meBody), 'invitation_expires_at must not be present in /api/auth/me');
+    assert(!('locked_until' in meBody), 'locked_until must not be present in /api/auth/me');
+
+    // 2. Perform a login and check login response body
+    const testUser = await one(
+      `INSERT INTO users (name, email, password_hash, role, tenant_id, active, token_version, password_reset_token, invitation_token, failed_login_attempts)
+       VALUES ('H7 Sensitive Test', $1, $2, 'agent', 1, true, 42, 'secret_reset_123', 'invite_secret_123', 2)
+       RETURNING *`,
+      [`h7_test_${Date.now()}@example.com`, await bcrypt.hash('password123', 10)]
+    );
+
+    try {
+      const resLogin = await request('/api/auth/login', {
+        method: 'POST',
+        body: { email: testUser.email, password: 'password123' }
+      });
+      assert(resLogin.status === 200, `Expected 200 on login, got ${resLogin.status}`);
+      const user = resLogin.data.user;
+      assert(user, 'User object must be in login response');
+      assert(!('password_hash' in user), 'password_hash must not be present in login response');
+      assert(!('password_reset_token' in user), 'password_reset_token must not be present in login response');
+      assert(!('password_reset_expires_at' in user), 'password_reset_expires_at must not be present in login response');
+      assert(!('token_version' in user), 'token_version must not be present in login response');
+      assert(!('failed_login_attempts' in user), 'failed_login_attempts must not be present in login response');
+      assert(!('invitation_token' in user), 'invitation_token must not be present in login response');
+      assert(!('invitation_expires_at' in user), 'invitation_expires_at must not be present in login response');
+      assert(!('locked_until' in user), 'locked_until must not be present in login response');
+    } finally {
+      await query('DELETE FROM users WHERE id = $1', [testUser.id]);
+    }
   });
 
   console.log('\n========================================================');

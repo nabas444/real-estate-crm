@@ -76,8 +76,17 @@ router.post(
     user.last_login_at = new Date().toISOString();
 
     const token = signToken(user);
-    delete user.password_hash;
     
+    // Strip sensitive internal fields (H7, SEC-07)
+    delete user.password_hash;
+    delete user.password_reset_token;
+    delete user.password_reset_expires_at;
+    delete user.token_version;
+    delete user.failed_login_attempts;
+    delete user.locked_until;
+    delete user.invitation_token;
+    delete user.invitation_expires_at;
+
     // Add computed properties
     user.is_super_admin = user.role === 'super_admin';
     user.is_admin = user.is_super_admin || user.role === 'admin';
@@ -188,7 +197,15 @@ router.get(
   '/me',
   authRequired,
   asyncHandler(async (req, res) => {
-    res.json(req.user);
+    const safeUser = { ...req.user };
+    delete safeUser.token_version;
+    delete safeUser.locked_until;
+    delete safeUser.password_reset_token;
+    delete safeUser.password_reset_expires_at;
+    delete safeUser.failed_login_attempts;
+    delete safeUser.invitation_token;
+    delete safeUser.invitation_expires_at;
+    res.json(safeUser);
   })
 );
 
