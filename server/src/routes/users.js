@@ -184,13 +184,20 @@ router.patch(
     }
 
     // If reactivating, verify plan seat quota isn't exceeded
-    if (active && req.tenantId) {
-      const quota = await getTenantQuotas(req.tenantId);
-      if (quota && quota.users.isLimitReached) {
-        return res.status(403).json({
-          error: `Cannot activate user: seat limit reached (${quota.users.limit} seats). Upgrade your subscription plan.`,
-          code: 'PLAN_LIMIT_EXCEEDED'
-        });
+    if (active) {
+      const targetUser = await one('SELECT tenant_id, active FROM users WHERE id = $1', [id]);
+      const targetTenantId = req.tenantId || targetUser?.tenant_id;
+      if (targetTenantId) {
+        const quota = await getTenantPlanAndQuotas(targetTenantId);
+        if (quota && !quota.isUnlimited && quota.users.isLimitReached) {
+          return res.status(403).json({
+            error: `Cannot activate user: seat limit reached (${quota.users.limit} seats). Upgrade your subscription plan.`,
+            code: 'PLAN_LIMIT_EXCEEDED',
+            resource: 'users',
+            current: quota.users.current,
+            limit: quota.users.limit
+          });
+        }
       }
     }
 
@@ -248,6 +255,11 @@ router.put(
         tenantId: targetTenantId,
         targetUserId: id
       });
+    }
+
+    // Normalize boolean active field if present
+    if (req.body.active !== undefined) {
+      req.body.active = req.body.active === true || req.body.active === 'true';
     }
 
     // Check user seat quota if reactivating inactive user

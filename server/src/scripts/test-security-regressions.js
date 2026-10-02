@@ -1442,6 +1442,65 @@ async function runAll() {
     await query('DELETE FROM leads WHERE id = $1', [lead.id]);
   });
 
+  // ── H9: Seat Limit Enforcement on User Activation ─────────────────────────
+
+  await runTest('BIL-07 (H9)', 'PUT /api/users/:id and PUT /api/tenant/team/:id enforce seat quota on activation', async () => {
+    // 1. Create a temporary organization with max_users = 1
+    const testOrg = await one(
+      `INSERT INTO organizations (name, slug, status, account_type, max_users)
+       VALUES ('H9 Test Org', $1, 'active', 'agency', 1)
+       RETURNING id`,
+      [`h9-org-${Date.now()}`]
+    );
+
+    // 2. Create 1 active admin (reaches the 1 user limit)
+    const adminUser = await one(
+      `INSERT INTO users (name, email, password_hash, role, tenant_id, active, token_version)
+       VALUES ('H9 Admin', $1, 'dummy_hash', 'admin', $2, true, 1)
+       RETURNING id, email, role, tenant_id, token_version`,
+      [`h9_admin_${Date.now()}@example.com`, testOrg.id]
+    );
+
+    // 3. Create 1 inactive agent
+    const inactiveUser = await one(
+      `INSERT INTO users (name, email, password_hash, role, tenant_id, active, token_version)
+       VALUES ('H9 Inactive Agent', $1, 'dummy_hash', 'agent', $2, false, 1)
+       RETURNING id, email, role, tenant_id, token_version`,
+      [`h9_agent_${Date.now()}@example.com`, testOrg.id]
+    );
+
+    const adminToken = makeToken({
+      sub: adminUser.id,
+      role: 'admin',
+      tenant_id: testOrg.id,
+      tv: adminUser.token_version,
+      typ: 'staff'
+    });
+
+    try {
+      // 4. Attempt to activate via PUT /api/users/:id
+      const resPutUsers = await request(`/api/users/${inactiveUser.id}`, {
+        method: 'PUT',
+        headers: { Authorization: `Bearer ${adminToken}` },
+        body: { active: true }
+      });
+      assert(resPutUsers.status === 403, `Expected 403 when activating beyond seat limit via PUT /api/users/:id, got ${resPutUsers.status}`);
+      assert(resPutUsers.data.code === 'PLAN_LIMIT_EXCEEDED', `Expected PLAN_LIMIT_EXCEEDED, got ${resPutUsers.data.code}`);
+
+      // 5. Attempt to activate via PUT /api/tenant/team/:id
+      const resPutTeam = await request(`/api/tenant/team/${inactiveUser.id}`, {
+        method: 'PUT',
+        headers: { Authorization: `Bearer ${adminToken}` },
+        body: { active: true }
+      });
+      assert(resPutTeam.status === 403, `Expected 403 when activating beyond seat limit via PUT /api/tenant/team/:id, got ${resPutTeam.status}`);
+      assert(resPutTeam.data.code === 'PLAN_LIMIT_EXCEEDED', `Expected PLAN_LIMIT_EXCEEDED, got ${resPutTeam.data.code}`);
+    } finally {
+      await query('DELETE FROM users WHERE tenant_id = $1', [testOrg.id]);
+      await query('DELETE FROM organizations WHERE id = $1', [testOrg.id]);
+    }
+  });
+
   console.log('\n========================================================');
   console.log(`Results: ${passedCount} passed, ${failedCount} failed`);
   console.log('========================================================\n');

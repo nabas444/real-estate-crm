@@ -252,9 +252,12 @@ router.put(
     }
 
     // Quota check if reactivating inactive user
+    if (req.body.active !== undefined) {
+      req.body.active = req.body.active === true || req.body.active === 'true';
+    }
     if (req.body.active === true && targetUser.active === false) {
       const quota = await getTenantPlanAndQuotas(req.tenantId);
-      if (quota && quota.users.isLimitReached) {
+      if (quota && !quota.isUnlimited && quota.users.isLimitReached) {
         return res.status(403).json({
           error: `User seat limit reached (${quota.users.limit} seats). Upgrade your subscription plan to reactivate this member.`,
           code: 'PLAN_LIMIT_EXCEEDED',
