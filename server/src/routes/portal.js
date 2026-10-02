@@ -377,9 +377,10 @@ router.post(
   portalAuthRequired,
   asyncHandler(async (req, res) => {
     const { name, criteria, notify_frequency = 'instant' } = req.body;
+    const unsubToken = crypto.randomBytes(20).toString('hex');
     const alert = await one(`
-      INSERT INTO saved_searches (client_id, tenant_id, email, name, criteria, notify_frequency, active)
-      VALUES ($1, $2, $3, COALESCE($4, 'Property Alert'), $5, $6, true)
+      INSERT INTO saved_searches (client_id, tenant_id, email, name, criteria, notify_frequency, active, unsubscribe_token)
+      VALUES ($1, $2, $3, COALESCE($4, 'Property Alert'), $5, $6, true, $7)
       RETURNING *
     `, [
       req.client.id,
@@ -387,7 +388,8 @@ router.post(
       req.client.email,
       name,
       JSON.stringify(criteria || {}),
-      notify_frequency
+      notify_frequency,
+      unsubToken
     ]);
 
     res.status(201).json(alert);

@@ -42,12 +42,17 @@ export async function runClientEngagementMigration() {
       notify_frequency TEXT NOT NULL DEFAULT 'instant', -- 'instant', 'daily', 'weekly'
       active BOOLEAN NOT NULL DEFAULT true,
       last_notified_at TIMESTAMPTZ,
+      notified_property_ids INTEGER[] DEFAULT '{}',
+      unsubscribe_token TEXT,
       created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
+    ALTER TABLE saved_searches ADD COLUMN IF NOT EXISTS notified_property_ids INTEGER[] DEFAULT '{}';
+    ALTER TABLE saved_searches ADD COLUMN IF NOT EXISTS unsubscribe_token TEXT;
     CREATE INDEX IF NOT EXISTS idx_saved_searches_email ON saved_searches(lower(email));
     CREATE INDEX IF NOT EXISTS idx_saved_searches_tenant ON saved_searches(tenant_id);
     CREATE INDEX IF NOT EXISTS idx_saved_searches_active ON saved_searches(active);
+    CREATE INDEX IF NOT EXISTS idx_saved_searches_unsub ON saved_searches(unsubscribe_token);
 
     -- 4. Direct agent-client messaging
     CREATE TABLE IF NOT EXISTS client_messages (

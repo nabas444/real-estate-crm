@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { query, many, one } from '../db.js';
 import notificationService from './notificationService.js';
 import config from '../config.js';
@@ -9,13 +10,14 @@ export async function matchAndNotifyPropertyAlerts(property) {
   if (!property || !property.tenant_id) return { matchedCount: 0, notifiedCount: 0 };
 
   try {
-    // 1. Fetch active saved searches for this tenant (or platform-wide if no tenant specified)
+    // 1. Fetch active saved searches for this tenant ONLY (Strict Tenant Isolation - ISO-14)
     const activeSearches = await many(`
       SELECT ss.id, ss.client_id, ss.email, ss.name, ss.criteria, ss.tenant_id,
+             ss.notify_frequency, ss.last_notified_at, ss.notified_property_ids, ss.unsubscribe_token,
              o.name AS organization_name, o.logo_url AS organization_logo
       FROM saved_searches ss
       LEFT JOIN organizations o ON o.id = ss.tenant_id
-      WHERE ss.active = true AND (ss.tenant_id = $1 OR ss.tenant_id IS NULL)
+      WHERE ss.active = true AND ss.tenant_id = $1
     `, [property.tenant_id]);
 
     if (!activeSearches || activeSearches.length === 0) {
@@ -26,6 +28,26 @@ export async function matchAndNotifyPropertyAlerts(property) {
 
     // 2. Evaluate criteria for each saved search
     for (const search of activeSearches) {
+      // Check if property has ALREADY been notified to this saved search (H5 deduplication)
+      const notifiedIds = Array.isArray(search.notified_property_ids) ? search.notified_property_ids : [];
+      if (notifiedIds.includes(Number(property.id))) {
+        continue;
+      }
+
+      // Honour notify_frequency (H5)
+      if (search.notify_frequency === 'daily' && search.last_notified_at) {
+        const msSinceLast = Date.now() - new Date(search.last_notified_at).getTime();
+        if (msSinceLast < 24 * 60 * 60 * 1000) {
+          continue;
+        }
+      }
+      if (search.notify_frequency === 'weekly' && search.last_notified_at) {
+        const msSinceLast = Date.now() - new Date(search.last_notified_at).getTime();
+        if (msSinceLast < 7 * 24 * 60 * 60 * 1000) {
+          continue;
+        }
+      }
+
       const c = search.criteria || {};
 
       // Listing type match (sale, rent, lease)
@@ -79,6 +101,13 @@ export async function matchAndNotifyPropertyAlerts(property) {
 
     for (const alert of matchedAlerts) {
       try {
+        let unsubToken = alert.unsubscribe_token;
+        if (!unsubToken) {
+          unsubToken = crypto.randomBytes(20).toString('hex');
+          await query('UPDATE saved_searches SET unsubscribe_token = $1 WHERE id = $2', [unsubToken, alert.id]);
+        }
+        const unsubscribeUrl = `${config.clientUrl}/api/public/alerts/unsubscribe?token=${unsubToken}`;
+
         await notificationService.sendPropertyAlertEmail({
           to: alert.email,
           searchName: alert.name || 'Saved Property Alert',
@@ -87,10 +116,17 @@ export async function matchAndNotifyPropertyAlerts(property) {
           currency: property.currency || 'ETB',
           propertyLocation: property.location || 'Prime Location',
           propertyUrl,
-          orgName: alert.organization_name || 'NATSTONE HOMES'
+          orgName: alert.organization_name || 'NATSTONE HOMES',
+          unsubscribeUrl
         });
 
-        await query('UPDATE saved_searches SET last_notified_at = NOW() WHERE id = $1', [alert.id]);
+        await query(`
+          UPDATE saved_searches 
+          SET last_notified_at = NOW(), 
+              notified_property_ids = array_append(COALESCE(notified_property_ids, '{}'::int[]), $1) 
+          WHERE id = $2
+        `, [Number(property.id), alert.id]);
+
         notifiedCount++;
       } catch (err) {
         console.error(`Failed to dispatch property alert to ${alert.email}:`, err.message);

@@ -36,6 +36,19 @@ function getSmtpTransporter() {
 }
 
 /**
+ * HTML Entity Escaping Helper to sanitize user-provided text in email templates (NTF-02, H5, H6)
+ */
+export function escapeHtml(str) {
+  if (str === null || str === undefined) return '';
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/**
  * Modern, responsive HTML email template
  */
 export function renderEmailTemplate({
@@ -47,14 +60,15 @@ export function renderEmailTemplate({
   orgName = 'NATSTONE HOMES',
   footerNote = null
 }) {
-  const brandName = orgName || 'NATSTONE HOMES';
+  const brandName = escapeHtml(orgName || 'NATSTONE HOMES');
+  const safeTitle = escapeHtml(title);
   const actionButton = actionUrl && actionText ? `
     <table border="0" cellpadding="0" cellspacing="0" style="border-collapse: separate; mso-table-lspace: 0pt; mso-table-rspace: 0pt; width: 100%; box-sizing: border-box; margin: 24px 0 16px;">
       <tbody>
         <tr>
           <td align="center" style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 14px; vertical-align: top;">
             <a href="${actionUrl}" target="_blank" style="display: inline-block; color: #ffffff; background-color: #0284c7; border: solid 1px #0284c7; border-radius: 6px; box-sizing: border-box; cursor: pointer; text-decoration: none; font-size: 15px; font-weight: 600; margin: 0; padding: 13px 30px;">
-              ${actionText}
+              ${escapeHtml(actionText)}
             </a>
           </td>
         </tr>
@@ -66,8 +80,8 @@ export function renderEmailTemplate({
   <head>
     <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
     <meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
-    <title>${title}</title>
-    ${preheader ? `<span style="display:none;font-size:1px;color:#ffffff;line-height:1px;max-height:0px;max-width:0px;opacity:0;overflow:hidden;">${preheader}</span>` : ''}
+    <title>${safeTitle}</title>
+    ${preheader ? `<span style="display:none;font-size:1px;color:#ffffff;line-height:1px;max-height:0px;max-width:0px;opacity:0;overflow:hidden;">${escapeHtml(preheader)}</span>` : ''}
     <style>
       body { background-color: #f8fafc; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased; font-size: 15px; line-height: 1.6; margin: 0; padding: 0; }
       .container { display: block; margin: 0 auto !important; max-width: 580px; padding: 24px 16px; width: 580px; }
@@ -97,14 +111,14 @@ export function renderEmailTemplate({
       <table class="main" width="100%" cellpadding="0" cellspacing="0">
         <tr>
           <td class="wrapper">
-            <h1>${title}</h1>
+            <h1>${safeTitle}</h1>
             ${bodyHtml}
             ${actionButton}
           </td>
         </tr>
       </table>
       <div class="footer">
-        <p>${footerNote || `This billing notice was sent automatically by ${brandName} Real Estate Platform.`}</p>
+        <p>${footerNote || `This notification was sent automatically by ${brandName} Real Estate Platform.`}</p>
         <p>© ${new Date().getFullYear()} ${brandName}. All rights reserved.</p>
       </div>
     </div>

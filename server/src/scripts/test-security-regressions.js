@@ -1194,6 +1194,136 @@ async function runAll() {
   await query('DELETE FROM users WHERE tenant_id IN ($1, $2, $3)', [pastDueOrg.id, cancelledOrg.id, suspendedOrg.id]);
   await query('DELETE FROM organizations WHERE id IN ($1, $2, $3)', [pastDueOrg.id, cancelledOrg.id, suspendedOrg.id]);
 
+  // ── H5: Property Alert Emails, Deduplication, Unsubscribe & HTML Escaping ──
+
+  const { matchAndNotifyPropertyAlerts } = await import('../services/propertyAlertMatcher.js');
+  const { escapeHtml, renderEmailTemplate } = await import('../util/email.js');
+
+  await runTest('H5-AlertDeduplication', 'Saved search notifies matching property once and skips duplicate notifications on edit', async () => {
+    // 1. Create a saved search for tenant 1
+    const testAlert = await one(
+      `INSERT INTO saved_searches (tenant_id, email, name, criteria, notify_frequency, active)
+       VALUES (1, $1, 'Deduplication Alert Test', '{"listing_type":"sale","min_price":100000}', 'instant', true)
+       RETURNING *`,
+      [`dedup_test_${Date.now()}@example.com`]
+    );
+
+    // 2. Create a matching property for tenant 1
+    const prop = await one(
+      `INSERT INTO properties (tenant_id, title, price, type, listing_type, status, published)
+       VALUES (1, 'Deduplication Property', 150000, 'apartment', 'sale', 'available', true)
+       RETURNING *`
+    );
+
+    try {
+      // 3. First match run: should match and notify
+      const run1 = await matchAndNotifyPropertyAlerts(prop);
+      assert(run1.matchedCount >= 1, `Expected at least 1 match on initial run, got ${run1.matchedCount}`);
+      assert(run1.notifiedCount >= 1, `Expected at least 1 notified on initial run, got ${run1.notifiedCount}`);
+
+      // Verify notified_property_ids was updated in DB
+      const updatedAlert = await one('SELECT notified_property_ids FROM saved_searches WHERE id = $1', [testAlert.id]);
+      assert(
+        Array.isArray(updatedAlert.notified_property_ids) && updatedAlert.notified_property_ids.includes(prop.id),
+        'Property ID must be recorded in notified_property_ids'
+      );
+
+      // 4. Second match run (simulating a property edit/update): must NOT re-notify
+      const run2 = await matchAndNotifyPropertyAlerts(prop);
+      assert(run2.notifiedCount === 0, `Expected 0 notified on edit/update run, got ${run2.notifiedCount}`);
+    } finally {
+      await query('DELETE FROM properties WHERE id = $1', [prop.id]);
+      await query('DELETE FROM saved_searches WHERE id = $1', [testAlert.id]);
+    }
+  });
+
+  await runTest('H5-FrequencyCheck', 'Saved search with daily frequency is skipped if notified within 24 hours', async () => {
+    const dailyAlert = await one(
+      `INSERT INTO saved_searches (tenant_id, email, name, criteria, notify_frequency, active, last_notified_at)
+       VALUES (1, $1, 'Daily Frequency Alert Test', '{"listing_type":"sale"}', 'daily', true, NOW() - INTERVAL '1 hour')
+       RETURNING *`,
+      [`daily_test_${Date.now()}@example.com`]
+    );
+
+    const prop = await one(
+      `INSERT INTO properties (tenant_id, title, price, type, listing_type, status, published)
+       VALUES (1, 'Daily Test Property', 250000, 'house', 'sale', 'available', true)
+       RETURNING *`
+    );
+
+    try {
+      const res = await matchAndNotifyPropertyAlerts(prop);
+      const currentAlert = await one('SELECT notified_property_ids FROM saved_searches WHERE id = $1', [dailyAlert.id]);
+      const notified = currentAlert.notified_property_ids || [];
+      assert(!notified.includes(prop.id), 'Daily search notified recently must not receive alert for new property');
+    } finally {
+      await query('DELETE FROM properties WHERE id = $1', [prop.id]);
+      await query('DELETE FROM saved_searches WHERE id = $1', [dailyAlert.id]);
+    }
+  });
+
+  await runTest('H5-Unsubscribe', 'Unsubscribe link with valid token deactivates saved search subscription', async () => {
+    const unsubAlert = await one(
+      `INSERT INTO saved_searches (tenant_id, email, name, criteria, active, unsubscribe_token)
+       VALUES (1, $1, 'Unsubscribe Test', '{}', true, 'unsub_token_test_12345')
+       RETURNING *`,
+      [`unsub_${Date.now()}@example.com`]
+    );
+
+    try {
+      const res = await request('/api/public/alerts/unsubscribe?token=unsub_token_test_12345');
+      assert(res.status === 200, `Expected 200 from unsubscribe endpoint, got ${res.status}`);
+
+      const checkedAlert = await one('SELECT active FROM saved_searches WHERE id = $1', [unsubAlert.id]);
+      assert(checkedAlert.active === false, 'Saved search must be marked active = false after unsubscribe');
+    } finally {
+      await query('DELETE FROM saved_searches WHERE id = $1', [unsubAlert.id]);
+    }
+  });
+
+  await runTest('NTF-02 (H5)', 'Email templates escape HTML in user text and property titles', async () => {
+    const rawTitle = '<script>alert("XSS")</script> & Luxury Villa';
+    const escaped = escapeHtml(rawTitle);
+    assert(!escaped.includes('<script>'), 'escapeHtml must escape <script> tags');
+    assert(escaped.includes('&lt;script&gt;'), 'escapeHtml must produce &lt;script&gt;');
+    assert(escaped.includes('&amp;'), 'escapeHtml must escape ampersands');
+
+    const html = renderEmailTemplate({
+      title: rawTitle,
+      bodyHtml: '<p>Content</p>',
+      orgName: '<b>Hack Corp</b>'
+    });
+    assert(!html.includes('<script>alert'), 'Rendered email HTML must not contain raw script tag in title');
+    assert(!html.includes('<b>Hack Corp</b>'), 'Rendered email HTML must not contain raw tags in orgName');
+  });
+
+  await runTest('ISO-14 (H5)', 'Tenant 1 property alerts never notify on Tenant 2 properties', async () => {
+    // 1. Saved search for Tenant 1
+    const t1Alert = await one(
+      `INSERT INTO saved_searches (tenant_id, email, name, criteria, notify_frequency, active)
+       VALUES (1, $1, 'T1 Isolation Alert', '{"listing_type":"sale"}', 'instant', true)
+       RETURNING *`,
+      [`t1_iso_${Date.now()}@example.com`]
+    );
+
+    // 2. Property for Tenant 2
+    const t2Prop = await one(
+      `INSERT INTO properties (tenant_id, title, price, type, listing_type, status, published)
+       VALUES (2, 'Tenant 2 Isolated Property', 500000, 'house', 'sale', 'available', true)
+       RETURNING *`
+    );
+
+    try {
+      const result = await matchAndNotifyPropertyAlerts(t2Prop);
+      const checkedT1 = await one('SELECT notified_property_ids FROM saved_searches WHERE id = $1', [t1Alert.id]);
+      const t1Notified = checkedT1.notified_property_ids || [];
+      assert(!t1Notified.includes(t2Prop.id), 'Tenant 1 saved search must never be notified of Tenant 2 property');
+    } finally {
+      await query('DELETE FROM properties WHERE id = $1', [t2Prop.id]);
+      await query('DELETE FROM saved_searches WHERE id = $1', [t1Alert.id]);
+    }
+  });
+
   console.log('\n========================================================');
   console.log(`Results: ${passedCount} passed, ${failedCount} failed`);
   console.log('========================================================\n');

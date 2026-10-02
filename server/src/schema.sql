@@ -976,12 +976,15 @@ CREATE TABLE saved_searches (
   notify_frequency TEXT NOT NULL DEFAULT 'instant',
   active           BOOLEAN NOT NULL DEFAULT true,
   last_notified_at TIMESTAMPTZ,
+  notified_property_ids INTEGER[] DEFAULT '{}',
+  unsubscribe_token TEXT,
   created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX idx_saved_searches_email  ON saved_searches(lower(email));
 CREATE INDEX idx_saved_searches_tenant ON saved_searches(tenant_id);
 CREATE INDEX idx_saved_searches_active ON saved_searches(active);
+CREATE INDEX idx_saved_searches_unsub  ON saved_searches(unsubscribe_token);
 
 -- ----------------------------------------------------------------------------
 --  34. CLIENT MESSAGES (Direct Agent-Client Channel)

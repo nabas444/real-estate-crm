@@ -1,10 +1,10 @@
 import config from '../config.js';
 import { query, one, many } from '../db.js';
 import { sendToUser } from './sseService.js';
-import emailUtil, { renderEmailTemplate } from '../util/email.js';
+import emailUtil, { renderEmailTemplate, escapeHtml } from '../util/email.js';
 
 export const sendEmail = (...args) => emailUtil.sendEmail(...args);
-export { renderEmailTemplate };
+export { renderEmailTemplate, escapeHtml };
 
 /**
  * Check whether a specific channel (in_app, email, sms) is enabled for a given user & event
@@ -144,12 +144,15 @@ export async function dispatchNotification({
  */
 export async function sendStaffWelcomeEmail({ to, name, role, temporaryPassword, orgName }) {
   const loginUrl = `${config.clientUrl}/login`;
+  const safeName = escapeHtml(name);
+  const safeRole = escapeHtml(role || 'staff');
+  const safeOrg = escapeHtml(orgName || 'our agency');
   const bodyHtml = `
-    <p>Welcome to <strong>${orgName || 'our agency'}</strong>! Your account has been provisioned on our Real Estate CRM platform.</p>
+    <p>Welcome to <strong>${safeOrg}</strong>! Your account has been provisioned on our Real Estate CRM platform.</p>
     <div style="background: #f1f5f9; padding: 14px 18px; border-radius: 6px; margin: 18px 0;">
-      <p style="margin: 0 0 6px;"><strong>Role:</strong> ${role.toUpperCase()}</p>
-      <p style="margin: 0 0 6px;"><strong>Email:</strong> ${to}</p>
-      ${temporaryPassword ? `<p style="margin: 0;"><strong>Temporary Password:</strong> <code style="background: #e2e8f0; padding: 2px 6px; border-radius: 4px;">${temporaryPassword}</code></p>` : ''}
+      <p style="margin: 0 0 6px;"><strong>Role:</strong> ${safeRole.toUpperCase()}</p>
+      <p style="margin: 0 0 6px;"><strong>Email:</strong> ${escapeHtml(to)}</p>
+      ${temporaryPassword ? `<p style="margin: 0;"><strong>Temporary Password:</strong> <code style="background: #e2e8f0; padding: 2px 6px; border-radius: 4px;">${escapeHtml(temporaryPassword)}</code></p>` : ''}
     </div>
     <p>Please log in and update your password immediately to secure your workspace.</p>
   `;
@@ -174,9 +177,12 @@ export async function sendStaffWelcomeEmail({ to, name, role, temporaryPassword,
  * Send Lead Inquiry Confirmation to prospective client
  */
 export async function sendClientInquiryConfirmation({ to, name, propertyTitle, refCode }) {
+  const safeName = escapeHtml(name || 'there');
+  const safeTitle = escapeHtml(propertyTitle || 'our featured listings');
+  const safeRef = escapeHtml(refCode);
   const bodyHtml = `
     <p>Thank you for reaching out to NATSTONE HOMES.</p>
-    <p>We have received your inquiry regarding <strong>${propertyTitle || 'our featured listings'}</strong>${refCode ? ` (Ref: ${refCode})` : ''}.</p>
+    <p>We have received your inquiry regarding <strong>${safeTitle}</strong>${safeRef ? ` (Ref: ${safeRef})` : ''}.</p>
     <p>One of our dedicated licensed real estate agents will review your request and get in touch with you shortly.</p>
     <hr/>
     <p style="color: #64748b; font-size: 13px;">If you have any urgent questions, you can reply directly to this email.</p>
@@ -202,10 +208,12 @@ export async function sendClientInquiryConfirmation({ to, name, propertyTitle, r
  * Send Agency Application Received Email to applicant
  */
 export async function sendAgencyApplicationReceivedEmail({ to, agencyName, applicantName }) {
+  const safeApplicant = escapeHtml(applicantName || 'Applicant');
+  const safeAgency = escapeHtml(agencyName);
   const bodyHtml = `
-    <p>Dear ${applicantName || 'Applicant'},</p>
+    <p>Dear ${safeApplicant},</p>
     <p>Thank you for applying to host your real estate operations on the NATSTONE HOMES SaaS platform!</p>
-    <p>Your application for <strong>${agencyName}</strong> has been registered with status <strong style="color: #d97706;">PROSPECT</strong>.</p>
+    <p>Your application for <strong>${safeAgency}</strong> has been registered with status <strong style="color: #d97706;">PROSPECT</strong>.</p>
     <p>Our platform administrators are currently reviewing your brokerage credentials. You will receive an immediate notification once your dedicated workspace has been verified and activated.</p>
   `;
 
@@ -230,9 +238,10 @@ export async function sendAgencyApplicationReceivedEmail({ to, agencyName, appli
  */
 export async function sendAgencyApprovedEmail({ to, agencyName }) {
   const loginUrl = `${config.clientUrl}/login`;
+  const safeAgency = escapeHtml(agencyName);
   const bodyHtml = `
     <p>Congratulations!</p>
-    <p>Your workspace application for <strong>${agencyName}</strong> has been <strong>approved</strong> by the platform administrators!</p>
+    <p>Your workspace application for <strong>${safeAgency}</strong> has been <strong>approved</strong> by the platform administrators!</p>
     <p>Your multi-tenant brokerage account, custom branding portal, and agent roster are now fully active.</p>
   `;
 
@@ -257,9 +266,10 @@ export async function sendAgencyApprovedEmail({ to, agencyName }) {
  */
 export async function sendMagicLinkEmail({ to, clientName, verifyUrl, orgName }) {
   const brandName = orgName || 'NATSTONE HOMES';
+  const safeClient = escapeHtml(clientName || 'Valued Client');
   const bodyHtml = `
-    <p>Hello ${clientName || 'Valued Client'},</p>
-    <p>You requested access to your secure client portal with <strong>${brandName}</strong>.</p>
+    <p>Hello ${safeClient},</p>
+    <p>You requested access to your secure client portal with <strong>${escapeHtml(brandName)}</strong>.</p>
     <p>Click the button below to sign in instantly without needing a password:</p>
   `;
 
@@ -282,17 +292,31 @@ export async function sendMagicLinkEmail({ to, clientName, verifyUrl, orgName })
 /**
  * Send Property Alert Email for Matched Saved Searches
  */
-export async function sendPropertyAlertEmail({ to, searchName, propertyTitle, propertyPrice, currency = 'ETB', propertyLocation, propertyUrl, orgName }) {
+export async function sendPropertyAlertEmail({ to, searchName, propertyTitle, propertyPrice, currency = 'ETB', propertyLocation, propertyUrl, orgName, unsubscribeUrl }) {
   const brandName = orgName || 'NATSTONE HOMES';
-  const formattedPrice = Number(propertyPrice).toLocaleString();
+  const safeSearch = escapeHtml(searchName);
+  const safeTitle = escapeHtml(propertyTitle);
+  const safeLoc = escapeHtml(propertyLocation);
+  const safeCur = escapeHtml(currency);
+  const formattedPrice = Number(propertyPrice || 0).toLocaleString();
+
+  const unsubHtml = unsubscribeUrl ? `
+    <hr style="border: 0; border-top: 1px solid #e2e8f0; margin: 24px 0 16px;" />
+    <p style="font-size: 12px; color: #94a3b8; text-align: center; margin: 0;">
+      You are receiving this alert for saved search <strong>"${safeSearch}"</strong>.<br/>
+      <a href="${unsubscribeUrl}" style="color: #0284c7; text-decoration: underline;">Unsubscribe from this alert</a>
+    </p>
+  ` : '';
+
   const bodyHtml = `
-    <p>Great news! A new listing matching your saved alert <strong>"${searchName}"</strong> has just been published:</p>
+    <p>Great news! A new listing matching your saved alert <strong>"${safeSearch}"</strong> has just been published:</p>
     <div style="background-color: #f1f5f9; padding: 18px; border-radius: 8px; margin: 20px 0; border: 1px solid #e2e8f0;">
-      <h3 style="margin: 0 0 8px; color: #0f172a; font-size: 17px;">${propertyTitle}</h3>
-      <p style="margin: 0 0 6px; font-weight: 700; color: #0284c7; font-size: 16px;">${currency} ${formattedPrice}</p>
-      <p style="margin: 0; color: #64748b; font-size: 13px;">📍 ${propertyLocation}</p>
+      <h3 style="margin: 0 0 8px; color: #0f172a; font-size: 17px;">${safeTitle}</h3>
+      <p style="margin: 0 0 6px; font-weight: 700; color: #0284c7; font-size: 16px;">${safeCur} ${formattedPrice}</p>
+      <p style="margin: 0; color: #64748b; font-size: 13px;">📍 ${safeLoc}</p>
     </div>
     <p>Click below to view full photos, floor plans, and schedule a private viewing:</p>
+    ${unsubHtml}
   `;
 
   const html = renderEmailTemplate({
@@ -305,9 +329,9 @@ export async function sendPropertyAlertEmail({ to, searchName, propertyTitle, pr
 
   return sendEmail({
     to,
-    subject: `🏡 New Listing Match: ${propertyTitle} — ${brandName}`,
+    subject: `🏡 New Listing Match: ${safeTitle} — ${brandName}`,
     html,
-    text: `New listing matching your search "${searchName}": ${propertyTitle} (${currency} ${formattedPrice}). View it here: ${propertyUrl}`
+    text: `New listing matching your search "${searchName}": ${propertyTitle} (${currency} ${formattedPrice}). View it here: ${propertyUrl}${unsubscribeUrl ? `\n\nTo unsubscribe from this alert: ${unsubscribeUrl}` : ''}`
   });
 }
 

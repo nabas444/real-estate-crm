@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import config from '../config.js';
 import { one, many, query, withTransaction } from '../db.js';
@@ -1512,7 +1513,7 @@ ${urls.map((u) => `  <url>
 // POST /api/public/alerts/subscribe — Public alert subscription
 // ----------------------------------------------------------------------------
 router.post(
-  '/alerts/subscribe',
+  ['/alerts', '/alerts/subscribe'],
   asyncHandler(async (req, res) => {
     const { email, name, tenant_id, criteria = {}, notify_frequency = 'instant', _hp } = req.body;
 
@@ -1527,26 +1528,42 @@ router.post(
 
     const normalizedEmail = email.toLowerCase().trim();
 
-    let client = await one('SELECT id FROM clients WHERE lower(email) = $1 LIMIT 1', [normalizedEmail]);
+    let resolvedTenantId = null;
+    if (tenant_id) {
+      const org = await one('SELECT id FROM organizations WHERE id = $1', [tenant_id]);
+      if (org) resolvedTenantId = org.id;
+    } else if (req.query.agency || req.body.agency) {
+      const slug = req.query.agency || req.body.agency;
+      const org = await one('SELECT id FROM organizations WHERE slug = $1', [slug]);
+      if (org) resolvedTenantId = org.id;
+    }
+    // Default to tenant 1 if unspecified to guarantee isolation
+    if (!resolvedTenantId) {
+      resolvedTenantId = 1;
+    }
+
+    let client = await one('SELECT id FROM clients WHERE lower(email) = $1 AND tenant_id = $2 LIMIT 1', [normalizedEmail, resolvedTenantId]);
     if (!client) {
       const defaultName = normalizedEmail.split('@')[0].replace(/[._-]/g, ' ');
       client = await one(
         'INSERT INTO clients (name, email, type, tenant_id) VALUES ($1, $2, $3, $4) RETURNING id',
-        [defaultName, normalizedEmail, criteria.listing_type === 'rent' ? 'tenant' : 'buyer', tenant_id || null]
+        [defaultName, normalizedEmail, criteria?.listing_type === 'rent' ? 'tenant' : 'buyer', resolvedTenantId]
       );
     }
 
+    const unsubToken = crypto.randomBytes(20).toString('hex');
     const alert = await one(`
-      INSERT INTO saved_searches (client_id, tenant_id, email, name, criteria, notify_frequency, active)
-      VALUES ($1, $2, $3, COALESCE($4, 'Property Alert'), $5, $6, true)
+      INSERT INTO saved_searches (client_id, tenant_id, email, name, criteria, notify_frequency, active, unsubscribe_token)
+      VALUES ($1, $2, $3, COALESCE($4, 'Property Alert'), $5, $6, true, $7)
       RETURNING *
     `, [
       client?.id || null,
-      tenant_id || null,
+      resolvedTenantId,
       normalizedEmail,
       name,
-      JSON.stringify(criteria),
-      notify_frequency
+      JSON.stringify(criteria || {}),
+      notify_frequency || 'instant',
+      unsubToken
     ]);
 
     res.status(201).json({
@@ -1554,6 +1571,66 @@ router.post(
       message: 'Subscribed to property alerts successfully!',
       alert
     });
+  })
+);
+
+// GET /api/public/alerts/unsubscribe — public one-click unsubscribe
+router.get(
+  '/alerts/unsubscribe',
+  asyncHandler(async (req, res) => {
+    const { token } = req.query;
+    if (!token) {
+      return res.status(400).json({ error: 'Unsubscribe token is required' });
+    }
+
+    const alert = await one(
+      'UPDATE saved_searches SET active = false WHERE unsubscribe_token = $1 RETURNING id, email, name',
+      [token]
+    );
+
+    if (!alert) {
+      return res.status(404).json({ error: 'Alert subscription not found or link has expired' });
+    }
+
+    if (req.accepts('html')) {
+      return res.send(`
+        <!doctype html>
+        <html>
+          <head><title>Unsubscribed</title><meta name="viewport" content="width=device-width, initial-scale=1.0"/></head>
+          <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #f8fafc; display: flex; align-items: center; justify-content: center; min-height: 80vh; margin: 0; padding: 16px;">
+            <div style="background: white; border: 1px solid #e2e8f0; border-radius: 8px; padding: 32px; max-width: 480px; text-align: center; box-shadow: 0 1px 3px rgba(0,0,0,0.05);">
+              <h2 style="color: #0f172a; margin-top: 0;">Unsubscribed Successfully</h2>
+              <p style="color: #64748b;">You will no longer receive property alert emails for <strong>${alert.name}</strong>.</p>
+              <a href="${config.clientUrl}" style="display: inline-block; margin-top: 16px; background: #0284c7; color: white; padding: 10px 20px; border-radius: 6px; text-decoration: none; font-weight: 600;">Return to Homepage</a>
+            </div>
+          </body>
+        </html>
+      `);
+    }
+
+    res.json({ ok: true, message: 'Unsubscribed from property alerts successfully' });
+  })
+);
+
+// POST /api/public/alerts/unsubscribe — programmatic unsubscribe
+router.post(
+  '/alerts/unsubscribe',
+  asyncHandler(async (req, res) => {
+    const token = req.body?.token || req.query?.token;
+    if (!token) {
+      return res.status(400).json({ error: 'Unsubscribe token is required' });
+    }
+
+    const alert = await one(
+      'UPDATE saved_searches SET active = false WHERE unsubscribe_token = $1 RETURNING id, email, name',
+      [token]
+    );
+
+    if (!alert) {
+      return res.status(404).json({ error: 'Alert subscription not found or link has expired' });
+    }
+
+    res.json({ ok: true, message: 'Unsubscribed from property alerts successfully' });
   })
 );
 
