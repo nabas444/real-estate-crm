@@ -139,6 +139,7 @@ const magicLinkEmailLimiter = rateLimit({
     const email = req.body?.email?.toLowerCase()?.trim() || '';
     return `magic_email_${email || req.ip}`;
   },
+  validate: { keyGeneratorIpFallback: false },
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many magic link requests for this email address. Please try again after 15 minutes.' }

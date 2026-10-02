@@ -575,6 +575,52 @@ async function runAll() {
     }
   });
 
+  // --------------------------------------------------------------------------
+  // B7: Portal Pipeline (PRT-03) - column name and join fix
+  // --------------------------------------------------------------------------
+  await runTest('PRT-03 (B7)', 'GET /api/portal/pipeline returns 200 with inquiries, appointments, and deals', async () => {
+    let client = await one("SELECT id, email, tenant_id FROM clients WHERE email IS NOT NULL AND tenant_id = 1 LIMIT 1");
+    if (!client) {
+      client = await one("INSERT INTO clients (name, email, tenant_id) VALUES ('Portal Test Client', 'portal-pipeline-test@example.com', 1) RETURNING id, email, tenant_id");
+    }
+
+    // Seed an inquiry/lead, appointment, and deal if none exist to test all 3 query paths
+    const lead = await one("SELECT id FROM leads WHERE lower(email) = lower($1) LIMIT 1", [client.email]);
+    if (!lead) {
+      await query("INSERT INTO leads (name, email, tenant_id) VALUES ($1, $2, 1)", [client.name || 'Portal Lead', client.email]);
+    }
+
+    const appt = await one("SELECT id FROM appointments WHERE client_id = $1 LIMIT 1", [client.id]);
+    if (!appt) {
+      await query("INSERT INTO appointments (title, client_id, starts_at, tenant_id) VALUES ('Viewing Appointment', $1, now() + INTERVAL '1 day', 1)", [client.id]);
+    }
+
+    const deal = await one("SELECT id FROM deals WHERE client_id = $1 LIMIT 1", [client.id]);
+    if (!deal) {
+      await query("INSERT INTO deals (title, client_id, stage, value, tenant_id) VALUES ('Portal Deal', $1, 'viewing', 250000, 1)", [client.id]);
+    }
+
+    const clientToken = makeToken({
+      sub: client.id,
+      email: client.email,
+      role: 'client',
+      typ: 'client',
+      tenant_id: client.tenant_id
+    });
+
+    const res = await request('/api/portal/pipeline', {
+      headers: { Authorization: `Bearer ${clientToken}` }
+    });
+
+    assert(res.status === 200, `Expected 200 for portal pipeline, got ${res.status}: ${JSON.stringify(res.data)}`);
+    assert(Array.isArray(res.data.inquiries), 'Expected inquiries array in pipeline response');
+    assert(Array.isArray(res.data.appointments), 'Expected appointments array in pipeline response');
+    assert(Array.isArray(res.data.deals), 'Expected deals array in pipeline response');
+    assert(res.data.inquiries.length > 0, 'Expected at least one inquiry');
+    assert(res.data.appointments.length > 0, 'Expected at least one appointment');
+    assert(res.data.deals.length > 0, 'Expected at least one deal');
+  });
+
   console.log('\n========================================================');
   console.log(`Results: ${passedCount} passed, ${failedCount} failed`);
   console.log('========================================================\n');

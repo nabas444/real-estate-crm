@@ -219,22 +219,22 @@ router.get(
       SELECT l.id, l.status, l.source, l.notes, l.created_at, l.updated_at,
              p.id AS property_id, p.title AS property_title, p.price AS property_price, p.currency AS property_currency
       FROM leads l
-      LEFT JOIN properties p ON p.id = l.property_id
-      WHERE (l.email = $1 OR l.client_id = $2) AND (l.tenant_id = $3 OR $3 IS NULL)
+      LEFT JOIN properties p ON p.id = l.interested_property_id
+      WHERE lower(l.email) = lower($1) AND (l.tenant_id = $2 OR $2 IS NULL)
       ORDER BY l.created_at DESC
-    `, [email, clientId, req.tenantId]);
+    `, [email, req.tenantId]);
 
     // 2. Scheduled appointments / viewings
     const appointments = await many(`
-      SELECT a.id, a.title, a.type, a.status, a.date, a.location, a.notes,
+      SELECT a.id, a.title, a.type, a.status, a.starts_at AS date, a.starts_at, a.ends_at, a.location, a.notes,
              u.name AS agent_name, u.phone AS agent_phone,
              p.title AS property_title
       FROM appointments a
       LEFT JOIN users u ON u.id = a.agent_id
       LEFT JOIN properties p ON p.id = a.property_id
-      WHERE (a.client_id = $1)
-      ORDER BY a.date ASC
-    `, [clientId]);
+      WHERE (a.client_id = $1) AND (a.tenant_id = $2 OR $2 IS NULL)
+      ORDER BY a.starts_at ASC
+    `, [clientId, req.tenantId]);
 
     // 3. Deals / Offers in progress
     const deals = await many(`
@@ -244,9 +244,9 @@ router.get(
       FROM deals d
       LEFT JOIN users u ON u.id = d.agent_id
       LEFT JOIN properties p ON p.id = d.property_id
-      WHERE (d.client_id = $1)
+      WHERE (d.client_id = $1) AND (d.tenant_id = $2 OR $2 IS NULL)
       ORDER BY d.created_at DESC
-    `, [clientId]);
+    `, [clientId, req.tenantId]);
 
     res.json({
       inquiries,
