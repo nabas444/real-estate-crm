@@ -5,6 +5,7 @@ import { authRequired, requireRole } from '../middleware/auth.js';
 import { asyncHandler, logActivity, buildUpdate } from '../util/helpers.js';
 import notificationService from '../services/notificationService.js';
 import { requireUserQuota, getTenantQuotas, getTenantPlanAndQuotas } from '../middleware/planLimits.js';
+import { validateRoleAssignment } from '../util/roleGuard.js';
 
 const router = Router();
 router.use(authRequired);
@@ -90,6 +91,14 @@ router.post(
       return res.status(400).json({ error: 'Tenant organization required' });
     }
 
+    const assignedRole = role || 'agent';
+    await validateRoleAssignment({
+      caller: req.user,
+      role: assignedRole,
+      customRoleId: custom_role_id,
+      tenantId
+    });
+
     const exists = await one('SELECT 1 FROM users WHERE lower(email) = lower($1)', [email]);
     if (exists) return res.status(409).json({ error: 'A user with that email already exists' });
 
@@ -147,6 +156,20 @@ router.patch(
       tenantScope = `AND tenant_id = $3`;
     }
 
+    // Prevent deactivating the last active admin of the organization
+    if (active === false) {
+      const targetUser = await one('SELECT role, tenant_id, active FROM users WHERE id = $1', [id]);
+      if (targetUser && targetUser.role === 'admin' && targetUser.active && targetUser.tenant_id) {
+        const otherAdmins = await one(
+          `SELECT COUNT(*)::int AS count FROM users WHERE tenant_id = $1 AND role = 'admin' AND active = true AND id != $2`,
+          [targetUser.tenant_id, id]
+        );
+        if (otherAdmins && otherAdmins.count === 0) {
+          return res.status(400).json({ error: 'Cannot deactivate the last active administrator of this organization' });
+        }
+      }
+    }
+
     // If reactivating, verify plan seat quota isn't exceeded
     if (active && req.tenantId) {
       const quota = await getTenantQuotas(req.tenantId);
@@ -202,6 +225,18 @@ router.put(
       tenantScope = `AND tenant_id = ${req.tenantId}`;
     }
 
+    if (req.body.role !== undefined || req.body.custom_role_id !== undefined) {
+      const targetUser = await one('SELECT tenant_id FROM users WHERE id = $1', [id]);
+      const targetTenantId = req.tenantId || targetUser?.tenant_id;
+      await validateRoleAssignment({
+        caller: req.user,
+        role: req.body.role,
+        customRoleId: req.body.custom_role_id,
+        tenantId: targetTenantId,
+        targetUserId: id
+      });
+    }
+
     // Check user seat quota if reactivating inactive user
     if (req.body.active === true) {
       const existingUser = await one(`SELECT active, tenant_id FROM users WHERE id = $1 ${tenantScope}`, [id]);
@@ -216,6 +251,20 @@ router.put(
             current: quota.users.current,
             limit: quota.users.limit
           });
+        }
+      }
+    }
+
+    // Prevent deactivating the last active admin of the organization via PUT
+    if (req.body.active === false) {
+      const targetUser = await one('SELECT role, tenant_id, active FROM users WHERE id = $1', [id]);
+      if (targetUser && targetUser.role === 'admin' && targetUser.active && targetUser.tenant_id) {
+        const otherAdmins = await one(
+          `SELECT COUNT(*)::int AS count FROM users WHERE tenant_id = $1 AND role = 'admin' AND active = true AND id != $2`,
+          [targetUser.tenant_id, id]
+        );
+        if (otherAdmins && otherAdmins.count === 0) {
+          return res.status(400).json({ error: 'Cannot deactivate the last active administrator of this organization' });
         }
       }
     }
@@ -256,6 +305,18 @@ router.delete(
   asyncHandler(async (req, res) => {
     const { id } = req.params;
     if (Number(id) === req.user.id) return res.status(400).json({ error: 'You cannot deactivate your own account' });
+
+    const targetUser = await one('SELECT role, tenant_id, active FROM users WHERE id = $1', [id]);
+    if (targetUser && targetUser.role === 'admin' && targetUser.active && targetUser.tenant_id) {
+      const otherAdmins = await one(
+        `SELECT COUNT(*)::int AS count FROM users WHERE tenant_id = $1 AND role = 'admin' AND active = true AND id != $2`,
+        [targetUser.tenant_id, id]
+      );
+      if (otherAdmins && otherAdmins.count === 0) {
+        return res.status(400).json({ error: 'Cannot deactivate the last active administrator of this organization' });
+      }
+    }
+
     let tenantScope = '';
     if (req.tenantId) {
       tenantScope = `AND tenant_id = ${req.tenantId}`;
