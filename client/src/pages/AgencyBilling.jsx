@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react';
 import Layout from '../components/Layout.jsx';
 import Icon from '../components/Icon.jsx';
-import { Card, Modal, PageLoading } from '../components/ui.jsx';
+import { Card, Modal, PageLoading, Badge, StatCard } from '../components/ui.jsx';
 import { api } from '../api.js';
 import { formatCurrency, formatDate, fromNow } from '../format.js';
 import { useAuth } from '../auth.jsx';
+import { useToast } from '../components/Toast.jsx';
 
 export default function AgencyBilling() {
   const { user, refreshUser } = useAuth();
+  const toast = useToast();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [upgrading, setUpgrading] = useState(false);
@@ -15,12 +17,19 @@ export default function AgencyBilling() {
   const [selectedInvoice, setSelectedInvoice] = useState(null);
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
   const [selectedTierForUpgrade, setSelectedTierForUpgrade] = useState(null);
+  const [pendingUpgradeRequest, setPendingUpgradeRequest] = useState(null);
+  const [upgradeNotes, setUpgradeNotes] = useState('');
+  const [manualSelectedPlanId, setManualSelectedPlanId] = useState('');
 
   const loadBilling = async () => {
     try {
       setLoading(true);
-      const res = await api.get('/tenant/billing');
+      const [res, upgRes] = await Promise.all([
+        api.get('/tenant/billing'),
+        api.get('/tenant/upgrade-request').catch(() => null)
+      ]);
       setData(res);
+      setPendingUpgradeRequest(upgRes?.request || null);
       setError(null);
     } catch (err) {
       setError(err.message || 'Failed to load agency billing details');
@@ -31,6 +40,19 @@ export default function AgencyBilling() {
 
   useEffect(() => {
     loadBilling();
+
+    const handleSubUpdated = () => {
+      loadBilling();
+      refreshUser?.();
+    };
+
+    window.addEventListener('subscription_updated', handleSubUpdated);
+    window.addEventListener('focus', loadBilling);
+
+    return () => {
+      window.removeEventListener('subscription_updated', handleSubUpdated);
+      window.removeEventListener('focus', loadBilling);
+    };
   }, []);
 
   if (loading) return <PageLoading />;
@@ -45,6 +67,16 @@ export default function AgencyBilling() {
   const isNearUserLimit = (usage.users_percentage || 0) >= 80;
   const isNearPropLimit = (usage.properties_percentage || 0) >= 80;
 
+  // Calculate urgency for subscription renewal
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const periodEndDate = sub.current_period_end ? new Date(sub.current_period_end) : null;
+  if (periodEndDate) periodEndDate.setHours(0, 0, 0, 0);
+  const daysUntilEnd = periodEndDate ? Math.round((periodEndDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24)) : null;
+
+  const isExpiredOrPastDue = sub.status === 'past_due' || org.status === 'past_due' || (daysUntilEnd !== null && daysUntilEnd < 0);
+  const isUrgentRenewal = !isExpiredOrPastDue && daysUntilEnd !== null && daysUntilEnd <= 7;
+
   return (
     <Layout
       title="Agency Subscription & Billing"
@@ -57,6 +89,38 @@ export default function AgencyBilling() {
       {error && (
         <div className="alert alert-danger" style={{ marginBottom: 20 }}>
           <Icon name="shield" size={18} /> {error}
+        </div>
+      )}
+
+      {/* Pending Upgrade Request Banner - only display if request is pending and agency is NOT already on requested plan */}
+      {pendingUpgradeRequest &&
+       pendingUpgradeRequest.status === 'pending' &&
+       pendingUpgradeRequest.requested_plan_id !== sub.plan_id && (
+        <div
+          style={{
+            background: '#eff6ff',
+            border: '1px solid #bfdbfe',
+            padding: '14px 18px',
+            borderRadius: 8,
+            marginBottom: 20,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <Icon name="clock" size={20} style={{ color: '#2563eb' }} />
+            <div>
+              <strong style={{ color: '#1e40af', fontSize: 14 }}>
+                Pending Upgrade Request
+              </strong>
+              <div style={{ color: '#1e3a8a', fontSize: 13, marginTop: 2 }}>
+                You have requested an upgrade to <strong>{pendingUpgradeRequest.requested_plan_name}</strong> on {formatDate(pendingUpgradeRequest.created_at)}. Platform Super Admin has been notified and is reviewing your request.
+              </div>
+            </div>
+          </div>
+          <Badge status="pending">Under Review</Badge>
         </div>
       )}
 
@@ -98,6 +162,121 @@ export default function AgencyBilling() {
         </div>
       )}
 
+      {/* Subscription Expiry / Overdue Banner */}
+      {isExpiredOrPastDue && (
+        <div
+          style={{
+            background: '#fef2f2',
+            border: '1px solid #fecaca',
+            padding: '16px 20px',
+            borderRadius: 8,
+            marginBottom: 20,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 14
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <Icon name="shield" size={24} style={{ color: '#dc2626', flexShrink: 0 }} />
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                <strong style={{ color: '#991b1b', fontSize: 15 }}>Payment Overdue — Renew Now</strong>
+                <Badge status="overdue">Overdue</Badge>
+              </div>
+              <div style={{ color: '#7f1d1d', fontSize: 13 }}>
+                Your {sub.plan_name || 'CRM'} subscription expired on {formatDate(sub.current_period_end)}. Workspace is currently in read-only / grace period. Settle your payment now to avoid service interruption or account suspension.
+              </div>
+            </div>
+          </div>
+          <button
+            className="btn btn-sm btn-danger"
+            onClick={() => {
+              setSelectedTierForUpgrade(null);
+              setShowUpgradeModal(true);
+            }}
+          >
+            Settle Payment
+          </button>
+        </div>
+      )}
+
+      {/* Subscription Upcoming Renewal Banner (within 7 days) */}
+      {isUrgentRenewal && (
+        <div
+          style={{
+            background: '#fffbeb',
+            border: '1px solid #fde68a',
+            padding: '16px 20px',
+            borderRadius: 8,
+            marginBottom: 20,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 14
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <Icon name="clock" size={24} style={{ color: '#d97706', flexShrink: 0 }} />
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                <strong style={{ color: '#92400e', fontSize: 15 }}>
+                  {daysUntilEnd === 0
+                    ? 'Subscription Renews Today'
+                    : daysUntilEnd === 1
+                    ? 'Subscription Renews Tomorrow'
+                    : `Subscription Renews in ${daysUntilEnd} Days`}
+                </strong>
+                <Badge status="warning">
+                  {daysUntilEnd === 0 ? 'Today' : `${daysUntilEnd} days left`}
+                </Badge>
+              </div>
+              <div style={{ color: '#78350f', fontSize: 13 }}>
+                Your {sub.plan_name || 'Standard'} plan is scheduled to renew on {formatDate(sub.current_period_end)}. Please ensure your payment method has sufficient funds.
+              </div>
+            </div>
+          </div>
+          <button
+            className="btn btn-sm btn-primary"
+            onClick={() => {
+              setSelectedTierForUpgrade(null);
+              setShowUpgradeModal(true);
+            }}
+          >
+            Manage Payment
+          </button>
+        </div>
+      )}
+
+      {/* Status Indicators via StatCard when renewal is upcoming or past due */}
+      {(isExpiredOrPastDue || isUrgentRenewal) && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16, marginBottom: 24 }}>
+          <StatCard
+            icon="calendar"
+            tone={isExpiredOrPastDue ? 'red' : 'amber'}
+            label={isExpiredOrPastDue ? 'Subscription Status' : 'Days Until Renewal'}
+            value={isExpiredOrPastDue ? 'OVERDUE' : `${daysUntilEnd} Day${daysUntilEnd === 1 ? '' : 's'}`}
+            delta={isExpiredOrPastDue ? 'Action Required' : formatDate(sub.current_period_end)}
+            deltaDir={isExpiredOrPastDue ? 'down' : 'up'}
+          />
+          <StatCard
+            icon="credit-card"
+            tone="purple"
+            label="Renewal Amount"
+            value={formatCurrency(sub.custom_price || sub.price_monthly || 0)}
+            delta={sub.billing_cycle || 'monthly'}
+          />
+          <StatCard
+            icon="shield"
+            tone={isExpiredOrPastDue ? 'red' : 'green'}
+            label="Workspace Standing"
+            value={isExpiredOrPastDue ? 'Grace Period Active' : 'Good Standing'}
+            delta={isExpiredOrPastDue ? 'Suspension Risk' : 'Full Access'}
+            deltaDir={isExpiredOrPastDue ? 'down' : 'up'}
+          />
+        </div>
+      )}
+
       {/* Current Plan Overview & Usage Grid */}
       <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: 20, marginBottom: 24 }}>
         {/* Current Plan Card */}
@@ -126,20 +305,13 @@ export default function AgencyBilling() {
                 </div>
               </div>
 
-              <span
-                className="badge"
-                style={{
-                  background: sub.status === 'active' ? '#dcfce7' : '#fef3c7',
-                  color: sub.status === 'active' ? '#166534' : '#92400e',
-                  padding: '6px 12px',
-                  borderRadius: 20,
-                  fontSize: 12,
-                  fontWeight: 700,
-                  textTransform: 'uppercase'
-                }}
-              >
-                {sub.status || 'Active'}
-              </span>
+              {isExpiredOrPastDue ? (
+                <Badge status="overdue">Past Due</Badge>
+              ) : isUrgentRenewal ? (
+                <Badge status="warning">Expiring Soon</Badge>
+              ) : (
+                <Badge status={sub.status || 'active'}>{sub.status || 'Active'}</Badge>
+              )}
             </div>
 
             <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, marginTop: 20 }}>
@@ -163,8 +335,14 @@ export default function AgencyBilling() {
 
               <div>
                 <div style={{ color: 'var(--muted)', fontSize: 11, textTransform: 'uppercase', fontWeight: 600 }}>Next Billing Date</div>
-                <div style={{ fontWeight: 600, marginTop: 2 }}>
-                  {sub.current_period_end ? formatDate(sub.current_period_end) : 'Auto-renewing'}
+                <div style={{ fontWeight: 600, marginTop: 4, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <span>{sub.current_period_end ? formatDate(sub.current_period_end) : 'Auto-renewing'}</span>
+                  {isExpiredOrPastDue && <Badge status="overdue">Payment Overdue</Badge>}
+                  {isUrgentRenewal && (
+                    <Badge status="warning">
+                      {daysUntilEnd === 0 ? 'Due Today' : daysUntilEnd === 1 ? 'Due Tomorrow' : `Renews in ${daysUntilEnd}d`}
+                    </Badge>
+                  )}
                 </div>
               </div>
             </div>
@@ -616,12 +794,50 @@ export default function AgencyBilling() {
             <div style={{ background: 'var(--bg)', border: '1px solid var(--border)', padding: 14, borderRadius: 10, margin: '16px 0', fontSize: 13, display: 'flex', flexDirection: 'column', gap: 6 }}>
               <div><strong>Workspace:</strong> {org.name} (#{org.id})</div>
               <div><strong>Current Tier:</strong> {sub.plan_name || 'Standard'} ({org.account_type || 'individual'})</div>
-              {selectedTierForUpgrade && (
+              {selectedTierForUpgrade ? (
                 <div style={{ color: 'var(--brand)', fontWeight: 600 }}>
                   <strong>Target Plan:</strong> {selectedTierForUpgrade.name} ({formatCurrency(selectedTierForUpgrade.price_monthly)}/mo) • {selectedTierForUpgrade.max_users} Team Seats
                 </div>
+              ) : !isIndividual && (
+                <div style={{ marginTop: 6 }}>
+                  <label style={{ display: 'block', fontWeight: 600, marginBottom: 4 }}>Select Desired Plan Tier *</label>
+                  <select
+                    className="form-control"
+                    style={{ width: '100%', padding: '8px 10px', borderRadius: 6, border: '1px solid var(--border)' }}
+                    value={manualSelectedPlanId}
+                    onChange={(e) => setManualSelectedPlanId(e.target.value)}
+                  >
+                    <option value="">-- Choose Plan Tier --</option>
+                    {plans.filter((p) => p.id !== sub.plan_id).map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} ({formatCurrency(p.price_monthly)}/mo, {p.max_users} seats, {p.max_properties} listings)
+                      </option>
+                    ))}
+                  </select>
+                </div>
               )}
             </div>
+
+            {!isIndividual && (
+              <div style={{ marginBottom: 16 }}>
+                <label style={{ display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 4 }}>
+                  Notes / Business Justification (Optional)
+                </label>
+                <textarea
+                  rows={3}
+                  style={{ width: '100%', borderRadius: 8, border: '1px solid var(--border)', padding: '8px 12px', fontSize: 13, resize: 'vertical' }}
+                  placeholder="e.g. Scaling team with 15 new agents this quarter..."
+                  value={upgradeNotes}
+                  onChange={(e) => setUpgradeNotes(e.target.value)}
+                />
+              </div>
+            )}
+
+            {!isIndividual && pendingUpgradeRequest && pendingUpgradeRequest.status === 'pending' && (
+              <div style={{ background: '#fffbeb', border: '1px solid #fde68a', padding: '10px 14px', borderRadius: 8, fontSize: 12, color: '#92400e', marginBottom: 14 }}>
+                <strong>Notice:</strong> You already have a pending upgrade request for <strong>{pendingUpgradeRequest.requested_plan_name}</strong> submitted on {formatDate(pendingUpgradeRequest.created_at)}. Please wait for superadmin review before submitting another.
+              </div>
+            )}
 
             <div className="modal-foot" style={{ margin: '20px -24px -24px -24px', padding: '16px 24px' }}>
               <button className="btn btn-outline" onClick={() => setShowUpgradeModal(false)} disabled={upgrading}>
@@ -629,7 +845,7 @@ export default function AgencyBilling() {
               </button>
               <button
                 className="btn btn-primary"
-                disabled={upgrading}
+                disabled={upgrading || (!isIndividual && pendingUpgradeRequest?.status === 'pending')}
                 onClick={async () => {
                   if (isIndividual && selectedTierForUpgrade) {
                     try {
@@ -638,19 +854,42 @@ export default function AgencyBilling() {
                       await refreshUser();
                       await loadBilling();
                       setShowUpgradeModal(false);
-                      alert(res.message || 'Successfully upgraded to Team/Agency account! You can now invite staff.');
+                      toast.success(res.message || 'Successfully upgraded to Team/Agency account! You can now invite staff.');
                     } catch (err) {
-                      alert(err.message || 'Upgrade failed');
+                      toast.error(err.message || 'Upgrade failed');
                     } finally {
                       setUpgrading(false);
                     }
                   } else {
-                    alert('Upgrade request registered. Platform Super Admin has been notified.');
-                    setShowUpgradeModal(false);
+                    const targetPlan = selectedTierForUpgrade || plans.find((p) => String(p.id) === String(manualSelectedPlanId));
+                    if (!targetPlan) {
+                      toast.error('Please select a target plan to request an upgrade.');
+                      return;
+                    }
+                    if (targetPlan.id === sub.plan_id) {
+                      toast.error('You are already subscribed to this plan.');
+                      return;
+                    }
+                    try {
+                      setUpgrading(true);
+                      const res = await api.post('/tenant/upgrade-request', {
+                        requested_plan_id: targetPlan.id,
+                        notes: upgradeNotes
+                      });
+                      setShowUpgradeModal(false);
+                      setUpgradeNotes('');
+                      setManualSelectedPlanId('');
+                      await loadBilling();
+                      toast.success(res.message || 'Upgrade request registered. Platform Super Admin has been notified.');
+                    } catch (err) {
+                      toast.error(err.message || 'Failed to submit upgrade request');
+                    } finally {
+                      setUpgrading(false);
+                    }
                   }
                 }}
               >
-                {upgrading ? 'Upgrading Account...' : (isIndividual ? 'Confirm & Upgrade to Team Account' : 'Submit Upgrade Request')}
+                {upgrading ? 'Submitting Request...' : (isIndividual ? 'Confirm & Upgrade to Team Account' : 'Submit Upgrade Request')}
               </button>
             </div>
           </div>

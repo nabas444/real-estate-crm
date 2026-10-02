@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { one, many } from '../db.js';
 import { authRequired } from '../middleware/auth.js';
+import { requireFeature } from '../middleware/planLimits.js';
 import { asyncHandler } from '../util/helpers.js';
 
 const router = Router();
@@ -9,6 +10,7 @@ router.use(authRequired);
 // GET /api/reports/properties
 router.get(
   '/properties',
+  requireFeature('reports.basic'),
   asyncHandler(async (req, res) => {
     const tid = req.tenantId || (req.isSuperAdmin && req.query.tenant_id ? parseInt(req.query.tenant_id, 10) : null);
     const tf = tid ? `WHERE tenant_id = ${tid}` : '';
@@ -25,6 +27,7 @@ router.get(
 // GET /api/reports/leads
 router.get(
   '/leads',
+  requireFeature('reports.basic'),
   asyncHandler(async (req, res) => {
     const tid = req.tenantId || (req.isSuperAdmin && req.query.tenant_id ? parseInt(req.query.tenant_id, 10) : null);
     const tf = tid ? `WHERE tenant_id = ${tid}` : '';
@@ -54,6 +57,7 @@ router.get(
 // GET /api/reports/sales
 router.get(
   '/sales',
+  requireFeature('reports.advanced'),
   asyncHandler(async (req, res) => {
     const tid = req.tenantId || (req.isSuperAdmin && req.query.tenant_id ? parseInt(req.query.tenant_id, 10) : null);
     const dtfAnd = tid ? `AND d.tenant_id = ${tid}` : '';
@@ -100,6 +104,7 @@ router.get(
 // GET /api/reports/financial — monthly P&L breakdown table
 router.get(
   '/financial',
+  requireFeature('reports.advanced', 'finance.all'),
   asyncHandler(async (req, res) => {
     const tid = req.tenantId || (req.isSuperAdmin && req.query.tenant_id ? parseInt(req.query.tenant_id, 10) : null);
     const tAnd = tid ? `AND t.tenant_id = ${tid}` : '';

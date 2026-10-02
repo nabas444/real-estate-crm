@@ -4,8 +4,10 @@ import Icon from '../../components/Icon.jsx';
 import { Card, CardHead, StatCard, Badge, Button, Modal, Avatar, PageLoading } from '../../components/ui.jsx';
 import { api } from '../../api.js';
 import { money, num, dateShort } from '../../format.js';
+import { useToast } from '../../components/Toast.jsx';
 
 export default function PlatformInvoices() {
+  const toast = useToast();
   const [invoices, setInvoices] = useState([]);
   const [organizations, setOrganizations] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -104,9 +106,10 @@ export default function PlatformInvoices() {
       });
       setShowPaidModal(false);
       setPayingInvoice(null);
+      toast.success('Invoice marked as paid successfully!');
       await loadData();
     } catch (err) {
-      alert(err.message || 'Failed to update invoice status');
+      toast.error(err.message || 'Failed to update invoice status');
     } finally {
       setSubmitting(false);
     }

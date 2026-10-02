@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { NavLink, useNavigate, useLocation } from 'react-router-dom';
 import Icon from './Icon.jsx';
-import { Avatar } from './ui.jsx';
+import { Avatar, Modal, Badge } from './ui.jsx';
 import { useAuth, can } from '../auth.jsx';
 import { api, getToken } from '../api.js';
-import { fromNow } from '../format.js';
+import { fromNow, dateTime } from '../format.js';
 import { useI18n } from '../i18n/I18nContext.jsx';
 import LocaleSelector from './LocaleSelector.jsx';
 
@@ -64,7 +64,7 @@ function Sidebar({ collapsed, onToggleCollapse, mobileOpen, onCloseMobile }) {
           title="NATSTONE HOMES"
           onClick={onCloseMobile}
         >
-          <img src="/logo.png" alt="NATSTONE HOMES" className="brand-img" />
+          <img src="/logo.webp" alt="NATSTONE HOMES" className="brand-img" width="36" height="36" decoding="async" />
           <span className="brand-text">NATSTONE HOMES</span>
         </NavLink>
         {/* Desktop collapse toggle */}
@@ -153,10 +153,63 @@ function Sidebar({ collapsed, onToggleCollapse, mobileOpen, onCloseMobile }) {
   );
 }
 
+const VALID_CLIENT_ROUTES = [
+  // Superadmin platform routes
+  '/admin',
+  '/admin/organizations',
+  '/admin/plans',
+  '/admin/invoices',
+  '/admin/audit-logs',
+  '/admin/subscriptions',
+  '/platform/overview',
+  '/platform/organizations',
+  '/platform/plans',
+  // Tenant CRM routes
+  '/dashboard',
+  '/overview',
+  '/properties',
+  '/projects',
+  '/leads',
+  '/clients',
+  '/owners',
+  '/deals',
+  '/calendar',
+  '/tasks',
+  '/finance',
+  '/team-roles',
+  '/billing',
+  '/agency-settings',
+  '/agency-settings/billing',
+  '/settings/landing-page',
+  '/agents',
+  '/maintenance',
+  '/documents',
+  '/reports',
+  '/activities',
+  '/map',
+  '/settings'
+];
+
+function isLinkValidForUser(link, role) {
+  if (!link || typeof link !== 'string' || !link.startsWith('/')) return false;
+
+  const pathname = link.split('?')[0].split('#')[0].replace(/\/+$/, '') || '/';
+  if (pathname === '/') return false; // Notifications must never navigate to landing page
+
+  const isSuperAdminRoute = pathname.startsWith('/admin') || pathname.startsWith('/platform');
+  if (isSuperAdminRoute && role !== 'super_admin') {
+    return false;
+  }
+
+  return VALID_CLIENT_ROUTES.some((route) => pathname === route || pathname.startsWith(`${route}/`));
+}
+
 function Notifications() {
+  const { user } = useAuth();
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState([]);
   const [unread, setUnread] = useState(0);
+  const [selectedNotification, setSelectedNotification] = useState(null);
   const ref = useRef(null);
   const navigate = useNavigate();
 
@@ -212,6 +265,15 @@ function Notifications() {
           }
         });
 
+        es.addEventListener('subscription_updated', (e) => {
+          try {
+            const data = JSON.parse(e.data);
+            window.dispatchEvent(new CustomEvent('subscription_updated', { detail: data }));
+          } catch (err) {
+            console.error('Failed to parse SSE subscription_updated payload:', err);
+          }
+        });
+
         es.onerror = () => {
           if (es) {
             es.close();
@@ -264,7 +326,7 @@ function Notifications() {
       }
     }
     setOpen(false);
-    if (n.link) navigate(n.link);
+    setSelectedNotification(n);
   };
 
   return (
@@ -341,6 +403,137 @@ function Notifications() {
             </div>
           </div>
         </>
+      )}
+
+      {/* Notification Detail View Modal */}
+      {selectedNotification && (
+        <Modal
+          title={selectedNotification.title || 'Notification Details'}
+          onClose={() => setSelectedNotification(null)}
+          size="modal-md"
+          footer={
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, width: '100%' }}>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setSelectedNotification(null)}
+              >
+                Close
+              </button>
+              {isLinkValidForUser(selectedNotification.link, user?.role) && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => {
+                    const targetLink = selectedNotification.link;
+                    setSelectedNotification(null);
+                    navigate(targetLink);
+                  }}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                >
+                  <span>Open related page</span>
+                  <Icon name="arrowRight" size={14} />
+                </button>
+              )}
+            </div>
+          }
+        >
+          <div style={{ padding: '6px 0 14px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+              <Badge status={selectedNotification.type || 'info'}>
+                {selectedNotification.type || 'Notice'}
+              </Badge>
+              <span style={{ fontSize: 12, color: 'var(--muted-2)' }}>
+                {dateTime(selectedNotification.created_at)} ({fromNow(selectedNotification.created_at)})
+              </span>
+            </div>
+
+            <div style={{ fontSize: 14, color: 'var(--ink)', lineHeight: 1.6, marginBottom: 16 }}>
+              {selectedNotification.body}
+            </div>
+
+            {/* Structured Event Metadata */}
+            {selectedNotification.metadata && typeof selectedNotification.metadata === 'object' && Object.keys(selectedNotification.metadata).length > 0 && (
+              <div
+                style={{
+                  background: 'var(--bg-subtle, #f8fafc)',
+                  border: '1px solid var(--line, #e2e8f0)',
+                  borderRadius: 8,
+                  padding: '14px 16px',
+                  marginTop: 12
+                }}
+              >
+                <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--muted)', marginBottom: 12 }}>
+                  Event Details
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px 16px' }}>
+                  {selectedNotification.metadata.agency_name && (
+                    <div>
+                      <div style={{ fontSize: 11, color: 'var(--muted)' }}>Agency</div>
+                      <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink)' }}>{selectedNotification.metadata.agency_name}</div>
+                    </div>
+                  )}
+                  {(selectedNotification.metadata.current_plan_name || selectedNotification.metadata.current_plan) && (
+                    <div>
+                      <div style={{ fontSize: 11, color: 'var(--muted)' }}>Current Plan</div>
+                      <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink)' }}>
+                        {selectedNotification.metadata.current_plan_name || selectedNotification.metadata.current_plan}
+                      </div>
+                    </div>
+                  )}
+                  {(selectedNotification.metadata.requested_plan_name || selectedNotification.metadata.requested_plan) && (
+                    <div>
+                      <div style={{ fontSize: 11, color: 'var(--muted)' }}>Requested Plan</div>
+                      <div style={{ fontSize: 13, fontWeight: 700, color: '#2563eb' }}>
+                        {selectedNotification.metadata.requested_plan_name || selectedNotification.metadata.requested_plan}
+                      </div>
+                    </div>
+                  )}
+                  {(selectedNotification.metadata.status || selectedNotification.metadata.decision) && (
+                    <div>
+                      <div style={{ fontSize: 11, color: 'var(--muted)' }}>Status</div>
+                      <div style={{ fontSize: 13, fontWeight: 600, marginTop: 2 }}>
+                        <Badge status={selectedNotification.metadata.status || selectedNotification.metadata.decision} />
+                      </div>
+                    </div>
+                  )}
+                  {selectedNotification.metadata.requester_name && (
+                    <div>
+                      <div style={{ fontSize: 11, color: 'var(--muted)' }}>Requested By</div>
+                      <div style={{ fontSize: 13, color: 'var(--ink)', fontWeight: 500 }}>
+                        {selectedNotification.metadata.requester_name}
+                        {selectedNotification.metadata.requester_email && (
+                          <div style={{ fontSize: 11, color: 'var(--muted)' }}>{selectedNotification.metadata.requester_email}</div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                  {selectedNotification.metadata.reminder_type && (
+                    <div>
+                      <div style={{ fontSize: 11, color: 'var(--muted)' }}>Reminder Type</div>
+                      <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink)' }}>{selectedNotification.metadata.reminder_type}</div>
+                    </div>
+                  )}
+                </div>
+
+                {selectedNotification.metadata.notes && (
+                  <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px dashed var(--line, #e2e8f0)' }}>
+                    <div style={{ fontSize: 11, color: 'var(--muted)', marginBottom: 2 }}>Requester Notes</div>
+                    <div style={{ fontSize: 13, color: 'var(--ink)', whiteSpace: 'pre-wrap' }}>{selectedNotification.metadata.notes}</div>
+                  </div>
+                )}
+                {(selectedNotification.metadata.reviewer_notes || selectedNotification.metadata.reason) && (
+                  <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px dashed var(--line, #e2e8f0)' }}>
+                    <div style={{ fontSize: 11, color: 'var(--muted)', marginBottom: 2 }}>Reviewer Notes</div>
+                    <div style={{ fontSize: 13, color: 'var(--ink)', whiteSpace: 'pre-wrap' }}>
+                      {selectedNotification.metadata.reviewer_notes || selectedNotification.metadata.reason}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </Modal>
       )}
     </div>
   );

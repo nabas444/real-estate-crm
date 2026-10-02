@@ -202,7 +202,7 @@ export default function Properties() {
                 onClick={() => navigate(`/properties/${p.id}`)}
                 onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); navigate(`/properties/${p.id}`); } }}
               >
-                <div className="photo" style={{ backgroundImage: `url(${assetUrl(p.cover) || ''})` }}>
+                <div className="photo" style={{ backgroundImage: `url(${assetUrl(p.cover_thumbnail || p.cover) || ''})` }}>
                   <div className="badges">
                     <Badge status={p.status} />
                     {p.featured && <span className="badge new">★ Featured</span>}

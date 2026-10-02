@@ -71,10 +71,10 @@ export async function evaluateSubscriptionLifecycle() {
     }
 
     // -----------------------------------------------------------------------
-    // 2. Period Expired: Transition from 'active'/'trial' to 'past_due' (7-day Grace Period)
+    // 2. Period Expired: Transition from 'active'/'trial' to 'past_due' (5-day Grace Period)
     // -----------------------------------------------------------------------
     if ((org.org_status === 'active' || org.org_status === 'trial') && daysUntilEnd <= 0) {
-      const gracePeriodEnd = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+      const gracePeriodEnd = new Date(now.getTime() + 5 * 24 * 60 * 60 * 1000);
 
       await withTransaction(async (dbClient) => {
         await dbClient.query(
@@ -83,13 +83,13 @@ export async function evaluateSubscriptionLifecycle() {
         );
         if (org.subscription_id) {
           await dbClient.query(
-            `UPDATE tenant_subscriptions SET status = 'past_due' WHERE id = $1`,
-            [org.subscription_id]
+            `UPDATE tenant_subscriptions SET status = 'past_due', grace_ends_at = $1 WHERE id = $2`,
+            [gracePeriodEnd, org.subscription_id]
           );
         }
         await dbClient.query(
           `INSERT INTO subscription_events (tenant_id, subscription_id, event_type, from_status, to_status, reason, metadata)
-           VALUES ($1, $2, 'past_due', $3, 'past_due', 'Subscription period expired without settlement', $4)`,
+           VALUES ($1, $2, 'past_due', $3, 'past_due', 'Subscription period reached without renewal (5-day grace period started)', $4)`,
           [org.tenant_id, org.subscription_id, org.org_status, JSON.stringify({ grace_period_ends_at: gracePeriodEnd })]
         );
       });
@@ -100,8 +100,14 @@ export async function evaluateSubscriptionLifecycle() {
           userId: org.admin_user_id,
           tenantId: org.tenant_id,
           type: 'subscription',
-          title: '⚠️ Subscription Overdue: 7-Day Grace Period Active',
-          body: `Your ${org.plan_name || 'CRM'} subscription expired. Your workspace is currently in read-only mode until ${gracePeriodEnd.toLocaleDateString()}. Please settle your invoice to avoid suspension.`
+          title: '⚠️ Subscription Overdue: 5-Day Grace Period Active',
+          body: `Your ${org.plan_name || 'CRM'} subscription reached its renewal date. Access will expire in 5 days on ${gracePeriodEnd.toLocaleDateString()}. Please renew your plan to prevent service interruption.`,
+          link: '/billing',
+          metadata: {
+            tenant_id: org.tenant_id,
+            plan_name: org.plan_name,
+            status: 'past_due'
+          }
         });
       }
 
@@ -109,25 +115,25 @@ export async function evaluateSubscriptionLifecycle() {
     }
 
     // -----------------------------------------------------------------------
-    // 3. Grace Period Expired: Transition to 'suspended'
+    // 3. Grace Period Expired: Transition from 'past_due' to 'expired'
     // -----------------------------------------------------------------------
     if (org.org_status === 'past_due') {
       const graceEnd = org.grace_period_ends_at ? new Date(org.grace_period_ends_at) : null;
       if (graceEnd && graceEnd.getTime() <= now.getTime()) {
         await withTransaction(async (dbClient) => {
           await dbClient.query(
-            `UPDATE organizations SET status = 'suspended' WHERE id = $1`,
+            `UPDATE organizations SET status = 'expired' WHERE id = $1`,
             [org.tenant_id]
           );
           if (org.subscription_id) {
             await dbClient.query(
-              `UPDATE tenant_subscriptions SET status = 'suspended' WHERE id = $1`,
+              `UPDATE tenant_subscriptions SET status = 'expired' WHERE id = $1`,
               [org.subscription_id]
             );
           }
           await dbClient.query(
             `INSERT INTO subscription_events (tenant_id, subscription_id, event_type, from_status, to_status, reason)
-             VALUES ($1, $2, 'suspended', 'past_due', 'suspended', 'Grace period expired without settlement')`,
+             VALUES ($1, $2, 'expired', 'past_due', 'expired', '5-day grace period expired without payment confirmation')`,
             [org.tenant_id, org.subscription_id]
           );
         });
@@ -137,8 +143,13 @@ export async function evaluateSubscriptionLifecycle() {
             userId: org.admin_user_id,
             tenantId: org.tenant_id,
             type: 'subscription',
-            title: '⛔ Agency Account Suspended',
-            body: 'Your subscription grace period has expired. Platform access is now locked. Please contact support to reactivate your agency workspace.'
+            title: '⛔ Agency Subscription Expired',
+            body: 'Your 5-day grace period has expired. Platform access is now locked. Please complete renewal to restore immediate access to your workspace.',
+            link: '/billing',
+            metadata: {
+              tenant_id: org.tenant_id,
+              status: 'expired'
+            }
           });
         }
 
@@ -177,7 +188,13 @@ async function issueWarning(org, eventType, daysLeft) {
       tenantId: org.tenant_id,
       type: 'subscription',
       title,
-      body
+      body,
+      link: '/billing',
+      metadata: {
+        tenant_id: org.tenant_id,
+        plan_name: org.plan_name,
+        days_left: daysLeft
+      }
     });
   }
 }
@@ -227,7 +244,14 @@ export async function recordPayment({ tenantId, amount, months = 1, paymentMetho
         tenantId,
         type: 'subscription',
         title: '🎉 Payment Received — Workspace Active',
-        body: `Payment has been confirmed. Your subscription is fully active through ${new Date(subRes.rows[0]?.current_period_end).toLocaleDateString()}.`
+        body: `Payment has been confirmed. Your subscription is fully active through ${new Date(subRes.rows[0]?.current_period_end).toLocaleDateString()}.`,
+        link: '/billing',
+        metadata: {
+          tenant_id: tenantId,
+          amount,
+          months,
+          payment_method: paymentMethod
+        }
       });
     }
 

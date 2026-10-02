@@ -23,7 +23,15 @@ const config = {
   exchangeRateApiUrl: process.env.EXCHANGE_RATE_API_URL || process.env.URL || null,
   exchangeRateApiKey: process.env.EXCHANGE_RATE_API_KEY || null,
   resendApiKey: process.env.RESEND_API_KEY || process.env.EMAIL_PROVIDER_API_KEY || null,
-  emailFrom: process.env.EMAIL_FROM_ADDRESS || 'NATSTONE HOMES <onboarding@resend.dev>',
+  emailFrom: process.env.EMAIL_FROM_ADDRESS || 'NATSTONE HOMES <notifications@natstone.com>',
+  smtp: {
+    host: process.env.SMTP_HOST || null,
+    port: parseInt(process.env.SMTP_PORT || '587', 10),
+    user: process.env.SMTP_USER || null,
+    pass: process.env.SMTP_PASS || null,
+    secure: process.env.SMTP_SECURE === 'true' || process.env.SMTP_PORT === '465',
+    from: process.env.EMAIL_FROM_ADDRESS || process.env.SMTP_USER || 'NATSTONE HOMES <notifications@natstone.com>',
+  },
   smsApiKey: process.env.SMS_PROVIDER_API_KEY || null,
   smsFrom: process.env.SMS_FROM_NUMBER || null,
   storageProvider: process.env.STORAGE_PROVIDER || (process.env.S3_BUCKET ? 's3' : 'local'),
@@ -51,5 +59,10 @@ const config = {
         ssl: process.env.DB_SSL === 'true' ? { rejectUnauthorized: false } : false,
       },
 };
+
+if (process.env.NODE_ENV === 'production' && config.storageProvider !== 's3') {
+  console.error('FATAL: Local disk storage is not safe for private files in production. STORAGE_PROVIDER must be set to "s3". Exiting process.');
+  process.exit(1);
+}
 
 export default config;

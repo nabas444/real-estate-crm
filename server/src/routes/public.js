@@ -60,7 +60,11 @@ router.get(
               u.name AS agent_name, u.avatar_url AS agent_avatar, u.phone AS agent_phone, u.email AS agent_email,
               o.name AS agency_name, o.slug AS agency_slug, o.logo_url AS agency_logo,
               (SELECT url FROM files f WHERE f.entity_type='property' AND f.entity_id=p.id AND f.category='photo'
-               ORDER BY f.sort_order LIMIT 1) AS cover
+               ORDER BY f.sort_order LIMIT 1) AS cover,
+              (SELECT COALESCE(thumbnail_url, variants->'thumbnail'->>'url', url) FROM files f WHERE f.entity_type='property' AND f.entity_id=p.id AND f.category='photo'
+               ORDER BY f.sort_order LIMIT 1) AS cover_thumbnail,
+              (SELECT variants FROM files f WHERE f.entity_type='property' AND f.entity_id=p.id AND f.category='photo'
+               ORDER BY f.sort_order LIMIT 1) AS cover_variants
        FROM properties p
        LEFT JOIN users u ON u.id = p.agent_id
        LEFT JOIN organizations o ON o.id = p.tenant_id
@@ -97,7 +101,11 @@ router.get(
               u.name AS agent_name, u.avatar_url AS agent_avatar,
               o.name AS agency_name, o.slug AS agency_slug, o.logo_url AS agency_logo,
               (SELECT url FROM files f WHERE f.entity_type='property' AND f.entity_id=p.id AND f.category='photo'
-               ORDER BY f.sort_order LIMIT 1) AS cover
+               ORDER BY f.sort_order LIMIT 1) AS cover,
+              (SELECT COALESCE(thumbnail_url, variants->'thumbnail'->>'url', url) FROM files f WHERE f.entity_type='property' AND f.entity_id=p.id AND f.category='photo'
+               ORDER BY f.sort_order LIMIT 1) AS cover_thumbnail,
+              (SELECT variants FROM files f WHERE f.entity_type='property' AND f.entity_id=p.id AND f.category='photo'
+               ORDER BY f.sort_order LIMIT 1) AS cover_variants
        FROM properties p
        LEFT JOIN users u ON u.id = p.agent_id
        LEFT JOIN organizations o ON o.id = p.tenant_id
@@ -1420,7 +1428,13 @@ router.post(
           type: 'agency.applied',
           title: `New ${validAccountType === 'individual' ? 'Solo Agent' : 'Agency'} Application: ${org.name}`,
           body: `Application received from ${contactEmail}. Click to review and approve workspace.`,
-          link: '/platform/overview'
+          link: '/admin/organizations',
+          metadata: {
+            agency_id: org.id,
+            agency_name: org.name,
+            contact_email: contactEmail,
+            account_type: validAccountType
+          }
         }).catch((err) => console.error('Super Admin application alert failed:', err.message))
       )
     );

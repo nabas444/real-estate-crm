@@ -4,10 +4,15 @@ import Icon from '../../components/Icon.jsx';
 import { Card, CardHead, StatCard, Badge, Button, Modal, Avatar, PageLoading } from '../../components/ui.jsx';
 import { api } from '../../api.js';
 import { money, num, dateShort } from '../../format.js';
+import { useToast } from '../../components/Toast.jsx';
 
 export default function SubscriptionsPlans() {
+  const toast = useToast();
   const [plans, setPlans] = useState([]);
   const [subscriptions, setSubscriptions] = useState([]);
+  const [upgradeRequests, setUpgradeRequests] = useState([]);
+  const [processingReview, setProcessingReview] = useState(false);
+  const [reviewModal, setReviewModal] = useState(null); // { id, action, orgName, planName, notes }
   const [loading, setLoading] = useState(true);
 
   // Edit/Create Plan modal
@@ -29,16 +34,48 @@ export default function SubscriptionsPlans() {
   const loadData = async () => {
     try {
       setLoading(true);
-      const [plansRes, subsRes] = await Promise.all([
+      const [plansRes, subsRes, upgRes] = await Promise.all([
         api.get('/platform/plans'),
-        api.get('/platform/subscriptions')
+        api.get('/platform/subscriptions'),
+        api.get('/platform/upgrade-requests').catch(() => ({ requests: [] }))
       ]);
       setPlans(plansRes || []);
       setSubscriptions(subsRes || []);
+      setUpgradeRequests(upgRes?.requests || []);
     } catch (err) {
       console.error('Failed to load subscriptions & plans:', err);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const openReviewModal = (req, action) => {
+    setReviewModal({
+      id: req.id,
+      action,
+      orgName: req.organization_name || 'Agency',
+      planName: req.requested_plan_name || 'Selected Plan',
+      notes: action === 'approved'
+        ? 'Approved by platform superadmin'
+        : 'Current account criteria do not qualify for requested plan tier.'
+    });
+  };
+
+  const handleReviewSubmit = async () => {
+    if (!reviewModal) return;
+    try {
+      setProcessingReview(true);
+      await api.post(`/platform/upgrade-requests/${reviewModal.id}/review`, {
+        action: reviewModal.action,
+        admin_notes: reviewModal.notes
+      });
+      toast.success(`Upgrade request has been ${reviewModal.action}. Agency admin has been notified.`);
+      setReviewModal(null);
+      await loadData();
+    } catch (err) {
+      toast.error(`Failed to ${reviewModal.action} upgrade request: ` + (err.message || 'Error'));
+    } finally {
+      setProcessingReview(false);
     }
   };
 
@@ -102,9 +139,10 @@ export default function SubscriptionsPlans() {
       }
 
       setShowPlanModal(false);
+      toast.success(selectedPlan ? 'Plan tier updated successfully!' : 'New plan tier created successfully!');
       loadData();
     } catch (err) {
-      alert('Failed to save plan: ' + err.message);
+      toast.error('Failed to save plan: ' + err.message);
     } finally {
       setSavingPlan(false);
     }
@@ -325,6 +363,132 @@ export default function SubscriptionsPlans() {
         })}
       </div>
 
+      {/* ── Plan Upgrade Requests ── */}
+      <Card style={{ marginBottom: 28 }}>
+        <CardHead
+          title={
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <span>Plan Upgrade Requests</span>
+              {upgradeRequests.filter((r) => r.status === 'pending').length > 0 && (
+                <span
+                  style={{
+                    background: '#ef4444',
+                    color: '#fff',
+                    fontSize: 11,
+                    fontWeight: 700,
+                    padding: '2px 8px',
+                    borderRadius: 999
+                  }}
+                >
+                  {upgradeRequests.filter((r) => r.status === 'pending').length} Pending
+                </span>
+              )}
+            </div>
+          }
+          sub="Requests from agency administrators seeking subscription tier upgrades and seat expansion"
+        />
+        <div className="table-wrap">
+          <table className="tbl">
+            <thead>
+              <tr>
+                <th>Agency Workspace</th>
+                <th>Requested By</th>
+                <th>Current Plan</th>
+                <th>Requested Plan</th>
+                <th>Agency Notes</th>
+                <th>Submitted</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {upgradeRequests.length === 0 ? (
+                <tr>
+                  <td colSpan={8} style={{ textAlign: 'center', padding: '32px 12px', color: 'var(--muted)' }}>
+                    No upgrade requests recorded.
+                  </td>
+                </tr>
+              ) : (
+                upgradeRequests.map((req) => (
+                  <tr key={req.id}>
+                    <td>
+                      <div>
+                        <strong>{req.tenant_name || `Tenant #${req.tenant_id}`}</strong>
+                        <div style={{ fontSize: 11, color: 'var(--muted)' }}>ID: {req.tenant_id}</div>
+                      </div>
+                    </td>
+                    <td>
+                      <div>
+                        <div>{req.requester_name || 'Admin'}</div>
+                        <div style={{ fontSize: 11, color: 'var(--muted)' }}>{req.requester_email}</div>
+                      </div>
+                    </td>
+                    <td>
+                      <span style={{ fontWeight: 600 }}>{req.current_plan_name || 'None'}</span>
+                    </td>
+                    <td>
+                      <span style={{ fontWeight: 700, color: 'var(--brand)' }}>{req.requested_plan_name}</span>
+                      <div style={{ fontSize: 11, color: 'var(--muted)' }}>
+                        {money(req.requested_plan_price)}/mo
+                      </div>
+                    </td>
+                    <td style={{ maxWidth: 220, fontSize: 12, color: req.notes ? 'var(--text)' : 'var(--muted)' }}>
+                      {req.notes || '—'}
+                      {req.admin_notes && (
+                        <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 4 }}>
+                          <em>Admin: {req.admin_notes}</em>
+                        </div>
+                      )}
+                    </td>
+                    <td style={{ fontSize: 12 }}>
+                      {dateShort(req.created_at)}
+                    </td>
+                    <td>
+                      <Badge
+                        status={
+                          req.status === 'approved' ? 'active' :
+                          req.status === 'rejected' ? 'danger' :
+                          req.status === 'superseded' ? 'muted' :
+                          'warning'
+                        }
+                      >
+                        {req.status.toUpperCase()}
+                      </Badge>
+                    </td>
+                    <td>
+                      {req.status === 'pending' ? (
+                        <div style={{ display: 'flex', gap: 6 }}>
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            disabled={processingReview}
+                            onClick={() => openReviewModal(req, 'approved')}
+                          >
+                            Approve
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={processingReview}
+                            onClick={() => openReviewModal(req, 'rejected')}
+                          >
+                            Reject
+                          </Button>
+                        </div>
+                      ) : (
+                        <span style={{ fontSize: 12, color: 'var(--muted)' }}>
+                          Reviewed {req.reviewed_at ? dateShort(req.reviewed_at) : ''}
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </Card>
+
       {/* ── Active Tenant Subscriptions Master Table ── */}
       <Card>
         <CardHead
@@ -505,6 +669,59 @@ export default function SubscriptionsPlans() {
               </Button>
             </div>
           </form>
+        </Modal>
+      )}
+
+      {/* Plan Upgrade Review Modal */}
+      {reviewModal && (
+        <Modal
+          title={reviewModal.action === 'approved' ? 'Approve Plan Upgrade' : 'Reject Plan Upgrade'}
+          onClose={() => !processingReview && setReviewModal(null)}
+          size="sm"
+          footer={
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, width: '100%' }}>
+              <button
+                type="button"
+                className="btn btn-outline"
+                onClick={() => setReviewModal(null)}
+                disabled={processingReview}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className={`btn ${reviewModal.action === 'approved' ? 'btn-primary primary' : 'danger'}`}
+                onClick={handleReviewSubmit}
+                disabled={processingReview}
+              >
+                {processingReview
+                  ? 'Processing...'
+                  : reviewModal.action === 'approved'
+                  ? 'Confirm & Activate Plan'
+                  : 'Confirm Rejection'}
+              </button>
+            </div>
+          }
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <p style={{ margin: 0, fontSize: 13.5, color: 'var(--muted, #64748b)', lineHeight: 1.5 }}>
+              {reviewModal.action === 'approved'
+                ? `You are approving the upgrade request for "${reviewModal.orgName}" to the "${reviewModal.planName}" plan. Their subscription and workspace limits will be updated immediately.`
+                : `You are rejecting the upgrade request for "${reviewModal.orgName}". Please provide feedback for the agency admin.`}
+            </p>
+            <div className="field" style={{ margin: 0 }}>
+              <label style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 6, display: 'block' }}>
+                {reviewModal.action === 'approved' ? 'Admin Notes (Optional)' : 'Rejection Reason (Required)'}
+              </label>
+              <textarea
+                rows={3}
+                value={reviewModal.notes}
+                onChange={(e) => setReviewModal((prev) => ({ ...prev, notes: e.target.value }))}
+                placeholder={reviewModal.action === 'approved' ? 'e.g. Approved per agreement' : 'e.g. Current account criteria do not qualify'}
+                style={{ width: '100%', borderRadius: 8, padding: '10px 12px', fontSize: 13, boxSizing: 'border-box' }}
+              />
+            </div>
+          </div>
         </Modal>
       )}
     </Layout>

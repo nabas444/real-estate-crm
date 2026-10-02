@@ -76,6 +76,7 @@ export async function notify(optsOrUserId, type, title, body, link, tenantId) {
     let b = body;
     let l = link;
     let tid = tenantId;
+    let meta = {};
 
     if (optsOrUserId && typeof optsOrUserId === 'object') {
       uId = optsOrUserId.userId;
@@ -84,6 +85,7 @@ export async function notify(optsOrUserId, type, title, body, link, tenantId) {
       b = optsOrUserId.body;
       l = optsOrUserId.link;
       tid = optsOrUserId.tenantId;
+      meta = optsOrUserId.metadata || {};
     }
 
     return await dispatchNotification({
@@ -92,7 +94,8 @@ export async function notify(optsOrUserId, type, title, body, link, tenantId) {
       title: tit,
       body: b,
       link: l,
-      tenantId: tid
+      tenantId: tid,
+      metadata: meta
     });
   } catch (err) {
     console.error('Failed to dispatch notification:', err.message);

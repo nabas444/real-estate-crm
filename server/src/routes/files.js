@@ -78,8 +78,8 @@ router.post(
 
       const row = await one(
         `INSERT INTO files
-          (original_name, stored_name, url, mime_type, size, entity_type, entity_id, category, doc_type, expiry_date, notes, sort_order, uploaded_by, tenant_id, storage_provider, storage_key, is_private)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+          (original_name, stored_name, url, mime_type, size, entity_type, entity_id, category, doc_type, expiry_date, notes, sort_order, uploaded_by, tenant_id, storage_provider, storage_key, is_private, thumbnail_url, optimized_url, variants)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
          RETURNING *`,
         [
           f.originalname,
@@ -98,7 +98,10 @@ router.post(
           tenantId,
           uploaded.storageProvider,
           uploaded.storageKey,
-          uploaded.isPrivate
+          uploaded.isPrivate,
+          uploaded.thumbnailUrl || null,
+          uploaded.optimizedUrl || null,
+          JSON.stringify(uploaded.variants || {})
         ]
       );
 
@@ -212,7 +215,74 @@ router.put(
   })
 );
 
-// GET /api/files/:id/view — secure authenticated/signed inline file viewer
+// Helper function to stream local files with full HTTP 206 Partial Content Range support
+function streamFileWithRange(req, res, filePath, mimeType, filename = null) {
+  const stat = fs.statSync(filePath);
+  const fileSize = stat.size;
+  const range = req.headers.range;
+
+  res.setHeader('Accept-Ranges', 'bytes');
+  if (filename) {
+    res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(filename)}"`);
+  }
+
+  if (range) {
+    const parts = range.replace(/bytes=/, '').split('-');
+    const start = parseInt(parts[0], 10);
+    const end = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
+
+    if (start >= fileSize || end >= fileSize || start > end) {
+      res.setHeader('Content-Range', `bytes */${fileSize}`);
+      return res.status(416).end();
+    }
+
+    const chunkSize = end - start + 1;
+    const fileStream = fs.createReadStream(filePath, { start, end });
+
+    res.writeHead(206, {
+      'Content-Range': `bytes ${start}-${end}/${fileSize}`,
+      'Content-Length': chunkSize,
+      'Content-Type': mimeType || 'application/octet-stream',
+      'Cache-Control': 'public, max-age=86400'
+    });
+
+    fileStream.pipe(res);
+  } else {
+    res.writeHead(200, {
+      'Content-Length': fileSize,
+      'Content-Type': mimeType || 'application/octet-stream',
+      'Cache-Control': 'public, max-age=86400'
+    });
+    fs.createReadStream(filePath).pipe(res);
+  }
+}
+
+// GET /api/files/:id/stream — streaming video/media playback with explicit HTTP Range support
+router.get(
+  '/:id/stream',
+  asyncHandler(async (req, res) => {
+    const file = await one('SELECT * FROM files WHERE id = $1', [req.params.id]);
+    if (!file) return res.status(404).json({ error: 'File not found' });
+
+    if (file.tenant_id && !req.isSuperAdmin && file.tenant_id !== req.tenantId) {
+      return res.status(403).json({ error: 'Forbidden: You do not have access to this document' });
+    }
+
+    if (file.storage_provider === 's3') {
+      const signedUrl = await getSignedViewUrl(file, 3600, req.user.id);
+      return res.redirect(signedUrl);
+    }
+
+    const filePath = path.join(UPLOAD_DIR, file.stored_name);
+    if (!fs.existsSync(filePath)) {
+      return res.status(404).json({ error: 'File not found on storage disk' });
+    }
+
+    streamFileWithRange(req, res, filePath, file.mime_type || 'video/mp4', file.original_name);
+  })
+);
+
+// GET /api/files/:id/view — secure authenticated/signed inline file viewer with range support for media
 router.get(
   '/:id/view',
   asyncHandler(async (req, res) => {
@@ -232,6 +302,11 @@ router.get(
     const filePath = path.join(UPLOAD_DIR, file.stored_name);
     if (!fs.existsSync(filePath)) {
       return res.status(404).json({ error: 'File not found on storage disk' });
+    }
+
+    // If request contains Range header or file is video/audio, use streaming Range response
+    if (req.headers.range || (file.mime_type && (file.mime_type.startsWith('video/') || file.mime_type.startsWith('audio/')))) {
+      return streamFileWithRange(req, res, filePath, file.mime_type, file.original_name);
     }
 
     res.setHeader('Content-Type', file.mime_type || 'application/octet-stream');

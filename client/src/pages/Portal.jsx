@@ -12,6 +12,7 @@ import MultiTenantSection from '../components/MultiTenantSection.jsx';
 import TestimonialsSection from '../components/TestimonialsSection.jsx';
 import LocaleSelector from '../components/LocaleSelector.jsx';
 import { useI18n } from '../i18n/I18nContext.jsx';
+import SEO from '../components/SEO.jsx';
 
 const HERO_BRANDS_LIST = [
   { id: 'b1', name: 'Pearlfisher.', type: 'text' },
@@ -477,14 +478,21 @@ export default function Portal() {
 
   return (
     <div style={{ background: '#f8f7fc', minHeight: '100vh', color: 'var(--ink)', fontFamily: "'Manrope', system-ui, sans-serif" }}>
+      <SEO
+        title="Find & Sell Premium Properties, Luxury Villas & Apartments"
+        description="Discover luxury villas, modern apartments, commercial properties, and verified development projects on the NATSTONE HOMES multi-tenant real estate portal."
+      />
       {/* ── Public Navbar ────────────────────────────────────────── */}
       <header className="portal-header">
         <div className="portal-header-inner">
           <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexShrink: 0, minWidth: 'max-content' }}>
             <a href="/" style={{ display: 'flex', alignItems: 'center', gap: 11, textDecoration: 'none', whiteSpace: 'nowrap', flexShrink: 0 }}>
               <img
-                src={config?.nav?.logo_url || config?.branding?.logoUrl || "/logo.png"}
+                src={config?.nav?.logo_url || config?.branding?.logoUrl || "/logo.webp"}
                 alt={config?.nav?.brand_text || (config?.company_name || "NATSTONE HOMES")}
+                width="38"
+                height="38"
+                decoding="async"
                 style={{ height: 38, width: 38, objectFit: 'contain', flexShrink: 0 }}
               />
               <span style={{ marginRight: 20,fontWeight: 800, fontSize: 18.5, color: '#1e1b2e', letterSpacing: '-0.02em', whiteSpace: 'nowrap' }}>
@@ -815,8 +823,11 @@ export default function Portal() {
           <div className="portal-mobile-drawer-header">
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0, minWidth: 'max-content' }}>
               <img
-                src={config?.nav?.logo_url || config?.branding?.logoUrl || "/logo.png"}
+                src={config?.nav?.logo_url || config?.branding?.logoUrl || "/logo.webp"}
                 alt={config?.nav?.brand_text || (config?.company_name || "NATSTONE HOMES")}
+                width="32"
+                height="32"
+                decoding="async"
                 style={{ height: 32, width: 32, objectFit: 'contain', flexShrink: 0 }}
               />
               <span style={{ fontWeight: 800, fontSize: 16.5, color: '#1e1b2e', letterSpacing: '-0.02em', whiteSpace: 'nowrap' }}>
@@ -1015,7 +1026,7 @@ export default function Portal() {
         style={{
           backgroundImage: config?.hero?.background_image_url
             ? `url('${config.hero.background_image_url}')`
-            : "url('/hero-building-bg.png'), url('/her section background building image.png')",
+            : "url('/hero-building-bg.webp'), url('/hero-building-bg.png')",
           backgroundPosition: 'center bottom',
           backgroundSize: 'cover',
           backgroundRepeat: 'no-repeat',
@@ -1331,11 +1342,16 @@ export default function Portal() {
               >
                 <div className="card-img-wrap" style={{ height: 220, position: 'relative', overflow: 'hidden', backgroundColor: '#eeeafc' }}>
                   <img
-                    src={assetUrl(p.cover) || ''}
+                    src={assetUrl(p.cover_thumbnail || p.cover) || '/hero-building-bg.webp'}
                     alt={p.title}
                     className="card-img"
+                    width="380"
+                    height="220"
+                    loading="lazy"
+                    decoding="async"
+                    style={{ width: '100%', height: '100%', objectFit: 'cover', aspectRatio: '380/220' }}
                     onError={(e) => {
-                      e.target.style.display = 'none';
+                      e.target.src = '/hero-building-bg.webp';
                     }}
                   />
                   <div style={{ position: 'absolute', top: 14, left: 14, display: 'flex', gap: 8, zIndex: 2 }}>
@@ -1575,11 +1591,16 @@ export default function Portal() {
                   }}
                 >
                   <img
-                    src={assetUrl(p.cover) || ''}
+                    src={assetUrl(p.cover_thumbnail || p.cover) || '/hero-building-bg.webp'}
                     alt={p.title}
                     className="card-img"
+                    width="380"
+                    height="200"
+                    loading="lazy"
+                    decoding="async"
+                    style={{ width: '100%', height: '100%', objectFit: 'cover', aspectRatio: '380/200' }}
                     onError={(e) => {
-                      e.target.style.display = 'none';
+                      e.target.src = '/hero-building-bg.webp';
                     }}
                   />
                   <div
@@ -2668,15 +2689,23 @@ export default function Portal() {
                   <img
                     src={assetUrl(selectedProp.photos[activePhotoIdx]?.url || selectedProp.cover)}
                     alt={selectedProp.title}
-                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                    width="600"
+                    height="320"
+                    loading="eager"
+                    decoding="async"
+                    style={{ width: '100%', height: '100%', objectFit: 'cover', aspectRatio: '600/320' }}
                   />
                 </div>
                 <div style={{ display: 'flex', gap: 8, overflowX: 'auto', paddingBottom: 4 }}>
                   {selectedProp.photos.map((ph, idx) => (
                     <img
                       key={ph.id}
-                      src={assetUrl(ph.url)}
+                      src={assetUrl(ph.thumbnail_url || ph.variants?.thumbnail?.url || ph.url)}
                       alt=""
+                      width="70"
+                      height="50"
+                      loading="lazy"
+                      decoding="async"
                       onClick={() => setActivePhotoIdx(idx)}
                       style={{
                         width: 70,
@@ -2692,7 +2721,15 @@ export default function Portal() {
               </div>
             ) : selectedProp.cover ? (
               <div style={{ borderRadius: 14, overflow: 'hidden', height: 280, background: '#eeeafc', marginBottom: 20 }}>
-                <img src={assetUrl(selectedProp.cover)} alt={selectedProp.title} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                <img
+                  src={assetUrl(selectedProp.cover)}
+                  alt={selectedProp.title}
+                  width="600"
+                  height="280"
+                  loading="eager"
+                  decoding="async"
+                  style={{ width: '100%', height: '100%', objectFit: 'cover', aspectRatio: '600/280' }}
+                />
               </div>
             ) : null}
 
@@ -3458,8 +3495,12 @@ export default function Portal() {
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 14 }}>
               <img
-                src={config?.footer?.logo_url || config?.nav?.logo_url || config?.branding?.logoUrl || "/logo.png"}
+                src={config?.footer?.logo_url || config?.nav?.logo_url || config?.branding?.logoUrl || "/logo.webp"}
                 alt={config?.nav?.brand_text || (config?.company_name || "NATSTONE HOMES")}
+                width="40"
+                height="40"
+                loading="lazy"
+                decoding="async"
                 style={{ height: 40, width: 40, objectFit: 'contain' }}
               />
               <div>

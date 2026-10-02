@@ -12,6 +12,8 @@ import {
   forceReactivate
 } from '../services/subscriptionLifecycleService.js';
 import { runLifecycleJobWithLock } from '../services/lifecycleCron.js';
+import { checkAndSendSubscriptionReminders } from '../jobs/subscriptionReminders.js';
+import { reconcilePendingUpgradeRequests, applyPlanChangeToTenant } from '../services/planUpgradeService.js';
 
 const router = Router();
 router.use(authRequired, requireSuperAdmin);
@@ -475,24 +477,33 @@ router.put(
       'max_users', 'max_properties', 'notes', 'account_type'
     ];
     const { clause, values, nextIndex } = buildUpdate(req.body, allowed);
-    if (!clause) return res.status(400).json({ error: 'No update fields provided' });
+    if (!clause && !req.body.plan_id) return res.status(400).json({ error: 'No update fields provided' });
 
-    values.push(req.params.id);
-    const updated = await one(`
-      UPDATE organizations SET ${clause}, updated_at = now()
-      WHERE id = $${nextIndex}
-      RETURNING *
-    `, values);
+    let updated = null;
+    if (clause) {
+      values.push(req.params.id);
+      updated = await one(`
+        UPDATE organizations SET ${clause}, updated_at = now()
+        WHERE id = $${nextIndex}
+        RETURNING *
+      `, values);
+    } else {
+      updated = await one('SELECT * FROM organizations WHERE id = $1', [req.params.id]);
+    }
 
     if (!updated) return res.status(404).json({ error: 'Organization not found' });
 
-    // If plan_id was sent, update subscription
+    // If plan_id was sent, update subscription, sync plan limits and reconcile upgrade requests
     if (req.body.plan_id) {
-      await query(`
-        UPDATE tenant_subscriptions
-        SET plan_id = $1, custom_price = $2, updated_at = now()
-        WHERE tenant_id = $3 AND status IN ('active', 'trial')
-      `, [req.body.plan_id, req.body.custom_price || null, req.params.id]);
+      await applyPlanChangeToTenant({
+        tenantId: req.params.id,
+        planId: req.body.plan_id,
+        reviewerId: req.user.id,
+        customPrice: req.body.custom_price,
+        maxUsers: req.body.max_users,
+        maxProperties: req.body.max_properties,
+        reason: 'Plan updated via platform organization editor'
+      });
     }
 
     await logActivity(
@@ -623,8 +634,175 @@ router.put(
     `, [status, plan_id, billing_cycle, custom_price, current_period_end, req.params.id]);
 
     if (!updated) return res.status(404).json({ error: 'Subscription not found' });
+
+    // If plan_id was updated, sync organization limits and reconcile upgrade requests
+    if (plan_id) {
+      const plan = await one('SELECT * FROM plans WHERE id = $1', [plan_id]);
+      if (plan) {
+        await query(
+          `UPDATE organizations
+           SET max_users = $1, max_properties = $2, updated_at = now()
+           WHERE id = $3`,
+          [plan.max_users, plan.max_properties, updated.tenant_id]
+        );
+
+        await reconcilePendingUpgradeRequests({
+          tenantId: updated.tenant_id,
+          newPlanId: plan.id,
+          reviewerId: req.user.id,
+          reason: 'Plan updated via platform subscription editor'
+        });
+      }
+    }
+
     await logActivity(req.user.id, 'update', 'subscription', updated.id, `Updated subscription #${updated.id}`);
     res.json(updated);
+  })
+);
+
+// ── 4b. UPGRADE REQUESTS MANAGEMENT ───────────────────────────────────────
+// GET /api/platform/upgrade-requests
+router.get(
+  '/upgrade-requests',
+  asyncHandler(async (req, res) => {
+    const { status } = req.query;
+    const conds = [];
+    const vals = [];
+
+    if (status) {
+      vals.push(status);
+      conds.push(`ur.status = $${vals.length}`);
+    }
+
+    const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
+
+    const requests = await many(
+      `SELECT ur.*,
+              o.name AS agency_name,
+              o.slug AS agency_slug,
+              o.account_type AS agency_account_type,
+              cp.name AS current_plan_name,
+              cp.code AS current_plan_code,
+              rp.name AS requested_plan_name,
+              rp.code AS requested_plan_code,
+              rp.price_monthly AS requested_plan_price,
+              rp.max_users AS requested_plan_max_users,
+              rp.max_properties AS requested_plan_max_properties,
+              u.name AS requested_by_name,
+              u.email AS requested_by_email,
+              reviewer.name AS reviewed_by_name
+       FROM plan_upgrade_requests ur
+       JOIN organizations o ON o.id = ur.tenant_id
+       LEFT JOIN plans cp ON cp.id = ur.current_plan_id
+       JOIN plans rp ON rp.id = ur.requested_plan_id
+       LEFT JOIN users u ON u.id = ur.requested_by
+       LEFT JOIN users reviewer ON reviewer.id = ur.reviewed_by
+       ${where}
+       ORDER BY ur.created_at DESC`,
+      vals
+    );
+
+    res.json({ requests });
+  })
+);
+
+// POST /api/platform/upgrade-requests/:id/review
+router.post(
+  '/upgrade-requests/:id/review',
+  asyncHandler(async (req, res) => {
+    const { id } = req.params;
+    const { action, admin_notes } = req.body;
+
+    if (!['approved', 'rejected'].includes(action)) {
+      return res.status(400).json({ error: 'Action must be either "approved" or "rejected"' });
+    }
+
+    const upgradeReq = await one(
+      `SELECT ur.*,
+              o.name AS agency_name,
+              rp.name AS requested_plan_name,
+              rp.max_users AS requested_plan_max_users,
+              rp.max_properties AS requested_plan_max_properties,
+              u.id AS user_id,
+              u.name AS user_name,
+              u.email AS user_email
+       FROM plan_upgrade_requests ur
+       JOIN organizations o ON o.id = ur.tenant_id
+       JOIN plans rp ON rp.id = ur.requested_plan_id
+       JOIN users u ON u.id = ur.requested_by
+       WHERE ur.id = $1`,
+      [id]
+    );
+
+    if (!upgradeReq) {
+      return res.status(404).json({ error: 'Upgrade request not found' });
+    }
+
+    if (upgradeReq.status !== 'pending') {
+      return res.status(400).json({
+        error: `This upgrade request has already been ${upgradeReq.status}.`
+      });
+    }
+
+    if (action === 'approved') {
+      // 1. Upgrade subscription and sync organization limits
+      await query(`
+        UPDATE tenant_subscriptions
+        SET plan_id = $1, status = 'active', updated_at = now()
+        WHERE tenant_id = $2
+      `, [upgradeReq.requested_plan_id, upgradeReq.tenant_id]);
+
+      await query(`
+        UPDATE organizations
+        SET max_users = $1, max_properties = $2, account_type = 'agency', updated_at = now()
+        WHERE id = $3
+      `, [upgradeReq.requested_plan_max_users, upgradeReq.requested_plan_max_properties, upgradeReq.tenant_id]);
+    }
+
+    // 2. Update request record
+    const updated = await one(
+      `UPDATE plan_upgrade_requests
+       SET status = $1,
+           admin_notes = $2,
+           reviewed_by = $3,
+           reviewed_at = now(),
+           updated_at = now()
+       WHERE id = $4
+       RETURNING *`,
+      [action, admin_notes || null, req.user.id, id]
+    );
+
+    await logActivity(
+      req.user.id,
+      action,
+      'plan_upgrade_request',
+      upgradeReq.id,
+      `Superadmin ${action} plan upgrade request for "${upgradeReq.agency_name}" to ${upgradeReq.requested_plan_name}`,
+      null,
+      upgradeReq.tenant_id
+    );
+
+    // 3. Notify agency admin in-app and by email
+    let notifyResult = null;
+    try {
+      notifyResult = await notificationService.notifyAgencyAdminUpgradeDecision({
+        request: updated,
+        agency: { id: upgradeReq.tenant_id, name: upgradeReq.agency_name },
+        user: { id: upgradeReq.user_id, name: upgradeReq.user_name, email: upgradeReq.user_email },
+        requestedPlan: { name: upgradeReq.requested_plan_name },
+        decision: action,
+        adminNotes: admin_notes
+      });
+    } catch (err) {
+      console.error('[UpgradeReview] Failed to dispatch decision notification to agency admin:', err.message);
+    }
+
+    res.json({
+      ok: true,
+      message: `Upgrade request has been ${action}.`,
+      request: updated,
+      notificationSent: Boolean(notifyResult)
+    });
   })
 );
 
@@ -782,8 +960,13 @@ router.post(
         type: 'agency.approved',
         title: '🎉 Workspace Approved & Activated!',
         body: `Your agency workspace "${updated.name}" has been approved! All features are now unlocked.`,
-        link: '/overview',
-        tenantId: updated.id
+        link: '/dashboard',
+        tenantId: updated.id,
+        metadata: {
+          agency_id: updated.id,
+          agency_name: updated.name,
+          status: 'active'
+        }
       }).catch((err) => console.error('Agency approval in-app dispatch failed:', err.message));
     }
 
@@ -914,6 +1097,16 @@ router.post(
   '/subscriptions/run-lifecycle-job',
   asyncHandler(async (req, res) => {
     const summary = await runLifecycleJobWithLock('manual_api');
+    res.json({ ok: true, summary });
+  })
+);
+
+// POST /api/platform/subscriptions/run-reminders-job — trigger subscription renewal & due-date reminder checks
+router.post(
+  '/subscriptions/run-reminders-job',
+  asyncHandler(async (req, res) => {
+    const { force = false } = req.body || {};
+    const summary = await checkAndSendSubscriptionReminders({ force: Boolean(force) });
     res.json({ ok: true, summary });
   })
 );

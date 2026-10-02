@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { one, many, query, withTransaction } from '../db.js';
 import { authRequired, requireRole } from '../middleware/auth.js';
+import { requirePropertyQuota, getTenantPlanAndQuotas } from '../middleware/planLimits.js';
 import { asyncHandler, logActivity, buildUpdate } from '../util/helpers.js';
 
 const router = Router();
@@ -690,6 +691,7 @@ router.delete(
 // ----------------------------------------------------------------------------
 router.post(
   '/:id/units',
+  requirePropertyQuota,
   asyncHandler(async (req, res) => {
     const { id } = req.params;
     const {
@@ -776,10 +778,25 @@ router.post(
     const proj = await one('SELECT * FROM development_projects WHERE id = $1', [id]);
     if (!proj) return res.status(404).json({ error: 'Project not found' });
 
-    let count = 0;
     const fStart = parseInt(from_floor, 10);
     const fEnd = parseInt(to_floor, 10);
     const uPerFloor = parseInt(units_per_floor, 10);
+    const requestedUnits = Math.max(0, (fEnd - fStart + 1) * uPerFloor);
+
+    // Enforce listing quota for batch creation
+    const quota = await getTenantPlanAndQuotas(proj.tenant_id);
+    if (quota && !quota.isUnlimited && quota.properties.current + requestedUnits > quota.properties.limit) {
+      return res.status(403).json({
+        error: `Batch unit generation would exceed listing quota (${quota.properties.current} current + ${requestedUnits} requested > ${quota.properties.limit} limit). Upgrade your plan to add these units.`,
+        code: 'PLAN_LIMIT_EXCEEDED',
+        resource: 'properties',
+        current: quota.properties.current,
+        requested: requestedUnits,
+        limit: quota.properties.limit
+      });
+    }
+
+    let count = 0;
 
     for (let fl = fStart; fl <= fEnd; fl++) {
       for (let u = 1; u <= uPerFloor; u++) {

@@ -1,7 +1,8 @@
 import { useEffect, useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Icon from '../components/Icon.jsx';
-import { Badge, Button, Modal, PageLoading, EmptyState, SEO } from '../components/ui.jsx';
+import { Badge, Button, Modal, PageLoading, EmptyState } from '../components/ui.jsx';
+import SEO from '../components/SEO.jsx';
 import { publicApi, assetUrl } from '../api.js';
 import { useToast } from '../components/Toast.jsx';
 import { useAuth } from '../auth.jsx';
@@ -117,7 +118,7 @@ export default function AgencyDirectory() {
         <div className="portal-header-inner">
           <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
             <a href="/" style={{ display: 'flex', alignItems: 'center', gap: 10, textDecoration: 'none' }}>
-              <img src="/logo.png" alt="NATSTONE HOMES" style={{ height: 38, width: 38, objectFit: 'contain' }} />
+              <img src="/logo.webp" alt="NATSTONE HOMES" width="38" height="38" decoding="async" style={{ height: 38, width: 38, objectFit: 'contain' }} />
               <span style={{ fontWeight: 800, fontSize: 18.5, color: '#1e1b2e', letterSpacing: '-0.02em', whiteSpace: 'nowrap' }}>
                 NATSTONE HOMES
               </span>
@@ -212,8 +213,11 @@ export default function AgencyDirectory() {
           <div className="portal-mobile-drawer-header">
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0, minWidth: 'max-content' }}>
               <img
-                src="/logo.png"
+                src="/logo.webp"
                 alt="NATSTONE HOMES"
+                width="32"
+                height="32"
+                decoding="async"
                 style={{ height: 32, width: 32, objectFit: 'contain', flexShrink: 0 }}
               />
               <span style={{ fontWeight: 800, fontSize: 16.5, color: '#1e1b2e', letterSpacing: '-0.02em', whiteSpace: 'nowrap' }}>
@@ -527,6 +531,10 @@ export default function AgencyDirectory() {
                           <img
                             src={assetUrl(agency.logo_url)}
                             alt={agency.name}
+                            width="52"
+                            height="52"
+                            loading="lazy"
+                            decoding="async"
                             style={{
                               width: 52,
                               height: 52,

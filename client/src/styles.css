@@ -1156,93 +1156,8 @@ textarea {
 }
 
 /* ============================================================================
-   PRINT STYLES — Targeted section printing without app chrome
+   SCREEN / PRINT VISIBILITY TOGGLE
    ========================================================================== */
-@media print {
-  /* Hide application chrome and interactive UI elements */
-  .sidebar,
-  .topbar,
-  .icon-btn,
-  .btn,
-  button,
-  .filters,
-  .lightbox,
-  .tabs,
-  .nav-tabs,
-  .dropdown,
-  .user-chip,
-  .searchbar,
-  .right-panel,
-  .actions,
-  .sidebar-bottom,
-  .sidebar-toggle-btn,
-  .no-print,
-  .modal-backdrop,
-  a[href^="tel:"],
-  a[href^="https://wa.me"],
-  .toast-wrap,
-  .gallery {
-    display: none !important;
-  }
-
-  body, html, #root, .app, .main {
-    background: #ffffff !important;
-    color: #111827 !important;
-    padding: 0 !important;
-    margin: 0 !important;
-    width: 100% !important;
-    height: auto !important;
-    min-height: auto !important;
-    display: block !important;
-    overflow: visible !important;
-    box-shadow: none !important;
-    font-size: 11pt !important;
-  }
-
-  .card {
-    border: 1px solid #e5e7eb !important;
-    box-shadow: none !important;
-    margin-bottom: 16px !important;
-    padding: 16px !important;
-    page-break-inside: avoid !important;
-    background: #ffffff !important;
-  }
-
-  .stat-grid {
-    display: grid !important;
-    grid-template-columns: repeat(4, 1fr) !important;
-    gap: 12px !important;
-    margin-bottom: 16px !important;
-  }
-
-  .stat-card {
-    border: 1px solid #e5e7eb !important;
-    box-shadow: none !important;
-    background: #ffffff !important;
-    page-break-inside: avoid !important;
-  }
-
-  .tbl {
-    width: 100% !important;
-    border-collapse: collapse !important;
-  }
-
-  .tbl th, .tbl td {
-    border-bottom: 1px solid #e5e7eb !important;
-    padding: 8px 10px !important;
-    color: #111827 !important;
-  }
-
-  .tbl th {
-    background: #f9fafb !important;
-    font-weight: 700 !important;
-  }
-
-  .print-only {
-    display: block !important;
-  }
-}
-
 @media screen {
   .print-only {
     display: none !important;
@@ -2583,68 +2498,266 @@ html, body {
 }
 
 /* ============================================================================
-   PRINT ISOLATION ENGINE (Phase 6)
-   Hides chrome, nav, sidebars, and non-targeted content when printing.
-   Only renders the targeted container tagged by body.printing-<id>
+   ADVANCED PRINT ENGINE & DOCUMENT PREVIEW ISOLATION
+   Ensures print preview & PDF generation formats cleanly on standard paper (A4/Letter),
+   eliminating desktop chrome, scrollbars, overlays, and viewport stretching.
    ========================================================================== */
+
+@page {
+  size: A4 portrait;
+  margin: 12mm 15mm;
+}
+
 @media print {
-  /* Default: hide app sidebar, topbar, portal headers, action buttons, modals backdrop */
-  body[class*="printing-"] .sidebar,
-  body[class*="printing-"] .topbar,
-  body[class*="printing-"] .portal-header,
-  body[class*="printing-"] .portal-footer,
-  body[class*="printing-"] .right-panel,
-  body[class*="printing-"] .btn,
-  body[class*="printing-"] .actions,
-  body[class*="printing-"] .no-print,
-  body[class*="printing-"] .dropdown-backdrop,
-  body[class*="printing-"] .modal-backdrop {
+  /* 1. Global Reset & Print Base */
+  html, body {
+    background: #ffffff !important;
+    color: #111827 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    height: auto !important;
+    min-height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    font-size: 10.5pt !important;
+    line-height: 1.5 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  #root {
+    display: block !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    overflow: visible !important;
+  }
+
+  /* 2. Hide all desktop app chrome, navigation & UI controls */
+  .sidebar,
+  .topbar,
+  .portal-header,
+  .portal-footer,
+  .right-panel,
+  .filters,
+  .stat-grid.no-print,
+  .btn,
+  .icon-btn,
+  button,
+  .tabs,
+  .nav-tabs,
+  .dropdown,
+  .dropdown-backdrop,
+  .user-chip,
+  .searchbar,
+  .actions,
+  .sidebar-bottom,
+  .sidebar-toggle-btn,
+  .no-print,
+  .toast-wrap,
+  .lightbox,
+  .gallery,
+  .tbl-actions,
+  .modal-backdrop,
+  a[href^="tel:"],
+  a[href^="https://wa.me"] {
     display: none !important;
   }
 
-  body[class*="printing-"] {
-    background: #ffffff !important;
-    color: #000000 !important;
+  /* 3. Modal Unwrapping during Print (for Doc Generator & Document Preview modals) */
+  .overlay {
+    position: static !important;
+    inset: auto !important;
+    background: transparent !important;
+    backdrop-filter: none !important;
     padding: 0 !important;
     margin: 0 !important;
+    overflow: visible !important;
+    display: block !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    box-shadow: none !important;
   }
 
+  .modal {
+    position: static !important;
+    background: #ffffff !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+    border: none !important;
+    padding: 0 !important;
+    margin: 0 auto !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    animation: none !important;
+    display: block !important;
+  }
+
+  .modal-head,
+  .modal-foot {
+    display: none !important;
+  }
+
+  /* 4. Document Generator Modal Print Optimization */
+  .doc-generator-controls {
+    display: none !important;
+  }
+
+  .doc-generator-layout,
+  .grid:has(#crm-doc-preview) {
+    display: block !important;
+    grid-template-columns: 1fr !important;
+    gap: 0 !important;
+    width: 100% !important;
+  }
+
+  #crm-doc-preview,
+  #printable-doc-generator,
+  .document-sheet {
+    display: block !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    max-height: none !important;
+    overflow: visible !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    margin: 0 auto !important;
+    background: #ffffff !important;
+    color: #111827 !important;
+    font-size: 11pt !important;
+    line-height: 1.6 !important;
+  }
+
+  .doc-signature-block {
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+    margin-top: 25pt !important;
+    padding-top: 15pt !important;
+  }
+
+  /* 5. Document Management Register Print Optimization */
+  .document-register-print-header {
+    display: block !important;
+    margin-bottom: 12pt !important;
+  }
+
+  .document-register-card {
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    background: transparent !important;
+  }
+
+  .preview-doc-sheet {
+    display: block !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    padding: 0 !important;
+    background: transparent !important;
+  }
+
+  .preview-doc-sheet img {
+    max-width: 100% !important;
+    max-height: 700px !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+    box-shadow: none !important;
+    border: 1px solid #e5e7eb !important;
+  }
+
+  /* 6. Targeted Print Isolation (body.printing-active / body[class*="printing-"]) */
+  body.printing-active .app,
   body[class*="printing-"] .app {
     display: block !important;
     width: 100% !important;
   }
 
-  body[class*="printing-"] .main {
-    padding: 0 !important;
-    margin: 0 !important;
-    width: 100% !important;
+  /* When printing from modal, hide the main app content behind the overlay */
+  body.printing-doc-generator .app,
+  body.printing-preview-doc .app,
+  body:has(.overlay #printable-doc-generator) .app,
+  body:has(.overlay #printable-preview-doc) .app {
+    display: none !important;
   }
 
-  /* Hide all printable areas unless explicitly targeted */
+  /* Hide all printable areas unless explicitly active */
   body[class*="printing-"] .printable-area {
     display: none !important;
   }
 
-  /* Specific targeted printable sections */
-  body.printing-finance #printable-finance,
+  /* When targeting specific section, show ONLY that section */
+  body.printing-doc-generator #printable-doc-generator,
+  body.printing-documents-register #printable-documents-register,
+  body.printing-preview-doc #printable-preview-doc,
+  body.printing-compare-matrix #printable-compare-matrix,
+  body.printing-finance-pnl #printable-finance-pnl,
+  body.printing-property-brief #printable-property-brief,
   body.printing-compare #printable-compare,
+  body.printing-finance #printable-finance,
   body.printing-property #printable-property,
   body.printing-document #printable-document {
     display: block !important;
     width: 100% !important;
+    max-width: 100% !important;
     box-shadow: none !important;
     border: none !important;
     margin: 0 !important;
-    padding: 16px !important;
+    padding: 0 !important;
+    overflow: visible !important;
+  }
+
+  /* In Documents Register print, hide non-printable siblings in .main */
+  body.printing-documents-register .main > *:not(.printable-documents-register):not(.printable-area) {
+    display: none !important;
+  }
+
+  /* 7. Tables, Cards & Typography in Print */
+  .card {
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: transparent !important;
+    overflow: visible !important;
   }
 
   .tbl {
-    border-collapse: collapse !important;
     width: 100% !important;
+    border-collapse: collapse !important;
+    font-size: 9.5pt !important;
   }
+
   .tbl th, .tbl td {
-    border: 1px solid #ddd !important;
-    padding: 8px 10px !important;
+    border-bottom: 1px solid #e5e7eb !important;
+    padding: 6pt 8pt !important;
+    color: #111827 !important;
+    text-align: left !important;
+  }
+
+  .tbl th {
+    background: #f9fafb !important;
+    font-weight: 700 !important;
+    border-top: 1px solid #d1d5db !important;
+    border-bottom: 2px solid #9ca3af !important;
+  }
+
+  .tbl tr {
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+
+  .tbl .right {
+    text-align: right !important;
+  }
+
+  /* Helpers */
+  .print-only {
+    display: block !important;
   }
 }
 

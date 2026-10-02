@@ -16,6 +16,12 @@ export async function runMigration() {
       updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
     );
 
+    ALTER TABLE partners ADD COLUMN IF NOT EXISTS logo_url TEXT;
+    ALTER TABLE partners ADD COLUMN IF NOT EXISTS website_url TEXT;
+    ALTER TABLE partners ADD COLUMN IF NOT EXISTS category TEXT DEFAULT 'agency';
+    ALTER TABLE partners ADD COLUMN IF NOT EXISTS display_order INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE partners ADD COLUMN IF NOT EXISTS visible BOOLEAN NOT NULL DEFAULT true;
+
     CREATE TABLE IF NOT EXISTS reviews (
       id            SERIAL PRIMARY KEY,
       reviewer_name TEXT NOT NULL,
@@ -37,6 +43,17 @@ export async function runMigration() {
       created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
       updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
     );
+
+    ALTER TABLE reviews ADD COLUMN IF NOT EXISTS reviewer_email TEXT;
+    ALTER TABLE reviews ADD COLUMN IF NOT EXISTS reviewer_phone TEXT;
+    ALTER TABLE reviews ADD COLUMN IF NOT EXISTS reviewer_type TEXT NOT NULL DEFAULT 'buyer';
+    ALTER TABLE reviews ADD COLUMN IF NOT EXISTS target_type TEXT NOT NULL DEFAULT 'agency';
+    ALTER TABLE reviews ADD COLUMN IF NOT EXISTS target_id INTEGER;
+    ALTER TABLE reviews ADD COLUMN IF NOT EXISTS target_title TEXT;
+    ALTER TABLE reviews ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'pending';
+    ALTER TABLE reviews ADD COLUMN IF NOT EXISTS featured BOOLEAN NOT NULL DEFAULT false;
+    ALTER TABLE reviews ADD COLUMN IF NOT EXISTS avatar_url TEXT;
+    ALTER TABLE reviews ADD COLUMN IF NOT EXISTS verified BOOLEAN NOT NULL DEFAULT false;
 
     CREATE INDEX IF NOT EXISTS idx_reviews_status ON reviews(status);
     CREATE INDEX IF NOT EXISTS idx_reviews_target ON reviews(target_type, target_id);
@@ -165,6 +182,8 @@ export async function runMigration() {
 
   console.log('Migration completed successfully.');
 }
+
+export const runReviewsPartnersMigration = runMigration;
 
 // Run immediately if executed directly
 if (process.argv[1]?.endsWith('migrate-reviews-partners.js')) {

@@ -6,6 +6,7 @@ import { query, one, many } from '../db.js';
 import { asyncHandler, logActivity } from '../util/helpers.js';
 import notificationService from '../services/notificationService.js';
 import { sendToUser } from '../services/sseService.js';
+import { verifyBotProtection } from '../middleware/botProtection.js';
 
 const router = Router();
 
@@ -59,6 +60,7 @@ export async function portalAuthRequired(req, res, next) {
  */
 router.post(
   '/auth/magic-link',
+  verifyBotProtection,
   asyncHandler(async (req, res) => {
     const { email, tenant_id } = req.body;
     if (!email || !email.includes('@')) {

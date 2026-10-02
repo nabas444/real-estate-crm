@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import Layout from '../components/Layout.jsx';
 import Icon from '../components/Icon.jsx';
-import { Card, Modal, Avatar, PageLoading } from '../components/ui.jsx';
+import { Card, Modal, ConfirmModal, Avatar, PageLoading } from '../components/ui.jsx';
 import { api } from '../api.js';
 import { formatDate } from '../format.js';
 import { useAuth } from '../auth.jsx';
+import { useToast } from '../components/Toast.jsx';
 
 const ALL_PERMISSIONS = [
   { group: 'Properties', perms: [
@@ -50,6 +51,7 @@ const ALL_PERMISSIONS = [
 
 export default function TeamRoles() {
   const { user } = useAuth();
+  const toast = useToast();
   const [activeTab, setActiveTab] = useState('members');
   const [members, setMembers] = useState([]);
   const [rolesData, setRolesData] = useState({ systemRoles: [], customRoles: [] });
@@ -59,6 +61,7 @@ export default function TeamRoles() {
   const [error, setError] = useState(null);
 
   // Modals
+  const [confirmModal, setConfirmModal] = useState(null);
   const [showMemberModal, setShowMemberModal] = useState(false);
   const [editingMember, setEditingMember] = useState(null);
   const [showRoleModal, setShowRoleModal] = useState(false);
@@ -248,24 +251,42 @@ export default function TeamRoles() {
     }
   };
 
-  const handleDeactivateMember = async (member) => {
-    if (!confirm(`Are you sure you want to deactivate ${member.name}?`)) return;
-    try {
-      await api.delete(`/tenant/team/${member.id}`);
-      await loadAll();
-    } catch (err) {
-      alert(err.message || 'Failed to deactivate member');
-    }
+  const handleDeactivateMember = (member) => {
+    setConfirmModal({
+      title: 'Deactivate Team Member',
+      message: `Are you sure you want to deactivate ${member.name}? They will lose access to the system immediately.`,
+      confirmText: 'Deactivate',
+      tone: 'danger',
+      onConfirm: async () => {
+        try {
+          await api.delete(`/tenant/team/${member.id}`);
+          toast.success(`Member ${member.name} has been deactivated.`);
+          setConfirmModal(null);
+          await loadAll();
+        } catch (err) {
+          toast.error(err.message || 'Failed to deactivate member');
+        }
+      }
+    });
   };
 
-  const handleDeleteRole = async (role) => {
-    if (!confirm(`Delete custom role "${role.name}"? This cannot be undone.`)) return;
-    try {
-      await api.delete(`/tenant/roles/${role.id}`);
-      await loadAll();
-    } catch (err) {
-      alert(err.message || 'Failed to delete role');
-    }
+  const handleDeleteRole = (role) => {
+    setConfirmModal({
+      title: 'Delete Custom Role',
+      message: `Are you sure you want to delete custom role "${role.name}"? This action cannot be undone.`,
+      confirmText: 'Delete Role',
+      tone: 'danger',
+      onConfirm: async () => {
+        try {
+          await api.delete(`/tenant/roles/${role.id}`);
+          toast.success(`Custom role "${role.name}" deleted.`);
+          setConfirmModal(null);
+          await loadAll();
+        } catch (err) {
+          toast.error(err.message || 'Failed to delete role');
+        }
+      }
+    });
   };
 
   const togglePermission = (code) => {
@@ -978,6 +999,20 @@ export default function TeamRoles() {
             </div>
           </form>
         </Modal>
+      )}
+
+      {/* Confirmation Modal */}
+      {confirmModal && (
+        <ConfirmModal
+          isOpen={Boolean(confirmModal)}
+          title={confirmModal.title}
+          message={confirmModal.message}
+          confirmText={confirmModal.confirmText}
+          tone={confirmModal.tone}
+          loading={submitting}
+          onConfirm={confirmModal.onConfirm}
+          onCancel={() => setConfirmModal(null)}
+        />
       )}
     </Layout>
   );

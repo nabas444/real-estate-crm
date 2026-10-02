@@ -4,7 +4,8 @@ import { one, many, query } from '../db.js';
 import { authRequired, requireTenant, requireRole, requirePermission, requireAgencyAccount, ROLE_DEFAULT_PERMISSIONS } from '../middleware/auth.js';
 import { asyncHandler, logActivity, buildUpdate } from '../util/helpers.js';
 import notificationService from '../services/notificationService.js';
-import { getTenantQuotas, requireUserQuota } from '../middleware/planLimits.js';
+import { getTenantQuotas, requireUserQuota, requireFeature, getTenantPlanAndQuotas } from '../middleware/planLimits.js';
+import { reconcilePendingUpgradeRequests } from '../services/planUpgradeService.js';
 
 const router = Router();
 router.use(authRequired, requireTenant);
@@ -123,6 +124,7 @@ router.get(
 router.post(
   '/team',
   requirePermission('team:write'),
+  requireUserQuota,
   asyncHandler(async (req, res) => {
     const {
       name, email, password, phone, role = 'agent', title,
@@ -211,6 +213,20 @@ router.put(
 
     const targetUser = await one('SELECT * FROM users WHERE id = $1 AND tenant_id = $2', [req.params.id, req.tenantId]);
     if (!targetUser) return res.status(404).json({ error: 'Team member not found' });
+
+    // Quota check if reactivating inactive user
+    if (req.body.active === true && targetUser.active === false) {
+      const quota = await getTenantPlanAndQuotas(req.tenantId);
+      if (quota && quota.users.isLimitReached) {
+        return res.status(403).json({
+          error: `User seat limit reached (${quota.users.limit} seats). Upgrade your subscription plan to reactivate this member.`,
+          code: 'PLAN_LIMIT_EXCEEDED',
+          resource: 'users',
+          current: quota.users.current,
+          limit: quota.users.limit
+        });
+      }
+    }
 
     const allowed = ['name', 'phone', 'role', 'title', 'avatar_url', 'commission_rate', 'active', 'team_id', 'custom_role_id', 'permissions'];
     const { clause, values, nextIndex } = buildUpdate(req.body, allowed);
@@ -357,6 +373,7 @@ router.get(
 router.post(
   '/roles',
   requireAgencyAccount,
+  requireFeature('team.roles', 'rbac.custom'),
   requirePermission('roles:write'),
   asyncHandler(async (req, res) => {
     const { name, code, description, permissions = [] } = req.body;
@@ -381,6 +398,7 @@ router.post(
 // PUT /api/tenant/roles/:id
 router.put(
   '/roles/:id',
+  requireFeature('team.roles', 'rbac.custom'),
   requirePermission('roles:write'),
   asyncHandler(async (req, res) => {
     const { name, description, permissions } = req.body;
@@ -404,6 +422,7 @@ router.put(
 // DELETE /api/tenant/roles/:id
 router.delete(
   '/roles/:id',
+  requireFeature('team.roles', 'rbac.custom'),
   requirePermission('roles:write'),
   asyncHandler(async (req, res) => {
     const assigned = await one('SELECT COUNT(*)::int AS count FROM users WHERE custom_role_id = $1', [req.params.id]);
@@ -505,6 +524,18 @@ router.post(
       `, [req.tenantId, targetPlan.id]);
     }
 
+    // Reconcile any pending upgrade requests for this tenant
+    try {
+      await reconcilePendingUpgradeRequests({
+        tenantId: req.tenantId,
+        newPlanId: targetPlan.id,
+        reviewerId: req.user.id,
+        reason: 'Self-serve account upgrade to agency'
+      });
+    } catch (err) {
+      console.error('[UpgradeToAgency] Reconcile error:', err.message);
+    }
+
     // Update in-memory user object
     req.user.organization_account_type = 'agency';
 
@@ -524,6 +555,175 @@ router.post(
       organization: updatedOrg,
       plan: targetPlan
     });
+  })
+);
+
+// ── 7. PLAN UPGRADE REQUESTS (Agency -> Superadmin) ─────────────────────────
+// POST /api/tenant/upgrade-request
+router.post(
+  '/upgrade-request',
+  asyncHandler(async (req, res) => {
+    if (!req.tenantId) {
+      return res.status(400).json({ error: 'Tenant organization is required' });
+    }
+
+    const { requested_plan_id, notes } = req.body;
+    if (!requested_plan_id) {
+      return res.status(400).json({ error: 'requested_plan_id is required' });
+    }
+
+    const requestedPlan = await one('SELECT * FROM plans WHERE id = $1', [requested_plan_id]);
+    if (!requestedPlan) {
+      return res.status(404).json({ error: 'Requested plan not found' });
+    }
+
+    const org = await one('SELECT * FROM organizations WHERE id = $1', [req.tenantId]);
+    if (!org) {
+      return res.status(404).json({ error: 'Agency organization not found' });
+    }
+
+    // Check for existing pending request to prevent duplicate spamming
+    const existingPending = await one(
+      `SELECT ur.*, p.name AS requested_plan_name
+       FROM plan_upgrade_requests ur
+       JOIN plans p ON p.id = ur.requested_plan_id
+       WHERE ur.tenant_id = $1 AND ur.status = 'pending'`,
+      [req.tenantId]
+    );
+
+    if (existingPending) {
+      return res.status(409).json({
+        error: `An upgrade request to "${existingPending.requested_plan_name}" is already pending superadmin review.`,
+        code: 'UPGRADE_REQUEST_PENDING',
+        request: existingPending
+      });
+    }
+
+    // Get current subscription plan
+    const sub = await one(
+      `SELECT ts.*, p.id AS plan_id, p.name AS plan_name, p.code AS plan_code
+       FROM tenant_subscriptions ts
+       LEFT JOIN plans p ON p.id = ts.plan_id
+       WHERE ts.tenant_id = $1`,
+      [req.tenantId]
+    );
+
+    const currentPlanId = sub?.plan_id || null;
+
+    // Prevent requesting the same plan they are currently on
+    if (currentPlanId === requestedPlan.id) {
+      return res.status(400).json({
+        error: `Your agency is already subscribed to the ${requestedPlan.name}.`,
+        code: 'SAME_PLAN'
+      });
+    }
+
+    // Persist upgrade request in DB
+    const createdRequest = await one(
+      `INSERT INTO plan_upgrade_requests (
+        tenant_id, requested_by, current_plan_id, requested_plan_id, status, notes
+      ) VALUES ($1, $2, $3, $4, 'pending', $5)
+      RETURNING *`,
+      [req.tenantId, req.user.id, currentPlanId, requestedPlan.id, notes || null]
+    );
+
+    await logActivity(
+      req.user.id,
+      'create',
+      'plan_upgrade_request',
+      createdRequest.id,
+      `${req.user.name} submitted plan upgrade request for ${org.name} to "${requestedPlan.name}"`,
+      null,
+      req.tenantId
+    );
+
+    // Notify superadmins (in-app + email)
+    let notificationResults = [];
+    try {
+      notificationResults = await notificationService.notifySuperadminsPlanUpgradeRequest({
+        request: createdRequest,
+        agency: org,
+        user: req.user,
+        requestedPlan,
+        currentPlan: sub ? { id: sub.plan_id, name: sub.plan_name, code: sub.plan_code } : null
+      });
+    } catch (err) {
+      console.error('[UpgradeRequest] Notification dispatch error (non-fatal):', err.message);
+    }
+
+    res.status(201).json({
+      ok: true,
+      message: 'Your plan upgrade request has been sent to the platform superadmin.',
+      request: createdRequest,
+      notificationsDispatched: notificationResults.length
+    });
+  })
+);
+
+// GET /api/tenant/upgrade-request - get latest/pending upgrade request for current agency
+router.get(
+  '/upgrade-request',
+  asyncHandler(async (req, res) => {
+    if (!req.tenantId) {
+      return res.status(400).json({ error: 'Tenant organization is required' });
+    }
+
+    const request = await one(
+      `SELECT ur.*,
+              cp.name AS current_plan_name,
+              rp.name AS requested_plan_name,
+              rp.price_monthly AS requested_plan_price,
+              rp.max_users AS requested_plan_max_users,
+              rp.max_properties AS requested_plan_max_properties,
+              u.name AS requested_by_name,
+              u.email AS requested_by_email,
+              reviewer.name AS reviewed_by_name
+       FROM plan_upgrade_requests ur
+       LEFT JOIN plans cp ON cp.id = ur.current_plan_id
+       LEFT JOIN plans rp ON rp.id = ur.requested_plan_id
+       LEFT JOIN users u ON u.id = ur.requested_by
+       LEFT JOIN users reviewer ON reviewer.id = ur.reviewed_by
+       WHERE ur.tenant_id = $1
+       ORDER BY ur.created_at DESC
+       LIMIT 1`,
+      [req.tenantId]
+    );
+
+    let finalRequest = request;
+    if (request && request.status === 'pending') {
+      const currentSub = await one(
+        `SELECT plan_id FROM tenant_subscriptions WHERE tenant_id = $1 AND status IN ('active', 'trial', 'past_due') ORDER BY created_at DESC LIMIT 1`,
+        [req.tenantId]
+      );
+      if (currentSub && currentSub.plan_id === request.requested_plan_id) {
+        await reconcilePendingUpgradeRequests({
+          tenantId: req.tenantId,
+          newPlanId: currentSub.plan_id,
+          reviewerId: null,
+          reason: 'Auto-reconciled: Current subscription already on requested plan'
+        });
+        finalRequest = await one(
+          `SELECT ur.*,
+                  cp.name AS current_plan_name,
+                  rp.name AS requested_plan_name,
+                  rp.price_monthly AS requested_plan_price,
+                  rp.max_users AS requested_plan_max_users,
+                  rp.max_properties AS requested_plan_max_properties,
+                  u.name AS requested_by_name,
+                  u.email AS requested_by_email,
+                  reviewer.name AS reviewed_by_name
+           FROM plan_upgrade_requests ur
+           LEFT JOIN plans cp ON cp.id = ur.current_plan_id
+           LEFT JOIN plans rp ON rp.id = ur.requested_plan_id
+           LEFT JOIN users u ON u.id = ur.requested_by
+           LEFT JOIN users reviewer ON reviewer.id = ur.reviewed_by
+           WHERE ur.id = $1`,
+          [request.id]
+        );
+      }
+    }
+
+    res.json({ request: finalRequest || null });
   })
 );
 

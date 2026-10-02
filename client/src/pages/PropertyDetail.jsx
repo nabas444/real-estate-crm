@@ -156,7 +156,7 @@ export default function PropertyDetail() {
         <div className="print-only">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '2px solid #6e4cf0', paddingBottom: 12, marginBottom: 16 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <img src="/logo.png" alt="NATSTONE HOMES" style={{ height: 44, objectFit: 'contain' }} />
+            <img src="/logo.webp" alt="NATSTONE HOMES" width="44" height="44" decoding="async" style={{ height: 44, width: 44, objectFit: 'contain' }} />
             <div>
               <div style={{ fontSize: 18, fontWeight: 800, color: '#111827', letterSpacing: '-0.02em' }}>NATSTONE HOMES</div>
               <div style={{ fontSize: 11, color: '#6b7280', fontWeight: 600 }}>Official Property Brief &amp; Specifications</div>
@@ -185,7 +185,7 @@ export default function PropertyDetail() {
 
         {photos[0]?.url && (
           <div style={{ marginBottom: 14, maxHeight: 240, overflow: 'hidden', borderRadius: 8, border: '1px solid #e5e7eb' }}>
-            <img src={assetUrl(photos[0].url)} alt={p.title} style={{ width: '100%', height: 240, objectFit: 'cover' }} />
+            <img src={assetUrl(photos[0].url)} alt={p.title} width="800" height="240" loading="lazy" decoding="async" style={{ width: '100%', height: 240, objectFit: 'cover' }} />
           </div>
         )}
 

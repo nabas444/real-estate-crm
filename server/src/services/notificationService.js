@@ -1,84 +1,10 @@
-import { Resend } from 'resend';
 import config from '../config.js';
 import { query, one, many } from '../db.js';
 import { sendToUser } from './sseService.js';
+import emailUtil, { renderEmailTemplate } from '../util/email.js';
 
-const resend = config.resendApiKey ? new Resend(config.resendApiKey) : null;
-
-/**
- * Base email layout with modern styling, branding, and responsive typography
- */
-function renderEmailTemplate({ title, preheader, bodyHtml, actionUrl, actionText, orgName = 'NATSTONE HOMES' }) {
-  const brandName = orgName || 'NATSTONE HOMES';
-  const actionButton = actionUrl && actionText ? `
-    <table border="0" cellpadding="0" cellspacing="0" class="btn" style="border-collapse: separate; mso-table-lspace: 0pt; mso-table-rspace: 0pt; width: 100%; box-sizing: border-box; min-width: 100% !important;" width="100%">
-      <tbody>
-        <tr>
-          <td align="center" style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 14px; vertical-align: top; padding-bottom: 20px;" valign="top">
-            <table border="0" cellpadding="0" cellspacing="0" style="border-collapse: separate; mso-table-lspace: 0pt; mso-table-rspace: 0pt; width: auto;">
-              <tbody>
-                <tr>
-                  <td style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 14px; vertical-align: top; border-radius: 6px; text-align: center; background-color: #0284c7;" valign="top" align="center" bgcolor="#0284c7">
-                    <a href="${actionUrl}" target="_blank" style="display: inline-block; color: #ffffff; background-color: #0284c7; border: solid 1px #0284c7; border-radius: 6px; box-sizing: border-box; cursor: pointer; text-decoration: none; font-size: 14px; font-weight: 600; margin: 0; padding: 12px 26px; border-color: #0284c7;">${actionText}</a>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </td>
-        </tr>
-      </tbody>
-    </table>` : '';
-
-  return `<!doctype html>
-<html>
-  <head>
-    <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-    <meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
-    <title>${title}</title>
-    <style>
-      body { background-color: #f8fafc; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased; font-size: 15px; line-height: 1.6; margin: 0; padding: 0; -ms-text-size-adjust: 100%; -webkit-text-size-adjust: 100%; }
-      .container { display: block; margin: 0 auto !important; max-width: 580px; padding: 24px 16px; width: 580px; }
-      .content { box-sizing: border-box; display: block; margin: 0 auto; max-width: 580px; padding: 10px; }
-      .main { background: #ffffff; border-radius: 8px; width: 100%; border: 1px solid #e2e8f0; box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.05); }
-      .wrapper { box-sizing: border-box; padding: 32px 28px; }
-      .header { padding: 20px 0 12px; text-align: center; }
-      .brand { font-size: 18px; font-weight: 700; color: #0f172a; letter-spacing: -0.02em; text-decoration: none; }
-      .footer { clear: both; margin-top: 20px; text-align: center; width: 100%; }
-      .footer td, .footer p, .footer span, .footer a { color: #94a3b8; font-size: 12px; text-align: center; }
-      h1, h2 { color: #0f172a; font-weight: 700; line-height: 1.3; margin: 0 0 18px; }
-      h1 { font-size: 22px; }
-      p { margin: 0 0 16px; color: #334155; font-size: 14px; }
-      hr { border: 0; border-bottom: 1px solid #e2e8f0; margin: 24px 0; }
-    </style>
-  </head>
-  <body>
-    <div class="container">
-      <div class="header">
-        <span class="brand">🏠 ${brandName}</span>
-      </div>
-      <table class="main" width="100%" cellpadding="0" cellspacing="0">
-        <tr>
-          <td class="wrapper">
-            <h1>${title}</h1>
-            ${bodyHtml}
-            ${actionButton}
-          </td>
-        </tr>
-      </table>
-      <div class="footer">
-        <table border="0" cellpadding="0" cellspacing="0" width="100%">
-          <tr>
-            <td class="content-block">
-              <span>This email was sent by ${brandName} Real Estate SaaS Platform.</span><br/>
-              <span>You can adjust your notification settings in your profile preferences.</span>
-            </td>
-          </tr>
-        </table>
-      </div>
-    </div>
-  </body>
-</html>`;
-}
+export const sendEmail = (...args) => emailUtil.sendEmail(...args);
+export { renderEmailTemplate };
 
 /**
  * Check whether a specific channel (in_app, email, sms) is enabled for a given user & event
@@ -94,33 +20,6 @@ export async function isChannelEnabled(userId, channel, eventType) {
   } catch (err) {
     console.error('Failed to check notification preference:', err.message);
     return true;
-  }
-}
-
-/**
- * Dispatch low-level email via Resend or log fallback
- */
-export async function sendEmail({ to, subject, html, text }) {
-  if (!to) return { ok: false, error: 'Recipient email is required' };
-
-  if (resend) {
-    try {
-      const data = await resend.emails.send({
-        from: config.emailFrom,
-        to: Array.isArray(to) ? to : [to],
-        subject,
-        html,
-        text: text || subject
-      });
-      return { ok: true, data };
-    } catch (err) {
-      console.error('Resend email dispatch error:', err);
-      return { ok: false, error: err.message };
-    }
-  } else {
-    // Development / fallback mode when RESEND_API_KEY is not configured
-    console.log(`\n📧 [EMAIL MOCK] To: ${to} | Subject: ${subject}`);
-    return { ok: true, mocked: true };
   }
 }
 
@@ -149,7 +48,8 @@ export async function dispatchNotification({
   tenantId = null,
   recipientEmail = null,
   recipientPhone = null,
-  recipientName = null
+  recipientName = null,
+  metadata = {}
 }) {
   let createdNotification = null;
 
@@ -159,9 +59,9 @@ export async function dispatchNotification({
       const shouldWriteInApp = await isChannelEnabled(userId, 'in_app', type);
       if (shouldWriteInApp) {
         createdNotification = await one(
-          `INSERT INTO notifications (user_id, type, title, body, link, tenant_id)
-           VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-          [userId, type, title, body || null, link || null, tenantId]
+          `INSERT INTO notifications (user_id, type, title, body, link, tenant_id, metadata)
+           VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+          [userId, type, title, body || null, link || null, tenantId, JSON.stringify(metadata || {})]
         );
 
         // Real-time instant push via Server-Sent Events
@@ -411,6 +311,170 @@ export async function sendPropertyAlertEmail({ to, searchName, propertyTitle, pr
   });
 }
 
+/**
+ * Notify all active platform superadmins of an incoming agency plan upgrade request
+ */
+export async function notifySuperadminsPlanUpgradeRequest({ request, agency, user, requestedPlan, currentPlan }) {
+  const superadmins = await many(
+    `SELECT id, name, email FROM users WHERE role = 'super_admin' AND active = true`
+  );
+
+  const title = `Plan Upgrade Request: ${agency.name}`;
+  const body = `${agency.name} (${user.name}) requested an upgrade from ${currentPlan?.name || 'Standard'} to ${requestedPlan.name}.`;
+  const link = '/admin/plans';
+  const metadata = {
+    request_id: request.id,
+    tenant_id: agency.id,
+    agency_name: agency.name,
+    current_plan_id: currentPlan?.id || null,
+    current_plan_name: currentPlan?.name || 'Standard',
+    requested_plan_id: requestedPlan.id,
+    requested_plan_name: requestedPlan.name,
+    notes: request.notes || null,
+    requester_name: user.name,
+    requester_email: user.email,
+    status: 'pending'
+  };
+
+  const results = [];
+  for (const sa of superadmins) {
+    let inApp = null;
+    let emailSent = false;
+    let emailError = null;
+
+    try {
+      inApp = await dispatchNotification({
+        userId: sa.id,
+        type: 'subscription',
+        title,
+        body,
+        link,
+        metadata
+      });
+    } catch (err) {
+      console.error(`Failed to create in-app notification for superadmin ${sa.id}:`, err.message);
+    }
+
+    try {
+      const emailHtml = renderEmailTemplate({
+        title: `Plan Upgrade Request: ${agency.name}`,
+        preheader: `${agency.name} requested an upgrade to ${requestedPlan.name}`,
+        bodyHtml: `
+          <p>Hello ${sa.name || 'Super Admin'},</p>
+          <p>An agency administrator has submitted a plan upgrade request:</p>
+          <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 16px; margin: 16px 0;">
+            <p style="margin: 0 0 8px;"><strong>Agency:</strong> ${agency.name} (ID: #${agency.id})</p>
+            <p style="margin: 0 0 8px;"><strong>Requested By:</strong> ${user.name} (${user.email})</p>
+            <p style="margin: 0 0 8px;"><strong>Current Plan:</strong> ${currentPlan?.name || 'Standard'}</p>
+            <p style="margin: 0 0 8px;"><strong>Requested Plan:</strong> <strong style="color: #0284c7;">${requestedPlan.name}</strong></p>
+            ${request.notes ? `<p style="margin: 0;"><strong>Notes:</strong> ${request.notes}</p>` : ''}
+          </div>
+          <p>Please review and approve or reject this request in the Platform Admin panel.</p>
+        `,
+        actionUrl: `${config.clientUrl}/admin/plans`,
+        actionText: 'Review Upgrade Request',
+        orgName: 'NATSTONE HOMES Platform'
+      });
+
+      await emailUtil.sendEmail({
+        to: sa.email,
+        subject: `[Platform Alert] ${title}`,
+        html: emailHtml,
+        text: `Agency "${agency.name}" has requested an upgrade to ${requestedPlan.name}.\nRequested by: ${user.name} (${user.email})\nReview at: ${config.clientUrl}/admin/plans`
+      });
+      emailSent = true;
+    } catch (err) {
+      emailError = err.message;
+      console.error(`Failed to send upgrade request email to superadmin ${sa.email}:`, err.message);
+    }
+
+    results.push({ superadminId: sa.id, inApp, emailSent, emailError });
+  }
+
+  return results;
+}
+
+/**
+ * Notify agency admin when a plan upgrade request is approved or rejected
+ */
+export async function notifyAgencyAdminUpgradeDecision({ request, agency, user, requestedPlan, decision, adminNotes }) {
+  const isApproved = decision === 'approved';
+  const isSuperseded = decision === 'superseded';
+  const title = isApproved
+    ? `🎉 Plan Upgrade Approved: ${requestedPlan.name}`
+    : isSuperseded
+    ? `Plan Upgrade Request Superseded: ${requestedPlan.name}`
+    : `Plan Upgrade Request Update: ${requestedPlan.name}`;
+
+  const body = isApproved
+    ? `Your request to upgrade ${agency.name} to ${requestedPlan.name} has been approved by the platform superadmin. Your account quotas and features are now updated.`
+    : isSuperseded
+    ? `Your workspace was assigned to the ${requestedPlan.name} plan. Previous upgrade request has been superseded.${adminNotes ? ` Note: "${adminNotes}"` : ''}`
+    : `Your request to upgrade to ${requestedPlan.name} was not approved.${adminNotes ? ` Note: "${adminNotes}"` : ''}`;
+
+  const link = '/billing';
+  const metadata = {
+    request_id: request?.id || null,
+    tenant_id: agency.id,
+    agency_name: agency.name,
+    current_plan_name: request?.current_plan_name || null,
+    requested_plan_name: requestedPlan.name,
+    decision,
+    status: decision,
+    admin_notes: adminNotes || null,
+    reviewed_at: new Date().toISOString()
+  };
+
+  let inApp = null;
+  let emailSent = false;
+  let emailError = null;
+
+  try {
+    inApp = await dispatchNotification({
+      userId: user.id,
+      tenantId: agency.id,
+      type: 'subscription',
+      title,
+      body,
+      link,
+      metadata
+    });
+  } catch (err) {
+    console.error(`Failed to dispatch in-app notification to agency admin ${user.id}:`, err.message);
+  }
+
+  try {
+    const emailHtml = renderEmailTemplate({
+      title,
+      bodyHtml: `
+        <p>Hello ${user.name},</p>
+        <p>${body}</p>
+        <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 16px; margin: 16px 0;">
+          <p style="margin: 0 0 6px;"><strong>Target Plan:</strong> ${requestedPlan.name}</p>
+          <p style="margin: 0 0 6px;"><strong>Status:</strong> <span style="text-transform: uppercase; font-weight: bold; color: ${isApproved ? '#16a34a' : isSuperseded ? '#f59e0b' : '#dc2626'};">${decision}</span></p>
+          ${adminNotes ? `<p style="margin: 0;"><strong>Reviewer Note:</strong> ${adminNotes}</p>` : ''}
+        </div>
+      `,
+      actionUrl: `${config.clientUrl}/billing`,
+      actionText: 'View Workspace Billing',
+      orgName: agency.name || 'NATSTONE HOMES'
+    });
+
+    await emailUtil.sendEmail({
+      to: user.email,
+      subject: `[CRM] ${title}`,
+      html: emailHtml,
+      text: `${title}\n\n${body}\n\nView details: ${config.clientUrl}/billing`
+    });
+    emailSent = true;
+  } catch (err) {
+    emailError = err.message;
+    console.error(`Failed to send upgrade decision email to agency admin ${user.email}:`, err.message);
+  }
+
+  return { inApp, emailSent, emailError };
+}
+
 export const notificationService = {
   isChannelEnabled,
   sendEmail,
@@ -421,7 +485,9 @@ export const notificationService = {
   sendAgencyApplicationReceivedEmail,
   sendAgencyApprovedEmail,
   sendMagicLinkEmail,
-  sendPropertyAlertEmail
+  sendPropertyAlertEmail,
+  notifySuperadminsPlanUpgradeRequest,
+  notifyAgencyAdminUpgradeDecision
 };
 
 export default notificationService;

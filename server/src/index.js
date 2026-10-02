@@ -1,8 +1,19 @@
+import * as Sentry from '@sentry/node';
+
+if (process.env.SENTRY_DSN_SERVER) {
+  Sentry.init({
+    dsn: process.env.SENTRY_DSN_SERVER,
+    environment: process.env.NODE_ENV,
+  });
+}
+
 import express from 'express';
+import path from 'path';
 import cors from 'cors';
 import morgan from 'morgan';
 import multer from 'multer';
 import helmet from 'helmet';
+import compression from 'compression';
 import rateLimit from 'express-rate-limit';
 import config from './config.js';
 import { pool, withAdvisoryLock } from './db.js';
@@ -37,6 +48,7 @@ import currencyRoutes from './routes/currency.js';
 import translationRoutes from './routes/translations.js';
 import healthRoutes from './routes/health.js';
 import portalRoutes from './routes/portal.js';
+import paymentRoutes from './routes/payments.js';
 import { requestIdMiddleware, httpLoggerMiddleware, logger } from './util/logger.js';
 import { runDataIntegrityMigration } from './scripts/migrate-data-integrity.js';
 import { runNotificationPreferencesMigration } from './scripts/migrate-notification-preferences.js';
@@ -45,18 +57,34 @@ import { runAuthAndLifecycleMigration } from './scripts/migrate-auth-and-lifecyc
 import { runObservabilityAndActorsMigration } from './scripts/migrate-observability-and-actors.js';
 import { runClientEngagementMigration } from './scripts/migrate-client-engagement.js';
 import { migrateTenantBranding } from './scripts/migrate-tenant-branding.js';
+import { runFileVariantsMigration } from './scripts/migrate-file-variants.js';
+import { runSubscriptionRemindersMigration } from './scripts/migrate-subscription-reminders.js';
 
 
 import { runAccountTypesMigration } from './scripts/migrate-account-types.js';
 import { runI18nCurrencyMigration } from './scripts/migrate-i18n-currency.js';
+import { runReviewsPartnersMigration } from './scripts/migrate-reviews-partners.js';
 import { runIsolationTests } from './scripts/test-multi-tenant-isolation.js';
 import { exchangeRateService } from './services/exchangeRateService.js';
 import { initSubscriptionLifecycleCron } from './services/lifecycleCron.js';
+import { initSubscriptionRemindersCron } from './jobs/subscriptionReminders.js';
+import { migrateTelebirrAndLifecycle } from './scripts/migrate-telebirr-and-lifecycle.js';
+import { runPlanUpgradeRequestsMigration } from './scripts/migrate-plan-upgrade-requests.js';
+import { initTelebirrReconciliationCron } from './jobs/telebirrReconciliation.js';
+import { initSubscriptionRenewalRemindersCron } from './jobs/subscriptionRenewalReminders.js';
 
 const app = express();
 
 // Request ID tracking for end-to-end observability
 app.use(requestIdMiddleware);
+
+// Tag Sentry with requestId if Sentry is configured
+app.use((req, res, next) => {
+  if (process.env.SENTRY_DSN_SERVER && req.id) {
+    Sentry.setTag('requestId', req.id);
+  }
+  next();
+});
 
 // Security headers
 app.use(
@@ -75,24 +103,52 @@ const globalLimiter = rateLimit({
 });
 app.use(globalLimiter);
 
-// Auth login brute-force protection: 15 attempts per 15 minutes per IP
+// Auth login brute-force protection: 15 attempts per 15 minutes per IP (1000 in dev)
+const isProd = process.env.NODE_ENV === 'production';
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 15,
+  max: isProd ? 15 : 1000,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many login attempts from this IP, please try again after 15 minutes.' },
 });
 app.use('/api/auth/login', loginLimiter);
 
-// Public form abuse protection (inquiries, reviews, agency applications): 30 submissions per 15 min per IP
+// Public form abuse protection (inquiries, reviews, agency applications): 30 submissions per 15 min per IP (1000 in dev)
 const publicPostLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 30,
+  max: isProd ? 30 : 1000,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many submissions from this IP, please try again after 15 minutes.' },
 });
+
+// Client portal magic-link request limiter: 5 requests per 15 min per IP
+const magicLinkLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: process.env.RATE_LIMIT_MAGIC_LINK ? parseInt(process.env.RATE_LIMIT_MAGIC_LINK, 10) : 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many requests from this IP, please try again after 15 minutes.' },
+});
+app.use('/api/portal/auth/magic-link', (req, res, next) => {
+  if (req.method === 'POST') {
+    return magicLinkLimiter(req, res, next);
+  }
+  next();
+});
+
+// HTTP response compression (gzip / deflate / brotli) for all API and static responses
+app.use(
+  compression({
+    threshold: 1024,
+    level: 6,
+    filter: (req, res) => {
+      if (req.headers['x-no-compression']) return false;
+      return compression.filter(req, res);
+    },
+  })
+);
 
 app.use(
   cors({
@@ -109,8 +165,24 @@ app.use(
 app.use(express.json({ limit: '5mb' }));
 app.use(httpLoggerMiddleware);
 
-// Serve uploaded files
-app.use('/uploads', express.static(UPLOAD_DIR));
+// Serve uploaded files with optimal caching and immutable headers for hashed/versioned files
+app.use(
+  '/uploads',
+  express.static(UPLOAD_DIR, {
+    maxAge: '7d',
+    etag: true,
+    lastModified: true,
+    setHeaders: (res, filePath) => {
+      const filename = path.basename(filePath);
+      // Hashed/timestamped filenames are immutable
+      if (/-\d{10,}/.test(filename)) {
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      } else {
+        res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
+      }
+    },
+  })
+);
 
 // Public unauthenticated routes for marketing portal (with rate limiting on POST submissions)
 app.use('/api/public', (req, res, next) => {
@@ -134,7 +206,7 @@ app.get('/api/test-saas', authRequired, requireSuperAdmin, async (req, res) => {
   }
 });
 
-// Enforce subscription lifecycle access controls (read-only during grace period, block on suspension)
+// Enforce subscription lifecycle access controls (active & past_due allow access, expired/suspended block)
 app.use([
   '/api/properties',
   '/api/projects',
@@ -146,7 +218,13 @@ app.use([
   '/api/finance',
   '/api/files',
   '/api/maintenance',
-  '/api/owners'
+  '/api/owners',
+  '/api/users',
+  '/api/tenant',
+  '/api/settings',
+  '/api/reports',
+  '/api/reviews',
+  '/api/partners'
 ], authRequired, requireActiveSubscription);
 
 // API routes
@@ -175,9 +253,15 @@ app.use('/api/tenant', tenantRoutes);
 app.use('/api/currency', currencyRoutes);
 app.use('/api/translations', translationRoutes);
 app.use('/api/portal', portalRoutes);
+app.use('/api/payments', paymentRoutes);
 
 // 404 for unknown API routes
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
+
+// Sentry error handler captures unhandled errors and passes them down
+if (process.env.SENTRY_DSN_SERVER) {
+  Sentry.setupExpressErrorHandler(app);
+}
 
 // Central error handler with structured trace logging
 app.use((err, req, res, next) => {
@@ -219,11 +303,25 @@ app.listen(config.port, async () => {
       await migrateTenantBranding();
       await runAccountTypesMigration();
       await runI18nCurrencyMigration();
+      await runReviewsPartnersMigration();
+      await runFileVariantsMigration();
+      await runSubscriptionRemindersMigration();
+      await migrateTelebirrAndLifecycle();
+      await runPlanUpgradeRequestsMigration();
       await exchangeRateService.getRates();
     });
 
     // Automated daily subscription lifecycle cron (runs at 02:00 AM off-peak)
     initSubscriptionLifecycleCron();
+
+    // Automated daily subscription renewal & due-date reminders cron (runs at 06:00 AM)
+    initSubscriptionRemindersCron();
+
+    // Automated Telebirr payment reconciliation cron (runs every 10 min)
+    initTelebirrReconciliationCron();
+
+    // Automated daily renewal notifications with idempotency log (runs at 07:00 AM)
+    initSubscriptionRenewalRemindersCron();
   } catch (err) {
     console.error('Migration execution error on startup:', err);
   }

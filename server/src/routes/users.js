@@ -4,7 +4,7 @@ import { one, many, query } from '../db.js';
 import { authRequired, requireRole } from '../middleware/auth.js';
 import { asyncHandler, logActivity, buildUpdate } from '../util/helpers.js';
 import notificationService from '../services/notificationService.js';
-import { requireUserQuota, getTenantQuotas } from '../middleware/planLimits.js';
+import { requireUserQuota, getTenantQuotas, getTenantPlanAndQuotas } from '../middleware/planLimits.js';
 
 const router = Router();
 router.use(authRequired);
@@ -33,6 +33,11 @@ router.get(
     res.json(rows);
   })
 );
+
+// GET /api/users/me — current authenticated user details
+router.get('/me', (req, res) => {
+  res.json(req.user);
+});
 
 // GET /api/users/:id — profile + performance
 router.get(
@@ -195,6 +200,24 @@ router.put(
     let tenantScope = '';
     if (req.tenantId) {
       tenantScope = `AND tenant_id = ${req.tenantId}`;
+    }
+
+    // Check user seat quota if reactivating inactive user
+    if (req.body.active === true) {
+      const existingUser = await one(`SELECT active, tenant_id FROM users WHERE id = $1 ${tenantScope}`, [id]);
+      if (existingUser && !existingUser.active) {
+        const targetTenant = existingUser.tenant_id || req.tenantId;
+        const quota = await getTenantPlanAndQuotas(targetTenant);
+        if (quota && !quota.isUnlimited && quota.users.isLimitReached) {
+          return res.status(403).json({
+            error: `User seat limit reached (${quota.users.limit} seats). Upgrade your subscription plan to reactivate this user.`,
+            code: 'PLAN_LIMIT_EXCEEDED',
+            resource: 'users',
+            current: quota.users.current,
+            limit: quota.users.limit
+          });
+        }
+      }
     }
 
     // If active is being modified to false, invalidate token_version

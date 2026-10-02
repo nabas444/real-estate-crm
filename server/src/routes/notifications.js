@@ -17,14 +17,15 @@ router.get('/stream', (req, res) => {
 router.post(
   '/test-send',
   asyncHandler(async (req, res) => {
-    const { title, body, type = 'info', link } = req.body;
+    const { title, body, type = 'info', link, metadata } = req.body;
     const notification = await dispatchNotification({
       userId: req.user.id,
       tenantId: req.tenantId,
       type,
       title: title || 'Test Real-Time Alert',
       body: body || 'Real-time alert delivery verified',
-      link
+      link,
+      metadata: metadata || {}
     });
     res.json({ ok: true, notification });
   })

@@ -2,17 +2,20 @@ import { useEffect, useState, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import Layout from '../components/Layout.jsx';
 import Icon from '../components/Icon.jsx';
-import { Card, CardHead, StatCard, Badge, Button, Modal, Avatar, PageLoading } from '../components/ui.jsx';
+import { Card, CardHead, StatCard, Badge, Button, Modal, ConfirmModal, Avatar, PageLoading } from '../components/ui.jsx';
 import { api } from '../api.js';
 import { money, num, dateShort, dateTime, label as fmtLabel } from '../format.js';
+import { useToast } from '../components/Toast.jsx';
 
 export default function ProjectDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const toast = useToast();
 
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [confirmModal, setConfirmModal] = useState(null);
   const [activeTab, setActiveTab] = useState('inventory'); // 'inventory' | 'overview' | 'buildings' | 'construction' | 'finance' | 'reservations' | 'analytics'
 
   // Inventory view mode: 'matrix' (visual floor grid) | 'table' (tabular view)
@@ -180,9 +183,10 @@ export default function ProjectDetail() {
         images: imagesArr
       });
       setShowProgressModal(false);
+      toast.success('Progress updated successfully!');
       await loadProject();
     } catch (err) {
-      alert('Failed to update progress: ' + err.message);
+      toast.error('Failed to update progress: ' + err.message);
     } finally {
       setSubmitting(false);
     }
@@ -194,9 +198,10 @@ export default function ProjectDetail() {
       setSubmitting(true);
       await api.post(`/projects/${id}/units`, unitForm);
       setShowUnitModal(false);
+      toast.success('Unit created successfully!');
       await loadProject();
     } catch (err) {
-      alert('Failed to create unit: ' + err.message);
+      toast.error('Failed to create unit: ' + err.message);
     } finally {
       setSubmitting(false);
     }
@@ -208,9 +213,10 @@ export default function ProjectDetail() {
       setSubmitting(true);
       await api.post(`/projects/${id}/units/batch`, batchForm);
       setShowBatchModal(false);
+      toast.success('Units generated successfully!');
       await loadProject();
     } catch (err) {
-      alert('Failed to batch generate units: ' + err.message);
+      toast.error('Failed to batch generate units: ' + err.message);
     } finally {
       setSubmitting(false);
     }
@@ -222,9 +228,10 @@ export default function ProjectDetail() {
       setSubmitting(true);
       await api.post(`/projects/${id}/phases`, phaseForm);
       setShowPhaseModal(false);
+      toast.success('Phase created successfully!');
       await loadProject();
     } catch (err) {
-      alert('Failed to create phase: ' + err.message);
+      toast.error('Failed to create phase: ' + err.message);
     } finally {
       setSubmitting(false);
     }
@@ -236,9 +243,10 @@ export default function ProjectDetail() {
       setSubmitting(true);
       await api.post(`/projects/${id}/buildings`, buildingForm);
       setShowBuildingModal(false);
+      toast.success('Building created successfully!');
       await loadProject();
     } catch (err) {
-      alert('Failed to create building: ' + err.message);
+      toast.error('Failed to create building: ' + err.message);
     } finally {
       setSubmitting(false);
     }
@@ -250,9 +258,10 @@ export default function ProjectDetail() {
       setSubmitting(true);
       await api.post(`/projects/${id}/payment-plans`, planForm);
       setShowPlanModal(false);
+      toast.success('Payment plan created successfully!');
       await loadProject();
     } catch (err) {
-      alert('Failed to create payment plan: ' + err.message);
+      toast.error('Failed to create payment plan: ' + err.message);
     } finally {
       setSubmitting(false);
     }
@@ -289,25 +298,34 @@ export default function ProjectDetail() {
       setShowReservationModal(false);
       setSelectedUnit(null);
       await loadProject();
-      alert(`Unit ${selectedUnit?.unit_number} successfully reserved!`);
+      toast.success(`Unit ${selectedUnit?.unit_number} successfully reserved!`);
     } catch (err) {
-      alert('Reservation failed: ' + err.message);
+      toast.error('Reservation failed: ' + err.message);
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleReservationStatusChange = async (resId, nextStatus, convert = false) => {
-    if (!window.confirm(`Update reservation status to "${nextStatus}"?`)) return;
-    try {
-      await api.put(`/projects/${id}/reservations/${resId}/status`, {
-        status: nextStatus,
-        convert_to_deal: convert
-      });
-      await loadProject();
-    } catch (err) {
-      alert('Status update failed: ' + err.message);
-    }
+  const handleReservationStatusChange = (resId, nextStatus, convert = false) => {
+    setConfirmModal({
+      title: 'Update Reservation Status',
+      message: `Update reservation status to "${nextStatus}"?${convert ? ' This will automatically convert the reservation into an active CRM Deal.' : ''}`,
+      confirmText: 'Confirm Status Change',
+      tone: nextStatus === 'cancelled' ? 'danger' : 'primary',
+      onConfirm: async () => {
+        try {
+          await api.put(`/projects/${id}/reservations/${resId}/status`, {
+            status: nextStatus,
+            convert_to_deal: convert
+          });
+          toast.success(`Reservation status updated to "${nextStatus}"`);
+          setConfirmModal(null);
+          await loadProject();
+        } catch (err) {
+          toast.error('Status update failed: ' + err.message);
+        }
+      }
+    });
   };
 
   const openReservationForUnit = (unit) => {
@@ -1894,6 +1912,20 @@ export default function ProjectDetail() {
             </div>
           </form>
         </Modal>
+      )}
+
+      {/* Confirmation Modal */}
+      {confirmModal && (
+        <ConfirmModal
+          isOpen={Boolean(confirmModal)}
+          title={confirmModal.title}
+          message={confirmModal.message}
+          confirmText={confirmModal.confirmText}
+          tone={confirmModal.tone}
+          loading={submitting}
+          onConfirm={confirmModal.onConfirm}
+          onCancel={() => setConfirmModal(null)}
+        />
       )}
     </Layout>
   );

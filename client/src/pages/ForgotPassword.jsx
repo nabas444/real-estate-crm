@@ -35,7 +35,7 @@ export default function ForgotPassword() {
       <div className="login-art">
         <div className="la-brand">
           <span className="b" style={{ background: '#fff', padding: 4 }}>
-            <img src="/logo.png" alt="NATSTONE HOMES" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+            <img src="/logo.webp" alt="NATSTONE HOMES" width="38" height="38" decoding="async" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
           </span>
           NATSTONE HOMES
         </div>

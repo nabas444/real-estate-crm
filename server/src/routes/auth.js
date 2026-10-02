@@ -18,6 +18,8 @@ router.post(
     if (_hp) return res.status(400).json({ error: 'Invalid submission' });
     if (!email || !password) return res.status(400).json({ error: 'Email and password are required' });
 
+    const normalizedEmail = (email || '').trim().toLowerCase();
+
     const user = await one(
       `SELECT u.*, 
               o.name as organization_name, o.slug as organization_slug, o.status as organization_status,
@@ -26,8 +28,8 @@ router.post(
        FROM users u
        LEFT JOIN organizations o ON o.id = u.tenant_id
        LEFT JOIN roles r ON r.id = u.custom_role_id
-       WHERE lower(u.email) = lower($1)`,
-      [email]
+       WHERE lower(u.email) = $1`,
+      [normalizedEmail]
     );
 
     if (!user || !user.active) return res.status(401).json({ error: 'Invalid credentials' });

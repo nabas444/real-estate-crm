@@ -34,6 +34,7 @@ export default function ClientPortal() {
   const [reviewRating, setReviewRating] = useState(5);
   const [reviewComment, setReviewComment] = useState('');
   const [submittingReview, setSubmittingReview] = useState(false);
+  const [hp, setHp] = useState('');
 
   // Auto-verify token from URL parameter
   useEffect(() => {
@@ -101,7 +102,7 @@ export default function ClientPortal() {
 
     setLoading(true);
     try {
-      const res = await portalApi.post('/auth/magic-link', { email: emailInput });
+      const res = await portalApi.post('/auth/magic-link', { email: emailInput, _hp: hp });
       setLinkSent(true);
       toast.success(res.message || 'Magic link dispatched to your inbox!');
       // In local dev/test mode, auto-fill for developer convenience
@@ -225,6 +226,17 @@ export default function ClientPortal() {
             </div>
           ) : (
             <form onSubmit={handleMagicLinkSubmit}>
+              {/* Invisible honeypot field for bot suppression */}
+              <input
+                type="text"
+                name="_hp"
+                value={hp}
+                onChange={(e) => setHp(e.target.value)}
+                style={{ display: 'none' }}
+                tabIndex="-1"
+                autoComplete="off"
+              />
+
               <div style={{ marginBottom: 20 }}>
                 <label style={{ display: 'block', marginBottom: 8, fontSize: 13, fontWeight: 600, color: '#334155' }}>
                   Email Address

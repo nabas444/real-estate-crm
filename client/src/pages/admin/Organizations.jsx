@@ -2,11 +2,13 @@ import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import Layout from '../../components/Layout.jsx';
 import Icon from '../../components/Icon.jsx';
-import { Card, CardHead, StatCard, Badge, Button, Modal, Avatar, PageLoading } from '../../components/ui.jsx';
+import { Card, CardHead, StatCard, Badge, Button, Modal, ConfirmModal, Avatar, PageLoading } from '../../components/ui.jsx';
 import { api } from '../../api.js';
 import { money, num } from '../../format.js';
+import { useToast } from '../../components/Toast.jsx';
 
 export default function Organizations() {
+  const toast = useToast();
   const [searchParams] = useSearchParams();
   const [orgs, setOrgs] = useState([]);
   const [plans, setPlans] = useState([]);
@@ -16,6 +18,7 @@ export default function Organizations() {
   const [searchQuery, setSearchQuery] = useState('');
 
   // Modals state
+  const [confirmModal, setConfirmModal] = useState(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [selectedOrg, setSelectedOrg] = useState(null);
   const [showDetailModal, setShowDetailModal] = useState(false);
@@ -94,7 +97,7 @@ export default function Organizations() {
       setSelectedOrg(full);
       setShowDetailModal(true);
     } catch (err) {
-      alert('Failed to load agency details: ' + err.message);
+      toast.error('Failed to load agency details: ' + err.message);
     }
   };
 
@@ -136,7 +139,7 @@ export default function Organizations() {
       await api.post('/platform/organizations', payload);
       setShowCreateModal(false);
       loadData();
-      alert(`Account "${newOrgForm.name}" created successfully with initial Admin user!`);
+      toast.success(`Account "${newOrgForm.name}" created successfully with initial Admin user!`);
     } catch (err) {
       setActionError(err.message || 'Failed to create account');
     } finally {
@@ -159,6 +162,7 @@ export default function Organizations() {
       };
       await api.put(`/platform/organizations/${selectedOrg.id}`, payload);
       setShowEditModal(false);
+      toast.success('Agency details updated successfully!');
       loadData();
     } catch (err) {
       setActionError(err.message || 'Failed to update agency');
@@ -167,33 +171,48 @@ export default function Organizations() {
     }
   };
 
-  const toggleAgencyStatus = async (org) => {
+  const toggleAgencyStatus = (org) => {
     const nextStatus = org.status === 'active' ? 'suspended' : 'active';
-    const confirmMsg = org.status === 'active'
-      ? `Are you sure you want to SUSPEND "${org.name}"? Staff members will lose platform access immediately.`
-      : `Reactivate "${org.name}" and restore platform access?`;
-
-    if (!window.confirm(confirmMsg)) return;
-
-    try {
-      await api.put(`/platform/organizations/${org.id}`, { status: nextStatus });
-      loadData();
-    } catch (err) {
-      alert('Failed to change agency status: ' + err.message);
-    }
+    const isSuspending = org.status === 'active';
+    setConfirmModal({
+      title: isSuspending ? 'Suspend Agency Account' : 'Reactivate Agency Account',
+      message: isSuspending
+        ? `Are you sure you want to SUSPEND "${org.name}"? Staff members will lose platform access immediately.`
+        : `Reactivate "${org.name}" and restore platform access?`,
+      confirmText: isSuspending ? 'Suspend Agency' : 'Reactivate Agency',
+      tone: isSuspending ? 'danger' : 'primary',
+      onConfirm: async () => {
+        try {
+          await api.put(`/platform/organizations/${org.id}`, { status: nextStatus });
+          toast.success(`Agency "${org.name}" has been ${nextStatus === 'active' ? 'reactivated' : 'suspended'}.`);
+          setConfirmModal(null);
+          loadData();
+        } catch (err) {
+          toast.error('Failed to change agency status: ' + err.message);
+        }
+      }
+    });
   };
 
-  const handleApproveAgency = async (org) => {
-    if (!window.confirm(`Approve prospect application for "${org.name}"? This will activate the agency, provision a trial subscription, and enable the administrator login.`)) return;
-    try {
-      setLoading(true);
-      const res = await api.post(`/platform/organizations/${org.id}/approve`);
-      alert(res.message || `Agency "${org.name}" has been approved and activated!`);
-      loadData();
-    } catch (err) {
-      alert('Approval failed: ' + (err.message || 'Unknown error'));
-      setLoading(false);
-    }
+  const handleApproveAgency = (org) => {
+    setConfirmModal({
+      title: 'Approve Agency Application',
+      message: `Approve prospect application for "${org.name}"? This will activate the agency, provision a trial subscription, and enable the administrator login.`,
+      confirmText: 'Approve & Activate',
+      tone: 'primary',
+      onConfirm: async () => {
+        try {
+          setLoading(true);
+          const res = await api.post(`/platform/organizations/${org.id}/approve`);
+          toast.success(res.message || `Agency "${org.name}" has been approved and activated!`);
+          setConfirmModal(null);
+          loadData();
+        } catch (err) {
+          toast.error('Approval failed: ' + (err.message || 'Unknown error'));
+          setLoading(false);
+        }
+      }
+    });
   };
 
   const openFeatureModal = (org) => {
@@ -216,9 +235,9 @@ export default function Organizations() {
       });
       setShowFeatureModal(false);
       loadData();
-      alert(`Featured placement successfully granted for "${featureOrg.name}" (${featureDuration} days)!`);
+      toast.success(`Featured placement granted for "${featureOrg.name}" (${featureDuration} days)!`);
     } catch (err) {
-      alert('Failed to grant featured placement: ' + err.message);
+      toast.error('Failed to grant featured placement: ' + err.message);
     } finally {
       setSaving(false);
     }
@@ -1118,6 +1137,20 @@ export default function Organizations() {
             </div>
           </form>
         </Modal>
+      )}
+
+      {/* Confirmation Modal */}
+      {confirmModal && (
+        <ConfirmModal
+          isOpen={Boolean(confirmModal)}
+          title={confirmModal.title}
+          message={confirmModal.message}
+          confirmText={confirmModal.confirmText}
+          tone={confirmModal.tone}
+          loading={loading}
+          onConfirm={confirmModal.onConfirm}
+          onCancel={() => setConfirmModal(null)}
+        />
       )}
     </Layout>
   );

@@ -34,7 +34,7 @@ export default function Login() {
       <div className="login-art">
         <div className="la-brand">
           <span className="b" style={{ background: '#fff', padding: 4 }}>
-            <img src="/logo.png" alt="NATSTONE HOMES" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+            <img src="/logo.webp" alt="NATSTONE HOMES" width="38" height="38" decoding="async" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
           </span>
           NATSTONE HOMES
         </div>
@@ -96,14 +96,46 @@ export default function Login() {
             {!busy && <Icon name="arrowRight" size={16} />}
           </button>
 
-          <div className="login-hint">
-            <strong>Demo accounts</strong>
-            <br />
-            Admin — admin@crm.test / admin123
-            <br />
-            Agent — elena@crm.test / password123
-            <br />
-            Accountant — priya@crm.test / password123
+          <div className="login-hint" style={{ marginTop: 20 }}>
+            <strong>Demo Accounts (Click to auto-fill):</strong>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 8 }}>
+              <button
+                type="button"
+                className="btn ghost"
+                style={{ textAlign: 'left', padding: '6px 10px', fontSize: 12.5, display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 6, cursor: 'pointer' }}
+                onClick={() => { setEmail('superadmin@natstonehomes.com'); setPassword('admin123'); setError(''); }}
+              >
+                <span>👑 <strong>Super Admin:</strong> superadmin@natstonehomes.com</span>
+                <span style={{ color: '#64748b' }}>admin123</span>
+              </button>
+              <button
+                type="button"
+                className="btn ghost"
+                style={{ textAlign: 'left', padding: '6px 10px', fontSize: 12.5, display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 6, cursor: 'pointer' }}
+                onClick={() => { setEmail('admin@crm.test'); setPassword('admin123'); setError(''); }}
+              >
+                <span>🏢 <strong>Agency Admin:</strong> admin@crm.test</span>
+                <span style={{ color: '#64748b' }}>admin123</span>
+              </button>
+              <button
+                type="button"
+                className="btn ghost"
+                style={{ textAlign: 'left', padding: '6px 10px', fontSize: 12.5, display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 6, cursor: 'pointer' }}
+                onClick={() => { setEmail('elena@crm.test'); setPassword('password123'); setError(''); }}
+              >
+                <span>👤 <strong>Agent:</strong> elena@crm.test</span>
+                <span style={{ color: '#64748b' }}>password123</span>
+              </button>
+              <button
+                type="button"
+                className="btn ghost"
+                style={{ textAlign: 'left', padding: '6px 10px', fontSize: 12.5, display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 6, cursor: 'pointer' }}
+                onClick={() => { setEmail('priya@crm.test'); setPassword('password123'); setError(''); }}
+              >
+                <span>📊 <strong>Accountant:</strong> priya@crm.test</span>
+                <span style={{ color: '#64748b' }}>password123</span>
+              </button>
+            </div>
           </div>
         </form>
       </div>

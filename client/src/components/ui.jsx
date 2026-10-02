@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, isValidElement } from 'react';
 import Icon from './Icon.jsx';
 import { assetUrl } from '../api.js';
 import { initials, label as fmtLabel } from '../format.js';
@@ -51,7 +51,7 @@ export function Avatar({ src, name = '', size = 40, square = false }) {
   const cls = square ? 'avatar avatar-sq' : 'avatar';
   const style = { width: size, height: size, fontSize: size * 0.38 };
   if (src) {
-    return <img className={cls} style={style} src={assetUrl(src)} alt={name} />;
+    return <img className={cls} style={style} width={size} height={size} loading="lazy" decoding="async" src={assetUrl(src)} alt={name} />;
   }
   return (
     <span className={cls} style={style} title={name}>
@@ -176,13 +176,32 @@ export function IconButton({ icon, label, onClick, className = '', size = 18, va
   );
 }
 
-export function EmptyState({ icon = 'folder', title = 'Nothing here yet', sub, action }) {
+export function EmptyState({ icon = 'folder', title = 'Nothing here yet', sub, message, action }) {
+  const description = sub || message;
+  let actionElement = null;
+
+  if (action) {
+    if (isValidElement(action)) {
+      actionElement = action;
+    } else if (typeof action === 'object' && action.label) {
+      actionElement = (
+        <Button
+          variant={action.variant || 'primary'}
+          icon={action.icon || 'plus'}
+          onClick={action.onClick}
+        >
+          {action.label}
+        </Button>
+      );
+    }
+  }
+
   return (
     <div className="empty">
       <Icon name={icon} size={44} />
       <div className="e-title">{title}</div>
-      {sub && <div style={{ marginTop: 6 }}>{sub}</div>}
-      {action && <div style={{ marginTop: 16 }}>{action}</div>}
+      {description && <div style={{ marginTop: 6 }}>{description}</div>}
+      {actionElement && <div style={{ marginTop: 16 }}>{actionElement}</div>}
     </div>
   );
 }
@@ -207,6 +226,52 @@ export function Modal({ title, onClose, children, footer, size = '' }) {
         {footer && <div className="modal-foot">{footer}</div>}
       </div>
     </div>
+  );
+}
+
+export function ConfirmModal({
+  isOpen,
+  title = 'Please Confirm',
+  message,
+  confirmText = 'Confirm',
+  cancelText = 'Cancel',
+  tone = 'primary', // 'primary' | 'danger'
+  loading = false,
+  onConfirm,
+  onCancel,
+  children
+}) {
+  if (!isOpen) return null;
+  return (
+    <Modal
+      title={title}
+      onClose={onCancel}
+      size="sm"
+      footer={
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, width: '100%' }}>
+          <button type="button" className="btn btn-outline" onClick={onCancel} disabled={loading}>
+            {cancelText}
+          </button>
+          <button
+            type="button"
+            className={`btn ${tone === 'danger' ? 'danger' : 'btn-primary primary'}`}
+            onClick={onConfirm}
+            disabled={loading}
+          >
+            {loading ? 'Processing...' : confirmText}
+          </button>
+        </div>
+      }
+    >
+      <div style={{ padding: '8px 0', display: 'flex', flexDirection: 'column', gap: 12 }}>
+        {message && (
+          <p style={{ margin: 0, color: 'var(--muted, #64748b)', fontSize: 14, lineHeight: 1.5 }}>
+            {message}
+          </p>
+        )}
+        {children}
+      </div>
+    </Modal>
   );
 }
 
@@ -238,7 +303,7 @@ export function Button({ children, icon, variant = '', size = '', ...rest }) {
 
 export function Printable({ id, children, className = '', style = {} }) {
   return (
-    <div id={`printable-${id}`} className={`printable-area ${className}`} style={style}>
+    <div id={`printable-${id}`} data-printable-id={id} className={`printable-area printable-${id} ${className}`} style={style}>
       {children}
     </div>
   );
@@ -246,11 +311,16 @@ export function Printable({ id, children, className = '', style = {} }) {
 
 export function printSection(id) {
   const className = `printing-${id}`;
-  document.body.classList.add(className);
+  document.body.classList.add('printing-active', className);
+  
+  const cleanup = () => {
+    document.body.classList.remove('printing-active', className);
+    window.removeEventListener('afterprint', cleanup);
+  };
+  
+  window.addEventListener('afterprint', cleanup);
   window.print();
-  setTimeout(() => {
-    document.body.classList.remove(className);
-  }, 1000);
+  setTimeout(cleanup, 4000);
 }
 
 export function SEO({ title, description }) {

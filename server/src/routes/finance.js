@@ -1,10 +1,12 @@
 import { Router } from 'express';
 import { one, many, query } from '../db.js';
 import { authRequired, requireRole } from '../middleware/auth.js';
+import { requireFeature } from '../middleware/planLimits.js';
 import { asyncHandler, logActivity, buildUpdate } from '../util/helpers.js';
 
 const router = Router();
 router.use(authRequired);
+router.use(requireFeature('finance.all'));
 
 const financeRole = requireRole('admin', 'manager', 'accountant');
 

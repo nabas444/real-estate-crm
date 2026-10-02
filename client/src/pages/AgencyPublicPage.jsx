@@ -1,7 +1,8 @@
 import { useEffect, useState, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import Icon from '../components/Icon.jsx';
-import { Badge, Button, Modal, PageLoading, EmptyState, SEO } from '../components/ui.jsx';
+import { Badge, Button, Modal, PageLoading, EmptyState } from '../components/ui.jsx';
+import SEO from '../components/SEO.jsx';
 import { publicApi, assetUrl } from '../api.js';
 import { useToast } from '../components/Toast.jsx';
 import { money, num } from '../format.js';
@@ -162,6 +163,9 @@ export default function AgencyPublicPage() {
                 <img
                   src={assetUrl(agency.logo_url)}
                   alt={agency.name}
+                  width="42"
+                  height="42"
+                  decoding="async"
                   style={{ height: 42, width: 42, objectFit: 'cover', borderRadius: 10, border: '1px solid #e2e8f0' }}
                 />
               ) : (
@@ -457,9 +461,13 @@ export default function AgencyPublicPage() {
                   {/* Image Cover */}
                   <div style={{ height: 210, position: 'relative', background: '#e2e8f0' }}>
                     <img
-                      src={assetUrl(prop.cover) || '/hero-building-bg.png'}
+                      src={assetUrl(prop.cover_thumbnail || prop.cover) || '/hero-building-bg.webp'}
                       alt={prop.title}
-                      style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                      width="380"
+                      height="210"
+                      loading="lazy"
+                      decoding="async"
+                      style={{ width: '100%', height: '100%', objectFit: 'cover', aspectRatio: '380/210' }}
                     />
                     <div style={{ position: 'absolute', top: 12, left: 12, display: 'flex', gap: 6 }}>
                       <span
@@ -476,8 +484,8 @@ export default function AgencyPublicPage() {
                         {prop.listing_type === 'rent' ? 'For Rent' : 'For Sale'}
                       </span>
                       {prop.featured && (
-                        <span style={{ background: '#f59e0b', color: '#ffffff', fontSize: 11, fontWeight: 800, padding: '4px 8px', borderRadius: 6 }}>
-                          ★ Featured
+                        <span style={{ background: '#f59e0b', color: '#ffffff', fontSize: 11, fontWeight: 800, padding: '4px 9px', borderRadius: 6 }}>
+                          ⭐ Featured
                         </span>
                       )}
                     </div>
@@ -599,9 +607,13 @@ export default function AgencyPublicPage() {
                 >
                   <div style={{ height: 180, position: 'relative' }}>
                     <img
-                      src={assetUrl(proj.cover_image) || '/hero-building-bg.png'}
+                      src={assetUrl(proj.cover_image) || '/hero-building-bg.webp'}
                       alt={proj.name}
-                      style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                      width="360"
+                      height="180"
+                      loading="lazy"
+                      decoding="async"
+                      style={{ width: '100%', height: '100%', objectFit: 'cover', aspectRatio: '360/180' }}
                     />
                     <div style={{ position: 'absolute', bottom: 12, left: 12, background: 'rgba(15,23,42,0.85)', color: '#fff', padding: '4px 10px', borderRadius: 6, fontSize: 12, fontWeight: 700 }}>
                       Starting {money(proj.starting_price)}
@@ -897,9 +909,13 @@ export default function AgencyPublicPage() {
           <div>
             <div style={{ height: 260, borderRadius: 10, overflow: 'hidden', marginBottom: 16 }}>
               <img
-                src={assetUrl(selectedProperty.cover) || '/hero-building-bg.png'}
+                src={assetUrl(selectedProperty.cover) || '/hero-building-bg.webp'}
                 alt={selectedProperty.title}
-                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                width="600"
+                height="260"
+                loading="lazy"
+                decoding="async"
+                style={{ width: '100%', height: '100%', objectFit: 'cover', aspectRatio: '600/260' }}
               />
             </div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>

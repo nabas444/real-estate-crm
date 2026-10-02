@@ -66,6 +66,23 @@ async function runTest() {
   assert.strictEqual(plainClosedResult.sanitized, '<svg></svg>', 'Residual content must only be harmless tag');
   console.log('   ✓ Plain <svg onload="alert(1)"> variants caught and neutralized');
 
+  // 1g. Encoded / obfuscated event-handler payload (HTML entities)
+  const obfuscatedSvg = `<svg xmlns="http://www.w3.org/2000/svg"><circle cx="10" cy="10" r="5" &#111;nload="alert(1)"/></svg>`;
+  const obfuscatedResult = sanitizeSvg(obfuscatedSvg);
+  assert.strictEqual(obfuscatedResult.isClean, true);
+  assert.ok(!obfuscatedResult.sanitized.includes('onload') && !obfuscatedResult.sanitized.includes('&#111;'), 'Obfuscated onload must be stripped');
+  assert.ok(!obfuscatedResult.sanitized.includes('alert'), 'Alert payload must be stripped');
+  assert.ok(obfuscatedResult.sanitized.includes('circle'), 'Valid SVG elements must be preserved');
+  console.log('   ✓ Encoded/obfuscated event-handler payloads neutralized');
+
+  // 1h. Obfuscated javascript URI with entities
+  const obfuscatedJsUriSvg = `<svg xmlns="http://www.w3.org/2000/svg"><a href="&#106;avascript:alert(1)"><text>Click</text></a></svg>`;
+  const obfuscatedJsUriResult = sanitizeSvg(obfuscatedJsUriSvg);
+  assert.strictEqual(obfuscatedJsUriResult.isClean, true);
+  assert.ok(!obfuscatedJsUriResult.sanitized.includes('javascript') && !obfuscatedJsUriResult.sanitized.includes('&#106;'), 'Obfuscated javascript URI stripped');
+  assert.ok(!obfuscatedJsUriResult.sanitized.includes('alert'), 'Alert payload stripped');
+  console.log('   ✓ Obfuscated javascript: URIs neutralized');
+
   // =========================================================================
   // 2. Storage Service & Database Integration Tests
   // =========================================================================

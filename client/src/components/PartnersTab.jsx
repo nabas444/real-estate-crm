@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Card, CardHead, Button, Modal, PageLoading, EmptyState } from './ui.jsx';
+import { Card, CardHead, Button, Modal, ConfirmModal, PageLoading, EmptyState } from './ui.jsx';
 import Icon from './Icon.jsx';
 import { api } from '../api.js';
 import { useToast } from './Toast.jsx';
@@ -9,6 +9,7 @@ export default function PartnersTab() {
   const [partners, setPartners] = useState([]);
   const [loading, setLoading] = useState(true);
   const [editingPartner, setEditingPartner] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState({
     name: '',
@@ -93,11 +94,16 @@ export default function PartnersTab() {
     }
   };
 
-  const deletePartner = async (p) => {
-    if (!window.confirm(`Are you sure you want to delete "${p.name}"?`)) return;
+  const deletePartner = (p) => {
+    setDeleteTarget(p);
+  };
+
+  const confirmDeletePartner = async () => {
+    if (!deleteTarget) return;
     try {
-      await api.delete(`/partners/${p.id}`);
+      await api.delete(`/partners/${deleteTarget.id}`);
       toast.success('Partner deleted');
+      setDeleteTarget(null);
       loadPartners();
     } catch (err) {
       toast.error(err.message || 'Failed to delete partner');
@@ -123,8 +129,12 @@ export default function PartnersTab() {
           <EmptyState
             icon="briefcase"
             title="No partners added yet"
-            message="Add partner agencies, lenders, inspection firms, or architectural collaborators."
-            action={{ label: 'Add First Partner', onClick: openCreateModal }}
+            sub="Add partner agencies, lenders, inspection firms, or architectural collaborators."
+            action={
+              <Button variant="primary" icon="plus" onClick={openCreateModal}>
+                Add First Partner
+              </Button>
+            }
           />
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -281,6 +291,18 @@ export default function PartnersTab() {
             </div>
           </form>
         </Modal>
+      )}
+
+      {deleteTarget && (
+        <ConfirmModal
+          isOpen={Boolean(deleteTarget)}
+          title="Delete Partner"
+          message={`Are you sure you want to permanently delete "${deleteTarget.name}"?`}
+          confirmText="Delete Partner"
+          tone="danger"
+          onConfirm={confirmDeletePartner}
+          onCancel={() => setDeleteTarget(null)}
+        />
       )}
     </div>
   );

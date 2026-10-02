@@ -68,7 +68,11 @@ router.get(
       `SELECT p.*, u.name AS agent_name, u.avatar_url AS agent_avatar,
               c.name AS owner_name, c.phone AS owner_phone, c.email AS owner_email,
               (SELECT url FROM files f WHERE f.entity_type='property' AND f.entity_id=p.id AND f.category='photo'
-               ORDER BY f.sort_order LIMIT 1) AS cover
+               ORDER BY f.sort_order LIMIT 1) AS cover,
+              (SELECT COALESCE(thumbnail_url, variants->'thumbnail'->>'url', url) FROM files f WHERE f.entity_type='property' AND f.entity_id=p.id AND f.category='photo'
+               ORDER BY f.sort_order LIMIT 1) AS cover_thumbnail,
+              (SELECT variants FROM files f WHERE f.entity_type='property' AND f.entity_id=p.id AND f.category='photo'
+               ORDER BY f.sort_order LIMIT 1) AS cover_variants
        FROM properties p
        LEFT JOIN users u ON u.id = p.agent_id
        LEFT JOIN clients c ON c.id = p.owner_id
@@ -99,7 +103,9 @@ router.get(
       `SELECT p.id, p.title, p.price, p.type, p.status, p.listing_type, p.location,
               p.latitude, p.longitude, u.name AS agent_name,
               (SELECT url FROM files f WHERE f.entity_type='property' AND f.entity_id=p.id AND f.category='photo'
-               ORDER BY f.sort_order LIMIT 1) AS cover
+               ORDER BY f.sort_order LIMIT 1) AS cover,
+              (SELECT COALESCE(thumbnail_url, variants->'thumbnail'->>'url', url) FROM files f WHERE f.entity_type='property' AND f.entity_id=p.id AND f.category='photo'
+               ORDER BY f.sort_order LIMIT 1) AS cover_thumbnail
        FROM properties p LEFT JOIN users u ON u.id = p.agent_id
        ${where}`,
       vals

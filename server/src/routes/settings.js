@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { many, one } from '../db.js';
 import { authRequired, requireRole } from '../middleware/auth.js';
+import { getTenantPlanAndQuotas } from '../middleware/planLimits.js';
 import { asyncHandler } from '../util/helpers.js';
 
 const router = Router();
@@ -47,6 +48,19 @@ router.put(
     const { key } = req.params;
     let value = req.body.value !== undefined ? req.body.value : req.body;
     const tid = req.tenantId;
+
+    // Feature gating for custom branding & landing page customization
+    if (['branding', 'landing_page', 'theme'].includes(key) && tid && !req.isSuperAdmin) {
+      const plan = await getTenantPlanAndQuotas(tid);
+      if (!plan || (!plan.isUnlimited && !plan.features.includes('custom.branding'))) {
+        return res.status(403).json({
+          error: 'Custom branding and landing page customization requires the Enterprise plan.',
+          code: 'PLAN_FEATURE_RESTRICTED',
+          required_features: ['custom.branding'],
+          current_plan: plan?.planCode || 'starter'
+        });
+      }
+    }
 
     // Ensure social array format is preserved
     if (key === 'social' && value && !Array.isArray(value) && typeof value === 'object') {

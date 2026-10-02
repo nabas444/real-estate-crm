@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Card, CardHead, Button, Badge, PageLoading, EmptyState } from './ui.jsx';
+import { Card, CardHead, Button, Badge, ConfirmModal, PageLoading, EmptyState } from './ui.jsx';
 import Icon from './Icon.jsx';
 import { api } from '../api.js';
 import { useToast } from './Toast.jsx';
@@ -9,6 +9,7 @@ export default function ReviewModerationTab() {
   const [reviews, setReviews] = useState([]);
   const [stats, setStats] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [deleteReviewId, setDeleteReviewId] = useState(null);
   const [statusFilter, setStatusFilter] = useState('all');
   const [search, setSearch] = useState('');
 
@@ -57,11 +58,16 @@ export default function ReviewModerationTab() {
     }
   };
 
-  const deleteReview = async (id) => {
-    if (!window.confirm('Are you sure you want to permanently delete this review?')) return;
+  const deleteReview = (id) => {
+    setDeleteReviewId(id);
+  };
+
+  const confirmDeleteReview = async () => {
+    if (!deleteReviewId) return;
     try {
-      await api.delete(`/reviews/${id}`);
+      await api.delete(`/reviews/${deleteReviewId}`);
       toast.success('Review deleted');
+      setDeleteReviewId(null);
       loadData();
     } catch (err) {
       toast.error(err.message || 'Failed to delete review');
@@ -181,7 +187,7 @@ export default function ReviewModerationTab() {
           <EmptyState
             icon="star"
             title="No reviews found"
-            message="No review submissions match your current filter criteria."
+            sub="No review submissions match your current filter criteria."
           />
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -343,6 +349,18 @@ export default function ReviewModerationTab() {
           </div>
         )}
       </Card>
+
+      {deleteReviewId && (
+        <ConfirmModal
+          isOpen={Boolean(deleteReviewId)}
+          title="Delete Review"
+          message="Are you sure you want to permanently delete this review? This action cannot be undone."
+          confirmText="Delete Review"
+          tone="danger"
+          onConfirm={confirmDeleteReview}
+          onCancel={() => setDeleteReviewId(null)}
+        />
+      )}
     </div>
   );
 }

@@ -26,4 +26,8 @@ yarn-debug.log*
 Thumbs.db
 .vscode/
 .idea/
-.claude/
+# Secrets and Keys
+keys/
+server/keys/
+*.pem
+*.key

@@ -1,42 +1,47 @@
+import { one } from '../db.js';
+
 /**
  * Subscription Status Enforcement Middleware
  * Protects tenant-scoped endpoints based on organization subscription lifecycle status.
  *
- * Status Rules:
- * - 'active' | 'trial': Full access (reads and writes)
- * - 'past_due' | 'grace_period': Read-only access (GET/HEAD allowed, writes blocked with HTTP 402)
- * - 'suspended' | 'cancelled': Completely blocked (HTTP 403)
+ * Status Rules (Part 3):
+ * - 'active' | 'trial' | 'past_due' | 'grace_period': Full access
+ * - 'expired' | 'suspended' | 'cancelled': Completely blocked (HTTP 403)
  */
-export function requireActiveSubscription(req, res, next) {
+export async function requireActiveSubscription(req, res, next) {
   // Super admins bypass all tenant billing restrictions
   if (req.isSuperAdmin || req.user?.role === 'super_admin') {
     return next();
   }
 
   // Non-tenant users (if any) bypass
-  if (!req.tenantId && !req.user?.tenant_id) {
+  const tenantId = req.tenantId || req.user?.tenant_id;
+  if (!tenantId) {
     return next();
   }
 
-  const orgStatus = req.user?.organization_status || 'active';
+  try {
+    // Single source of truth from DB to prevent stale session status
+    const sub = await one(`
+      SELECT ts.status as sub_status, o.status as org_status
+      FROM organizations o
+      LEFT JOIN tenant_subscriptions ts ON ts.tenant_id = o.id
+      WHERE o.id = $1
+    `, [tenantId]);
 
-  // 1. Suspended or cancelled: block all access
-  if (orgStatus === 'suspended' || orgStatus === 'cancelled') {
-    return res.status(403).json({
-      error: 'Your organization workspace is suspended. Please contact platform administration to restore access.'
-    });
-  }
+    const status = sub?.sub_status || sub?.org_status || req.user?.organization_status || 'active';
 
-  // 2. Past due / grace period: read-only access
-  if (orgStatus === 'past_due' || orgStatus === 'grace_period') {
-    const isReadMethod = ['GET', 'HEAD', 'OPTIONS'].includes(req.method.toUpperCase());
-    if (!isReadMethod) {
-      return res.status(402).json({
-        error: 'Your subscription is past due. Your workspace is currently restricted to read-only mode during the grace period. Please settle your outstanding balance to restore write access.',
-        code: 'SUBSCRIPTION_PAST_DUE_READ_ONLY'
+    // 1. Expired, Suspended, or Cancelled: block all access
+    if (status === 'expired' || status === 'suspended' || status === 'cancelled') {
+      return res.status(403).json({
+        error: `Your workspace subscription is ${status}. Access is restricted until renewed.`,
+        code: status === 'expired' ? 'SUBSCRIPTION_EXPIRED' : 'SUBSCRIPTION_SUSPENDED'
       });
     }
-  }
 
-  next();
+    // 2. 'active', 'past_due', 'grace_period', 'trial': has access per spec
+    next();
+  } catch (err) {
+    next(err);
+  }
 }

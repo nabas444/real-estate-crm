@@ -156,18 +156,27 @@ export default function MultiTenantSection({ config = {}, onContactClick }) {
             position: 'relative',
           }}
         >
-          <img
-            src="/manage-diagram.png"
-            alt="Manage Your Own Real Estate Agency Multi-Tenant Architecture"
-            style={{
-              width: '100%',
-              maxWidth: 560,
-              height: 'auto',
-              display: 'block',
-              objectFit: 'contain',
-              filter: 'drop-shadow(0 14px 34px rgba(0, 102, 255, 0.08))',
-            }}
-          />
+          <picture>
+            <source type="image/avif" srcSet="/manage-diagram.avif" />
+            <source type="image/webp" srcSet="/manage-diagram.webp" />
+            <img
+              src="/manage-diagram.png"
+              alt="Manage Your Own Real Estate Agency Multi-Tenant Architecture"
+              width="560"
+              height="380"
+              loading="lazy"
+              decoding="async"
+              style={{
+                width: '100%',
+                maxWidth: 560,
+                height: 'auto',
+                aspectRatio: '560/380',
+                display: 'block',
+                objectFit: 'contain',
+                filter: 'drop-shadow(0 14px 34px rgba(0, 102, 255, 0.08))',
+              }}
+            />
+          </picture>
         </div>
       </div>
     </section>
