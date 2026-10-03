@@ -402,7 +402,7 @@ CREATE TABLE properties (
   development_status TEXT DEFAULT 'under_construction',
   completion_date    DATE,
   is_project_unit    BOOLEAN DEFAULT false,
-  ref_code           TEXT UNIQUE,
+  ref_code           TEXT,
   title              TEXT        NOT NULL,
   slug               TEXT,
   type               TEXT        NOT NULL DEFAULT 'house',
@@ -446,6 +446,7 @@ CREATE INDEX idx_properties_status  ON properties(status);
 CREATE INDEX idx_properties_type    ON properties(type);
 CREATE INDEX idx_properties_agent   ON properties(agent_id);
 CREATE INDEX idx_properties_owner   ON properties(owner_id);
+CREATE UNIQUE INDEX properties_tenant_ref_code_idx ON properties(tenant_id, ref_code) WHERE ref_code IS NOT NULL;
 CREATE TRIGGER trg_properties_updated BEFORE UPDATE ON properties
   FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 

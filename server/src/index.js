@@ -60,6 +60,7 @@ import { runClientEngagementMigration } from './scripts/migrate-client-engagemen
 import { migrateTenantBranding } from './scripts/migrate-tenant-branding.js';
 import { runFileVariantsMigration } from './scripts/migrate-file-variants.js';
 import { runSubscriptionRemindersMigration } from './scripts/migrate-subscription-reminders.js';
+import { runRefCodeMigration } from './scripts/migrate-ref-code.js';
 
 
 import { runAccountTypesMigration } from './scripts/migrate-account-types.js';
@@ -376,6 +377,7 @@ app.listen(config.port, async () => {
       await runSubscriptionRemindersMigration();
       await migrateTelebirrAndLifecycle();
       await runPlanUpgradeRequestsMigration();
+      await runRefCodeMigration();
       await exchangeRateService.getRates();
     });
 

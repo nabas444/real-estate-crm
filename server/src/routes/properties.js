@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { one, many, query } from '../db.js';
+import { one, many, query, withTransaction } from '../db.js';
 import { authRequired, requireRole, requirePermission } from '../middleware/auth.js';
 import { asyncHandler, logActivity, buildUpdate } from '../util/helpers.js';
 import { requirePropertyQuota } from '../middleware/planLimits.js';
@@ -170,29 +170,59 @@ router.post(
 
     const agentId = b.agent_id || (req.user.role === 'agent' ? req.user.id : null);
     const ownerId = b.owner_id || null;
-    const created = await one(
-      `INSERT INTO properties
-        (title,type,listing_type,price,currency,location,address,neighborhood,bedrooms,bathrooms,floor,
-         size_sqft,year_built,parking,furnished,description,features,status,featured,published,
-         listing_expiry,lead_source,latitude,longitude,agent_id,owner_id,tenant_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)
-       RETURNING id`,
-      [
-        b.title, b.type || 'house', b.listing_type || 'sale', b.price || 0, b.currency || 'ETB', b.location, b.address,
-        b.neighborhood, b.bedrooms || 0, b.bathrooms || 0, b.floor || null, b.size_sqft || null,
-        b.year_built || null, b.parking || 0, b.furnished || false, b.description,
-        Array.isArray(b.features) ? b.features : [], b.status || 'available', b.featured || false,
-        b.published !== undefined ? b.published : true, b.listing_expiry || null, b.lead_source,
-        b.latitude || null, b.longitude || null, agentId, ownerId, tenantId
-      ]
-    );
-    // Auto-generate a reference code if none supplied.
-    if (!b.ref_code) {
-      await query(`UPDATE properties SET ref_code = 'HV-' || (1000 + id) WHERE id = $1`, [created.id]);
-    } else {
-      await query('UPDATE properties SET ref_code = $1 WHERE id = $2', [b.ref_code, created.id]);
+
+    if (b.ref_code && typeof b.ref_code === 'string' && b.ref_code.trim()) {
+      const existing = await one(
+        'SELECT id FROM properties WHERE tenant_id = $1 AND ref_code = $2',
+        [tenantId, b.ref_code.trim()]
+      );
+      if (existing) {
+        return res.status(400).json({
+          error: `Reference code "${b.ref_code.trim()}" is already in use for this organization.`
+        });
+      }
     }
-    const property = await one('SELECT * FROM properties WHERE id = $1', [created.id]);
+
+    let property;
+    try {
+      property = await withTransaction(async (client) => {
+        const { rows } = await client.query(
+          `INSERT INTO properties
+            (title,type,listing_type,price,currency,location,address,neighborhood,bedrooms,bathrooms,floor,
+             size_sqft,year_built,parking,furnished,description,features,status,featured,published,
+             listing_expiry,lead_source,latitude,longitude,agent_id,owner_id,tenant_id,ref_code)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28)
+           RETURNING *`,
+          [
+            b.title, b.type || 'house', b.listing_type || 'sale', b.price || 0, b.currency || 'ETB', b.location, b.address,
+            b.neighborhood, b.bedrooms || 0, b.bathrooms || 0, b.floor || null, b.size_sqft || null,
+            b.year_built || null, b.parking || 0, b.furnished || false, b.description,
+            Array.isArray(b.features) ? b.features : [], b.status || 'available', b.featured || false,
+            b.published !== undefined ? b.published : true, b.listing_expiry || null, b.lead_source,
+            b.latitude || null, b.longitude || null, agentId, ownerId, tenantId,
+            b.ref_code && typeof b.ref_code === 'string' && b.ref_code.trim() ? b.ref_code.trim() : null
+          ]
+        );
+        let inserted = rows[0];
+        if (!inserted.ref_code) {
+          const autoRef = `HV-${1000 + inserted.id}`;
+          const updatedRes = await client.query(
+            'UPDATE properties SET ref_code = $1 WHERE id = $2 RETURNING *',
+            [autoRef, inserted.id]
+          );
+          inserted = updatedRes.rows[0];
+        }
+        return inserted;
+      });
+    } catch (err) {
+      if (err.code === '23505' && (err.constraint === 'properties_tenant_ref_code_idx' || err.constraint === 'properties_ref_code_key')) {
+        return res.status(400).json({
+          error: `Reference code is already in use for this organization.`
+        });
+      }
+      throw err;
+    }
+
     await logActivity(req.user.id, 'create', 'property', property.id, `${req.user.name} added property ${property.title}`, null, tenantId);
 
     // If published, trigger property alert matching for subscribed clients
@@ -219,6 +249,22 @@ router.put(
       }, req.tenantId);
     }
 
+    if (req.body.ref_code !== undefined && req.body.ref_code !== null && String(req.body.ref_code).trim()) {
+      const cleanRefCode = String(req.body.ref_code).trim();
+      const targetTenantId = req.tenantId || (await one('SELECT tenant_id FROM properties WHERE id = $1', [req.params.id]))?.tenant_id;
+      if (targetTenantId) {
+        const existing = await one(
+          'SELECT id FROM properties WHERE tenant_id = $1 AND ref_code = $2 AND id != $3',
+          [targetTenantId, cleanRefCode, req.params.id]
+        );
+        if (existing) {
+          return res.status(400).json({
+            error: `Reference code "${cleanRefCode}" is already in use for this organization.`
+          });
+        }
+      }
+    }
+
     const body = { ...req.body };
     if (body.features && !Array.isArray(body.features)) delete body.features;
     const { clause, values, nextIndex } = buildUpdate(body, UPDATABLE);
@@ -231,10 +277,20 @@ router.put(
       tenantScope = `AND tenant_id = $${nextIndex + 1}`;
     }
 
-    const property = await one(
-      `UPDATE properties SET ${clause} WHERE id = $${nextIndex} ${tenantScope} RETURNING *`,
-      values
-    );
+    let property;
+    try {
+      property = await one(
+        `UPDATE properties SET ${clause} WHERE id = $${nextIndex} ${tenantScope} RETURNING *`,
+        values
+      );
+    } catch (err) {
+      if (err.code === '23505' && (err.constraint === 'properties_tenant_ref_code_idx' || err.constraint === 'properties_ref_code_key')) {
+        return res.status(400).json({
+          error: `Reference code is already in use for this organization.`
+        });
+      }
+      throw err;
+    }
     if (!property) return res.status(404).json({ error: 'Property not found' });
     await logActivity(req.user.id, 'update', 'property', property.id, `${req.user.name} updated ${property.title}`, null, property.tenant_id);
 

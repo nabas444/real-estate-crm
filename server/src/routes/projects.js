@@ -853,7 +853,7 @@ router.post(
             $7, $8, 'apartment', 'sale', $9, $10, $11,
             $12, $13, $14, $15, $16, ARRAY['Modern Finishes', 'Central Air Conditioning', 'Balcony'],
             'available', 'under_construction', true, true, $17
-          ) ON CONFLICT (ref_code) DO NOTHING`,
+          ) ON CONFLICT (tenant_id, ref_code) DO NOTHING`,
           [
             proj.tenant_id,
             id,

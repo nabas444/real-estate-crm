@@ -1609,6 +1609,90 @@ async function runAll() {
     await query('DELETE FROM users WHERE id = $1', [createdUser.id]);
   });
 
+  // --------------------------------------------------------------------------
+  // M1: Property ref_code Scoped Uniqueness & Orphan Row Prevention
+  // --------------------------------------------------------------------------
+  await runTest('CRM-02 (M1)', 'Custom property ref_code allowed in two different agencies, blocked within same agency, no orphan rows', async () => {
+    const testRef = `M1_REF_${Date.now()}`;
+    const orphanTitle = `Orphan Test Attempt ${Date.now()}`;
+
+    // 1. Tenant 1 creates property with testRef -> succeeds
+    const resT1 = await request('/api/properties', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tokens.tenant1Admin.token}` },
+      body: {
+        title: 'Tenant 1 M1 Property',
+        type: 'house',
+        listing_type: 'sale',
+        price: 500000,
+        ref_code: testRef
+      }
+    });
+    assert(resT1.status === 201, `Tenant 1 creation expected 201, got ${resT1.status}: ${JSON.stringify(resT1.data)}`);
+    const t1PropId = resT1.data.id;
+    assert(resT1.data.ref_code === testRef, `Expected ref_code ${testRef}, got ${resT1.data.ref_code}`);
+
+    // 2. Tenant 2 creates property with SAME testRef -> succeeds (tenant isolation)
+    const resT2 = await request('/api/properties', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tokens.tenant2Admin.token}` },
+      body: {
+        title: 'Tenant 2 M1 Property',
+        type: 'apartment',
+        listing_type: 'sale',
+        price: 750000,
+        ref_code: testRef
+      }
+    });
+    assert(resT2.status === 201, `Tenant 2 creation with same ref expected 201, got ${resT2.status}: ${JSON.stringify(resT2.data)}`);
+    const t2PropId = resT2.data.id;
+    assert(resT2.data.ref_code === testRef, `Expected ref_code ${testRef} for Tenant 2, got ${resT2.data.ref_code}`);
+
+    // 3. Tenant 1 attempts to create another property with the SAME testRef -> rejected with 400
+    const resT1Duplicate = await request('/api/properties', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tokens.tenant1Admin.token}` },
+      body: {
+        title: orphanTitle,
+        type: 'house',
+        listing_type: 'sale',
+        price: 600000,
+        ref_code: testRef
+      }
+    });
+    assert(resT1Duplicate.status === 400, `Expected 400 for duplicate ref_code within same tenant, got ${resT1Duplicate.status}`);
+
+    // 4. Verify NO orphan property row was inserted into the database
+    const orphanCheck = await one('SELECT id FROM properties WHERE title = $1', [orphanTitle]);
+    assert(!orphanCheck, 'Orphan property row must NOT exist in database after failed creation');
+
+    // 5. Tenant 1 attempts to update another property to use testRef -> rejected with 400
+    const resT1SecondProp = await request('/api/properties', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tokens.tenant1Admin.token}` },
+      body: {
+        title: 'Tenant 1 Second Property',
+        type: 'house',
+        listing_type: 'sale',
+        price: 400000
+      }
+    });
+    assert(resT1SecondProp.status === 201, 'Second property created for update test');
+    const t1Prop2Id = resT1SecondProp.data.id;
+
+    const resT1UpdateDup = await request(`/api/properties/${t1Prop2Id}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${tokens.tenant1Admin.token}` },
+      body: {
+        ref_code: testRef
+      }
+    });
+    assert(resT1UpdateDup.status === 400, `Expected 400 for duplicate ref_code update, got ${resT1UpdateDup.status}`);
+
+    // Cleanup created test properties
+    await query('DELETE FROM properties WHERE id IN ($1, $2, $3)', [t1PropId, t2PropId, t1Prop2Id]);
+  });
+
   console.log('\n========================================================');
   console.log(`Results: ${passedCount} passed, ${failedCount} failed`);
   console.log('========================================================\n');
@@ -1617,7 +1701,7 @@ async function runAll() {
     await pool.end();
   } catch (_) {}
 
-  process.exitCode = failedCount > 0 ? 1 : 0;
+  process.exit(failedCount > 0 ? 1 : 0);
 }
 
 runAll().catch(async (err) => {
@@ -1625,5 +1709,5 @@ runAll().catch(async (err) => {
   try {
     await pool.end();
   } catch (_) {}
-  process.exitCode = 1;
+  process.exit(1);
 });
