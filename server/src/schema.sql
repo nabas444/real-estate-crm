@@ -3,6 +3,21 @@
 --  Run automatically by `npm run db:setup`.
 --  Self-consistent, single-pass bootstrap for fresh database installations.
 -- ============================================================================
+-- Safety Guard: Prevent accidental data destruction on production / active databases.
+-- If organizations table exists with active tenants, abort unless app.allow_destructive_schema_reset is explicitly 'true'.
+-- ============================================================================
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'organizations'
+  ) THEN
+    IF EXISTS (SELECT 1 FROM organizations WHERE status = 'active') THEN
+      IF current_setting('app.allow_destructive_schema_reset', true) IS DISTINCT FROM 'true' THEN
+        RAISE EXCEPTION 'SAFETY BLOCK: Cannot apply destructive schema.sql (DROP TABLE CASCADE) to a database containing active organizations. Set "SET app.allow_destructive_schema_reset = ''true'';" before executing if this wipe is intentional.';
+      END IF;
+    END IF;
+  END IF;
+END $$;
 
 DROP TABLE IF EXISTS client_messages        CASCADE;
 DROP TABLE IF EXISTS saved_searches         CASCADE;

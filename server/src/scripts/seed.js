@@ -4,7 +4,32 @@
  * Usage:  npm run db:seed
  */
 import bcrypt from 'bcryptjs';
+import config from '../config.js';
 import { pool } from '../db.js';
+
+function checkEnvironmentSafety() {
+  const isProductionEnv = process.env.NODE_ENV === 'production' || Boolean(process.env.RENDER || process.env.VERCEL || process.env.FLY_APP_NAME || process.env.AWS_EXECUTION_ENV || process.env.IS_PRODUCTION);
+
+  let host = config.db.host;
+  if (config.db.connectionString) {
+    try {
+      const u = new URL(config.db.connectionString);
+      host = u.hostname;
+    } catch (_) {}
+  }
+
+  const isLocalHost = host === 'localhost' || host === '127.0.0.1' || host === '::1';
+  const hasForceFlag = process.argv.includes('--force-destructive-seed');
+
+  if (isProductionEnv || (!isLocalHost && !hasForceFlag)) {
+    console.error('\n🚨 FATAL REFUSAL: Dangerous database seed prevented!');
+    console.error(`- NODE_ENV: "${process.env.NODE_ENV}"`);
+    console.error(`- Target DB host: "${host}"`);
+    console.error('Seeding database truncates existing tables and inserts demo records with sample passwords.');
+    console.error('If this is intentionally a remote or staging database wipe, you must explicitly pass: --force-destructive-seed\n');
+    process.exit(1);
+  }
+}
 
 const nowMinus = (days) => new Date(Date.now() - days * 864e5);
 const nowPlus = (days) => new Date(Date.now() + days * 864e5);
@@ -18,6 +43,7 @@ const at = (days, hour) => {
 };
 
 async function seed() {
+  checkEnvironmentSafety();
   console.log('Clearing existing data...');
   await pool.query(`
     TRUNCATE activities, notifications, communications, maintenance, favorites,

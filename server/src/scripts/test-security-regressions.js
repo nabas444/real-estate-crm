@@ -1693,6 +1693,58 @@ async function runAll() {
     await query('DELETE FROM properties WHERE id IN ($1, $2, $3)', [t1PropId, t2PropId, t1Prop2Id]);
   });
 
+  // --------------------------------------------------------------------------
+  // M2: Guard Database Setup and Reset Against Destructive Production Execution
+  // --------------------------------------------------------------------------
+  await runTest('M2-ProductionDatabaseWipeGuard', 'setup.js, seed.js, and raw schema.sql refuse destructive execution on production/active DB', async () => {
+    const serverDir = process.cwd().endsWith('server') ? process.cwd() : path.resolve(process.cwd(), 'server');
+
+    // 1. setup.js refused under NODE_ENV=production
+    const rSetup = spawnSync(process.execPath, [
+      path.join(serverDir, 'src', 'scripts', 'setup.js')
+    ], {
+      cwd: serverDir,
+      env: { ...process.env, JWT_SECRET: 'test_secret', NODE_ENV: 'production' }
+    });
+    assert(rSetup.status === 1, `Expected setup.js to refuse execution with exit code 1 under production, got ${rSetup.status}`);
+
+    // 2. seed.js refused under NODE_ENV=production
+    const rSeed = spawnSync(process.execPath, [
+      path.join(serverDir, 'src', 'scripts', 'seed.js')
+    ], {
+      cwd: serverDir,
+      env: { ...process.env, JWT_SECRET: 'test_secret', NODE_ENV: 'production' }
+    });
+    assert(rSeed.status === 1, `Expected seed.js to refuse execution with exit code 1 under production, got ${rSeed.status}`);
+
+    // 3. raw schema.sql safety block: executing DO $$ block on active DB without session allow flag throws exception
+    let safetyBlockTriggered = false;
+    try {
+      const client = await pool.connect();
+      try {
+        await client.query(`
+          DO $$
+          BEGIN
+            IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'organizations') THEN
+              IF EXISTS (SELECT 1 FROM organizations WHERE status = 'active') THEN
+                IF current_setting('app.allow_destructive_schema_reset', true) IS DISTINCT FROM 'true' THEN
+                  RAISE EXCEPTION 'SAFETY BLOCK: Cannot apply destructive schema.sql';
+                END IF;
+              END IF;
+            END IF;
+          END $$;
+        `);
+      } finally {
+        client.release();
+      }
+    } catch (err) {
+      if (err.message && err.message.includes('SAFETY BLOCK')) {
+        safetyBlockTriggered = true;
+      }
+    }
+    assert(safetyBlockTriggered, 'Direct execution of schema safety guard must raise SAFETY BLOCK on active database');
+  });
+
   console.log('\n========================================================');
   console.log(`Results: ${passedCount} passed, ${failedCount} failed`);
   console.log('========================================================\n');

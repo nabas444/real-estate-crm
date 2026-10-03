@@ -45,9 +45,35 @@ async function ensureDatabase() {
   await admin.end();
 }
 
+function checkEnvironmentSafety() {
+  const isProductionEnv = process.env.NODE_ENV === 'production' || Boolean(process.env.RENDER || process.env.VERCEL || process.env.FLY_APP_NAME || process.env.AWS_EXECUTION_ENV || process.env.IS_PRODUCTION);
+
+  let host = config.db.host;
+  if (config.db.connectionString) {
+    try {
+      const u = new URL(config.db.connectionString);
+      host = u.hostname;
+    } catch (_) {}
+  }
+
+  const isLocalHost = host === 'localhost' || host === '127.0.0.1' || host === '::1';
+  const hasForceFlag = process.argv.includes('--force-destructive-setup');
+
+  if (isProductionEnv || (!isLocalHost && !hasForceFlag)) {
+    console.error('\n🚨 FATAL REFUSAL: Dangerous database setup/reset prevented!');
+    console.error(`- NODE_ENV: "${process.env.NODE_ENV}"`);
+    console.error(`- Target DB host: "${host}"`);
+    console.error('Executing schema setup drops and recreates all tables, destroying all data.');
+    console.error('If this is intentionally a remote or staging database wipe, you must explicitly pass: --force-destructive-setup\n');
+    process.exit(1);
+  }
+}
+
 async function applySchema() {
   const client = new Client(config.db);
   await client.connect();
+  // Authorize session to execute guarded DROP TABLE in development
+  await client.query("SET app.allow_destructive_schema_reset = 'true';");
   const sql = fs.readFileSync(path.join(__dirname, '..', 'schema.sql'), 'utf8');
   await client.query(sql);
   await client.end();
@@ -56,6 +82,7 @@ async function applySchema() {
 
 (async () => {
   try {
+    checkEnvironmentSafety();
     await ensureDatabase();
     await applySchema();
     console.log('\nDatabase setup complete. Next run:  npm run db:seed');
