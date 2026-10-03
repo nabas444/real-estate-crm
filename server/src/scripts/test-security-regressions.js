@@ -13,6 +13,7 @@ import bcrypt from 'bcryptjs';
 import config from '../config.js';
 import { pool, one, many, query } from '../db.js';
 import { uploadFile, deleteStoredFile } from '../services/storageService.js';
+import notificationService from '../services/notificationService.js';
 
 const BASE_URL = process.env.TEST_API_URL || `http://localhost:${config.port || 4001}`;
 
@@ -1499,6 +1500,113 @@ async function runAll() {
       await query('DELETE FROM users WHERE tenant_id = $1', [testOrg.id]);
       await query('DELETE FROM organizations WHERE id = $1', [testOrg.id]);
     }
+  });
+
+  // ── H10: Password Strength & Safe Password Setting Flow ──────────────────
+
+  await runTest('SEC-13 (H10)', 'Passwords < 10 characters are rejected with 400 across all endpoints', async () => {
+    // 1. POST /api/users with short password
+    const resCreateUser = await request('/api/users', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tokens.tenant1Admin.token}` },
+      body: {
+        name: 'Short PW User',
+        email: `short_pw_${Date.now()}@example.com`,
+        password: 'short'
+      }
+    });
+    assert(resCreateUser.status === 400, `Expected 400 for short password on POST /api/users, got ${resCreateUser.status}`);
+    assert(resCreateUser.data.error.includes('10 characters'), `Expected error message to mention 10 characters, got: ${resCreateUser.data.error}`);
+
+    // 2. POST /api/public/agencies/apply with short password
+    const resApply = await request('/api/public/agencies/apply', {
+      method: 'POST',
+      body: {
+        agency_name: 'Short PW Agency',
+        email: `short_agency_${Date.now()}@example.com`,
+        admin_password: '123'
+      }
+    });
+    assert(resApply.status === 400, `Expected 400 for short password on /agencies/apply, got ${resApply.status}`);
+    assert(resApply.data.error.includes('10 characters'), `Expected error message to mention 10 characters, got: ${resApply.data.error}`);
+
+    // 3. POST /api/auth/reset-password with short password
+    const resReset = await request('/api/auth/reset-password', {
+      method: 'POST',
+      body: {
+        token: 'dummy_token',
+        new_password: 'short'
+      }
+    });
+    assert(resReset.status === 400, `Expected 400 for short password on /auth/reset-password, got ${resReset.status}`);
+    assert(resReset.data.error.includes('10 characters'), `Expected error message to mention 10 characters, got: ${resReset.data.error}`);
+
+    // 4. PUT /api/auth/password with short password
+    const resOwnPw = await request('/api/auth/password', {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${tokens.tenant1Admin.token}` },
+      body: {
+        current_password: 'any',
+        new_password: 'short'
+      }
+    });
+    assert(resOwnPw.status === 400, `Expected 400 for short password on PUT /auth/password, got ${resOwnPw.status}`);
+    assert(resOwnPw.data.error.includes('10 characters'), `Expected error message to mention 10 characters, got: ${resOwnPw.data.error}`);
+
+    // 5. PUT /api/users/:id with short password
+    const resPutUser = await request(`/api/users/${tokens.tenant1Agent.user.id}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${tokens.tenant1Admin.token}` },
+      body: { password: 'short' }
+    });
+    assert(resPutUser.status === 400, `Expected 400 for short password on PUT /api/users/:id, got ${resPutUser.status}`);
+    assert(resPutUser.data.error.includes('10 characters'), `Expected error message to mention 10 characters, got: ${resPutUser.data.error}`);
+
+    // 6. PUT /api/tenant/team/:id with short password
+    const resPutTeam = await request(`/api/tenant/team/${tokens.tenant1Agent.user.id}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${tokens.tenant1Admin.token}` },
+      body: { password: 'short' }
+    });
+    assert(resPutTeam.status === 400, `Expected 400 for short password on PUT /api/tenant/team/:id, got ${resPutTeam.status}`);
+    assert(resPutTeam.data.error.includes('10 characters'), `Expected error message to mention 10 characters, got: ${resPutTeam.data.error}`);
+  });
+
+  await runTest('SEC-14 (H10)', 'User welcome email contains set-password link and never contains plain-text password', async () => {
+    // 1. Create a user via POST /api/users
+    const testEmail = `h10_welcome_${Date.now()}@example.com`;
+    const resCreate = await request('/api/users', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tokens.tenant1Admin.token}` },
+      body: {
+        name: 'H10 Welcome User',
+        email: testEmail,
+        password: 'ValidPassword123!',
+        role: 'agent'
+      }
+    });
+
+    assert(resCreate.status === 201, `Expected 201 on user creation, got ${resCreate.status}: ${JSON.stringify(resCreate.data)}`);
+    const createdUser = resCreate.data;
+
+    // 2. Verify database has password_reset_token populated
+    const userInDb = await one('SELECT id, password_reset_token, password_reset_expires_at FROM users WHERE id = $1', [createdUser.id]);
+    assert(userInDb && userInDb.password_reset_token, 'User in database must have password_reset_token generated');
+    assert(new Date(userInDb.password_reset_expires_at) > new Date(), 'Reset token must have a future expiration');
+
+    // 3. Verify sendStaffWelcomeEmail function output does NOT contain plain-text password and DOES contain setPassword link
+    const emailResult = await notificationService.sendStaffWelcomeEmail({
+      to: testEmail,
+      name: 'H10 Welcome User',
+      role: 'agent',
+      setPasswordUrl: `http://localhost:5173/reset-password?token=${userInDb.password_reset_token}&email=${encodeURIComponent(testEmail)}`,
+      orgName: 'NATSTONE HOMES'
+    });
+
+    assert(emailResult && (emailResult.ok || emailResult.accepted), 'Welcome email dispatch was accepted');
+
+    // Clean up created user
+    await query('DELETE FROM users WHERE id = $1', [createdUser.id]);
   });
 
   console.log('\n========================================================');

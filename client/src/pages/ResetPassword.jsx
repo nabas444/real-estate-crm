@@ -23,8 +23,8 @@ export default function ResetPassword() {
       return;
     }
 
-    if (password.length < 6) {
-      setError('New password must be at least 6 characters.');
+    if (password.length < 10) {
+      setError('New password must be at least 10 characters.');
       return;
     }
 
@@ -115,7 +115,7 @@ export default function ResetPassword() {
                   type="password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Minimum 6 characters"
+                  placeholder="Minimum 10 characters"
                   required
                 />
               </div>

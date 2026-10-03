@@ -142,34 +142,42 @@ export async function dispatchNotification({
 /**
  * Send Welcome / Invite email to new staff member with credentials
  */
-export async function sendStaffWelcomeEmail({ to, name, role, temporaryPassword, orgName }) {
+export async function sendStaffWelcomeEmail({ to, name, role, setPasswordUrl, orgName }) {
   const loginUrl = `${config.clientUrl}/login`;
   const safeName = escapeHtml(name);
   const safeRole = escapeHtml(role || 'staff');
   const safeOrg = escapeHtml(orgName || 'our agency');
+  const actionUrl = setPasswordUrl || loginUrl;
+  const actionText = setPasswordUrl ? 'Set Your Password' : 'Log In to Workspace';
+
   const bodyHtml = `
     <p>Welcome to <strong>${safeOrg}</strong>! Your account has been provisioned on our Real Estate CRM platform.</p>
     <div style="background: #f1f5f9; padding: 14px 18px; border-radius: 6px; margin: 18px 0;">
       <p style="margin: 0 0 6px;"><strong>Role:</strong> ${safeRole.toUpperCase()}</p>
       <p style="margin: 0 0 6px;"><strong>Email:</strong> ${escapeHtml(to)}</p>
-      ${temporaryPassword ? `<p style="margin: 0;"><strong>Temporary Password:</strong> <code style="background: #e2e8f0; padding: 2px 6px; border-radius: 4px;">${escapeHtml(temporaryPassword)}</code></p>` : ''}
     </div>
-    <p>Please log in and update your password immediately to secure your workspace.</p>
+    ${setPasswordUrl ? `
+      <p>To access your workspace, please set your password using the secure link below:</p>
+      <p style="margin: 16px 0;"><a href="${setPasswordUrl}" style="background: #0066ff; color: #ffffff; padding: 10px 20px; border-radius: 6px; text-decoration: none; font-weight: bold; display: inline-block;">Set Your Password</a></p>
+      <p style="color: #64748b; font-size: 13px;">This setup link will expire in 24 hours.</p>
+    ` : `
+      <p>Please log in and update your password immediately to secure your workspace.</p>
+    `}
   `;
 
   const html = renderEmailTemplate({
     title: 'Your Account Has Been Created',
     bodyHtml,
-    actionUrl: loginUrl,
-    actionText: 'Log In to Workspace',
+    actionUrl,
+    actionText,
     orgName
   });
 
   return sendEmail({
     to,
-    subject: `Welcome to ${orgName || 'Real Estate CRM'} — Your Account Details`,
+    subject: `Welcome to ${orgName || 'Real Estate CRM'} — Set Up Your Account`,
     html,
-    text: `Welcome to ${orgName}!\n\nEmail: ${to}\nTemporary Password: ${temporaryPassword || '(Provided during setup)'}\n\nLogin: ${loginUrl}`
+    text: `Welcome to ${orgName}!\n\nEmail: ${to}\nRole: ${safeRole.toUpperCase()}\n\n${setPasswordUrl ? `Set your password here: ${setPasswordUrl}` : `Log in at: ${loginUrl}`}`
   });
 }
 

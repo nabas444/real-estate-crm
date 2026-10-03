@@ -48,7 +48,7 @@ export default function Settings() {
   };
 
   const savePassword = async () => {
-    if (pw.new_password.length < 6) return toast.error('New password must be at least 6 characters');
+    if (pw.new_password.length < 10) return toast.error('New password must be at least 10 characters');
     if (pw.new_password !== pw.confirm) return toast.error('Passwords do not match');
     try {
       await api.put('/auth/password', { current_password: pw.current_password, new_password: pw.new_password });

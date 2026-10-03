@@ -126,6 +126,10 @@ export default function Organizations() {
   const handleCreateAgency = async (e) => {
     e.preventDefault();
     try {
+      if (newOrgForm.admin_password && newOrgForm.admin_password.length < 10) {
+        setActionError('Temporary password must be at least 10 characters');
+        return;
+      }
       setSaving(true);
       setActionError(null);
       const payload = {
@@ -794,7 +798,7 @@ export default function Organizations() {
                 <input
                   type="password"
                   required
-                  placeholder="Secure login password (min 6 characters)"
+                  placeholder="Secure login password (min 10 characters)"
                   value={newOrgForm.admin_password}
                   onChange={(e) => setNewOrgForm({ ...newOrgForm, admin_password: e.target.value })}
                 />

@@ -90,6 +90,9 @@ export default function AgencyDirectory() {
           : 'Please enter agency name and primary email'
       );
     }
+    if (applyForm.admin_password && applyForm.admin_password.length < 10) {
+      return toast.error('Login password must be at least 10 characters');
+    }
 
     try {
       setApplying(true);
@@ -1080,7 +1083,7 @@ export default function AgencyDirectory() {
                     <label className="lbl">Login Password</label>
                     <input
                       type="password"
-                      placeholder="Minimum 6 characters"
+                      placeholder="Minimum 10 characters"
                       value={applyForm.admin_password}
                       onChange={(e) => setApplyForm({ ...applyForm, admin_password: e.target.value })}
                     />

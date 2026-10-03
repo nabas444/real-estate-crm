@@ -1395,6 +1395,10 @@ router.post(
       return res.status(400).json({ error: 'Name and primary email are required' });
     }
 
+    if (admin_password && admin_password.length < 10) {
+      return res.status(400).json({ error: 'Password must be at least 10 characters' });
+    }
+
     const applyResult = await withTransaction(async (dbClient) => {
       // Plan validation & selection
       let targetPlan = null;

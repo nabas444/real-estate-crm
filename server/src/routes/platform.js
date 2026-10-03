@@ -333,6 +333,10 @@ router.post(
       }
     }
 
+    if (admin_password && admin_password.length < 10) {
+      return res.status(400).json({ error: 'Password must be at least 10 characters' });
+    }
+
     const client = await pool.connect();
     try {
       await client.query('BEGIN');

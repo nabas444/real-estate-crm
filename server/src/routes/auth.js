@@ -159,7 +159,7 @@ router.post(
     const { token, new_password, _hp } = req.body;
     if (_hp) return res.status(400).json({ error: 'Invalid submission' });
     if (!token || !new_password) return res.status(400).json({ error: 'Token and new password are required' });
-    if (new_password.length < 6) return res.status(400).json({ error: 'New password must be at least 6 characters' });
+    if (new_password.length < 10) return res.status(400).json({ error: 'New password must be at least 10 characters' });
 
     const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
     const user = await one(
@@ -235,8 +235,8 @@ router.put(
   authRequired,
   asyncHandler(async (req, res) => {
     const { current_password, new_password } = req.body;
-    if (!new_password || new_password.length < 6)
-      return res.status(400).json({ error: 'New password must be at least 6 characters' });
+    if (!new_password || new_password.length < 10)
+      return res.status(400).json({ error: 'New password must be at least 10 characters' });
 
     const user = await one('SELECT * FROM users WHERE id = $1', [req.user.id]);
     const ok = await bcrypt.compare(current_password || '', user.password_hash);

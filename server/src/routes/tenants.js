@@ -1,5 +1,7 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
+import crypto from 'crypto';
+import config from '../config.js';
 import { one, many, query } from '../db.js';
 import { authRequired, requireTenant, requireRole, requirePermission, requireAgencyAccount, ROLE_DEFAULT_PERMISSIONS } from '../middleware/auth.js';
 import { asyncHandler, logActivity, buildUpdate } from '../util/helpers.js';
@@ -181,19 +183,26 @@ router.post(
       return res.status(409).json({ error: 'A user with that email already exists' });
     }
 
-    const initialPassword = password || 'welcome123';
+    if (password && password.length < 10) {
+      return res.status(400).json({ error: 'Password must be at least 10 characters' });
+    }
+
+    const setPasswordToken = crypto.randomBytes(32).toString('hex');
+    const initialPassword = password || crypto.randomBytes(16).toString('hex');
     const hash = await bcrypt.hash(initialPassword, 10);
 
     const user = await one(`
       INSERT INTO users (
         name, email, password_hash, phone, role, title, avatar_url,
-        commission_rate, tenant_id, team_id, custom_role_id, permissions, active
+        commission_rate, tenant_id, team_id, custom_role_id, permissions, active,
+        password_reset_token, password_reset_expires_at
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8, 2.5), $9, $10, $11, $12, true)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8, 2.5), $9, $10, $11, $12, true, $13, NOW() + INTERVAL '24 hours')
       RETURNING id, name, email, phone, role, title, avatar_url, commission_rate, team_id, custom_role_id, permissions, active, created_at
     `, [
       name, email, hash, phone || null, role, title || null, avatar_url || null,
-      commission_rate, req.tenantId, team_id || null, custom_role_id || null, permissions
+      commission_rate, req.tenantId, team_id || null, custom_role_id || null, permissions,
+      setPasswordToken
     ]);
 
     await logActivity({
@@ -205,13 +214,15 @@ router.post(
       tenantId: req.tenantId
     });
 
-    // Send welcome email with login credentials
+    // Send welcome email with set-password link (never plain-text password)
+    const orgRecord = await one('SELECT name FROM organizations WHERE id = $1', [req.tenantId]);
+    const setPasswordUrl = `${config.clientUrl}/reset-password?token=${setPasswordToken}&email=${encodeURIComponent(user.email)}`;
     notificationService.sendStaffWelcomeEmail({
       to: user.email,
       name: user.name,
       role: user.role,
-      temporaryPassword: initialPassword,
-      orgName: org?.name || 'Your Agency'
+      setPasswordUrl,
+      orgName: orgRecord?.name || 'Your Agency'
     }).catch((err) => console.error('Team invite welcome email failed:', err.message));
 
     res.status(201).json(user);
@@ -273,6 +284,9 @@ router.put(
 
     let updated;
     if (req.body.password) {
+      if (req.body.password.length < 10) {
+        return res.status(400).json({ error: 'Password must be at least 10 characters' });
+      }
       const hash = await bcrypt.hash(req.body.password, 10);
       const extra = clause ? `${clause}, password_hash = $${nextIndex}` : `password_hash = $${nextIndex}`;
       values.push(hash, req.params.id, req.tenantId);
