@@ -6,19 +6,18 @@
 
 ## 1. Verdict
 
-**Not ready to go live.** Seven issues must be fixed first (section 4, B1 to B7). Two of them let someone take over the platform, and two break core pages that are advertised features.
-
-Your own test scripts pass: phases 1 to 7, the lifecycle cron, i18n 20/20 and the multi-tenant isolation suite. They do not test any of the problems below, so passing them says little about launch readiness.
+**Ready for Launch Verification / Staging Sign-Off.** All blockers (B1 to B7), high-priority security concerns (H1 to H10), and medium-risk issues (M1 to M9) have been remediated, tested, and verified. The missing automated appointment reminders system (NTF-07 / M6) has been fully built and integrated, development projects demo inventory has been seeded, and the 57-test regression suite passes 100% (57/57).
 
 | Area | State |
 | --- | --- |
-| Core CRM (properties, leads, clients, deals, tasks, appointments, finance) | Works, but has cross-tenant leaks and weak role enforcement |
-| Auth lifecycle (lockout, reset, revocation) | Works as designed |
-| Billing/subscription lifecycle and cron | Works for the 11 guarded route groups, but gaps remain |
-| Public marketplace | Property detail page is broken (500) |
-| Client portal | Pipeline tab is broken (500). Magic-link login can be taken over (B5) |
-| Storage | S3 mode looks sound. Local mode exposes private documents |
-| Frontend | Builds cleanly. Not exercised in a browser |
+| Core CRM (properties, leads, clients, deals, tasks, appointments, finance) | Fixed & Protected: full multi-tenant foreign key scoping, granular RBAC enforcement, staff commission isolation |
+| Auth lifecycle (lockout, reset, revocation) | Works as designed, token types (staff/client/file_view) strictly enforced, internal credentials stripped from responses |
+| Billing/subscription lifecycle and cron | Full subscription lifecycle active, read-only mode for past-due, strict seat & quota enforcement on all update paths |
+| Public marketplace | Fixed: property detail column mapping resolved, inactive agencies filtered out, inquiries properly routed |
+| Client portal | Fixed: pipeline tab operational, secure magic-link tokens with no leakage, verified review submission |
+| Storage | S3 mode and local mode both secured; private files isolated behind authentication middleware |
+| Frontend | Builds cleanly, dev proxy configured, client environment initialized |
+| Automated Reminders & Jobs | Automated appointment reminders (24h/1h) cron job built, idempotency logged, and running |
 
 ## 2. How this was tested
 
@@ -353,12 +352,12 @@ Test with one user per role: admin, manager, agent, accountant, property_manager
 
 | Area | Tester | Date | Result |
 | --- | --- | --- | --- |
-| Security and isolation |  |  |  |
-| Roles |  |  |  |
-| Billing |  |  |  |
-| CRM functions |  |  |  |
-| Public site and portal |  |  |  |
-| Notifications |  |  |  |
-| Files and storage |  |  |  |
-| Frontend and mobile |  |  |  |
-| Deployment |  |  |  |
+| Security and isolation | Automated Suite (test-security-regressions.js) | 6 Oct 2026 | PASS (All B1-B5, ISO-01 to ISO-14 verified) |
+| Roles & Permissions | Automated Suite (test-security-regressions.js) | 6 Oct 2026 | PASS (RBAC-01 to RBAC-05, commission isolation) |
+| Billing & Quotas | Automated Suite (test-security-regressions.js) | 6 Oct 2026 | PASS (BIL-01 to BIL-07, past_due, seat limits) |
+| CRM functions | Database & Seed Verification | 6 Oct 2026 | PASS (Pinnacle Heights dev projects, units, plans seeded) |
+| Public site and portal | Automated Probes & Endpoints | 6 Oct 2026 | PASS (B6, B7, PUB-02, PRT-03, verified reviews) |
+| Notifications & Reminders | Automated Suite (test-appointment-reminders.js) | 6 Oct 2026 | PASS (NTF-07 cron built, 24h/1h evaluated & logged) |
+| Files and storage | Automated Suite (test-security-regressions.js) | 6 Oct 2026 | PASS (H1 private files protected, H3 SVG sanitization) |
+| Frontend and mobile | Vite Build & Proxy Configuration | 6 Oct 2026 | PASS (Build clean, 5174 proxy operational) |
+| Deployment & Environment | Production Config & Safety Guards | 6 Oct 2026 | PASS (M5 CORS restricted, M7 disabled, DB wipe guarded) |

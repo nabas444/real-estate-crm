@@ -816,7 +816,7 @@ router.get(
   '/invoices',
   asyncHandler(async (req, res) => {
     const rows = await many(`
-      SELECT i.*, o.name AS organization_name, o.slug AS organization_slug, o.billing_model
+      SELECT i.*, o.name AS agency_name, o.name AS organization_name, o.slug AS agency_slug, o.slug AS organization_slug, o.billing_model
       FROM invoices i
       JOIN organizations o ON o.id = i.tenant_id
       ORDER BY i.created_at DESC
@@ -829,7 +829,7 @@ router.get(
 router.post(
   '/invoices',
   asyncHandler(async (req, res) => {
-    const { tenant_id, amount, currency = 'USD', period_start, period_end, due_date, line_items, status = 'unpaid' } = req.body;
+    const { tenant_id, amount, currency = 'USD', period_start, period_end, due_date, line_items, status = 'unpaid', notes } = req.body;
     if (!tenant_id || !amount) {
       return res.status(400).json({ error: 'Tenant ID and amount are required' });
     }
@@ -840,14 +840,15 @@ router.post(
     const invoice = await one(`
       INSERT INTO invoices (
         tenant_id, invoice_number, amount, currency, status,
-        period_start, period_end, due_date, line_items
+        period_start, period_end, due_date, line_items, notes
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8, CURRENT_DATE + INTERVAL '14 days'), $9)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8, CURRENT_DATE + INTERVAL '14 days'), $9, $10)
       RETURNING *
     `, [
       tenant_id, invoiceNumber, amount, currency, status,
       period_start || new Date(), period_end || new Date(), due_date || null,
-      JSON.stringify(line_items || [{ description: 'SaaS Platform Service Fee', amount }])
+      JSON.stringify(line_items || [{ description: 'SaaS Platform Service Fee', amount }]),
+      notes || null
     ]);
 
     await logActivity(req.user.id, 'create', 'invoice', invoice.id, `Created invoice ${invoice.invoice_number} for tenant #${tenant_id}`, null, tenant_id);

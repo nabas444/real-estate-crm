@@ -61,6 +61,8 @@ import { migrateTenantBranding } from './scripts/migrate-tenant-branding.js';
 import { runFileVariantsMigration } from './scripts/migrate-file-variants.js';
 import { runSubscriptionRemindersMigration } from './scripts/migrate-subscription-reminders.js';
 import { runRefCodeMigration } from './scripts/migrate-ref-code.js';
+import { runAppointmentRemindersMigration } from './scripts/migrate-appointment-reminders.js';
+import { runInvoicesSchemaMigration } from './scripts/migrate-invoices-schema.js';
 
 
 import { runAccountTypesMigration } from './scripts/migrate-account-types.js';
@@ -70,6 +72,7 @@ import { runIsolationTests } from './scripts/test-multi-tenant-isolation.js';
 import { exchangeRateService } from './services/exchangeRateService.js';
 import { initSubscriptionLifecycleCron } from './services/lifecycleCron.js';
 import { initSubscriptionRemindersCron } from './jobs/subscriptionReminders.js';
+import { initAppointmentRemindersCron } from './jobs/appointmentReminders.js';
 import { migrateTelebirrAndLifecycle } from './scripts/migrate-telebirr-and-lifecycle.js';
 import { runPlanUpgradeRequestsMigration } from './scripts/migrate-plan-upgrade-requests.js';
 import { initTelebirrReconciliationCron } from './jobs/telebirrReconciliation.js';
@@ -188,7 +191,11 @@ app.use(
 app.use(
   cors({
     origin: (origin, callback) => {
-      if (!origin || /^http:\/\/localhost(:\d+)?$/.test(origin) || config.clientUrl === '*' || config.clientUrl.split(',').includes(origin)) {
+      const allowedOrigins = (config.clientUrl || '').split(',').map((u) => u.trim());
+      const isAllowedByConfig = config.clientUrl === '*' || allowedOrigins.includes(origin);
+      const isLocalhostDev = process.env.NODE_ENV !== 'production' && /^http:\/\/localhost(:\d+)?$/.test(origin);
+
+      if (!origin || isAllowedByConfig || isLocalhostDev) {
         callback(null, true);
       } else {
         callback(new Error('Not allowed by CORS'));
@@ -245,8 +252,11 @@ app.use('/api/public', publicRoutes);
 // Health check: public uptime probe & Super Admin diagnostics
 app.use('/api/health', healthRoutes);
 
-// Automated Multi-Tenant SaaS Test Suite Endpoint (Super Admin only)
+// Automated Multi-Tenant SaaS Test Suite Endpoint (Super Admin only, dev/test only - M7)
 app.get('/api/test-saas', authRequired, requireSuperAdmin, async (req, res) => {
+  if (process.env.NODE_ENV === 'production') {
+    return res.status(404).json({ error: 'Endpoint disabled in production' });
+  }
   try {
     const result = await runIsolationTests();
     res.json(result);
@@ -375,9 +385,11 @@ app.listen(config.port, async () => {
       await runReviewsPartnersMigration();
       await runFileVariantsMigration();
       await runSubscriptionRemindersMigration();
+      await runAppointmentRemindersMigration();
       await migrateTelebirrAndLifecycle();
       await runPlanUpgradeRequestsMigration();
       await runRefCodeMigration();
+      await runInvoicesSchemaMigration();
       await exchangeRateService.getRates();
     });
 
@@ -386,6 +398,9 @@ app.listen(config.port, async () => {
 
     // Automated daily subscription renewal & due-date reminders cron (runs at 06:00 AM)
     initSubscriptionRemindersCron();
+
+    // Automated appointment reminders cron (runs every 15 min - NTF-07 / M6)
+    initAppointmentRemindersCron();
 
     // Automated Telebirr payment reconciliation cron (runs every 10 min)
     initTelebirrReconciliationCron();

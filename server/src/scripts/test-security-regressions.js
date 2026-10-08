@@ -14,6 +14,7 @@ import config from '../config.js';
 import { pool, one, many, query } from '../db.js';
 import { uploadFile, deleteStoredFile } from '../services/storageService.js';
 import notificationService from '../services/notificationService.js';
+import { verifyBotProtection } from '../middleware/botProtection.js';
 
 const BASE_URL = process.env.TEST_API_URL || `http://localhost:${config.port || 4001}`;
 
@@ -1743,6 +1744,68 @@ async function runAll() {
       }
     }
     assert(safetyBlockTriggered, 'Direct execution of schema safety guard must raise SAFETY BLOCK on active database');
+  });
+
+  // --------------------------------------------------------------------------
+  // M4: Turnstile Bot Protection Hardening (Fail-Closed)
+  // --------------------------------------------------------------------------
+  await runTest('SEC-21 (M4)', 'When Turnstile is enabled, submissions without token are rejected (400) and failures fail closed', async () => {
+    const origTurnstile = process.env.TURNSTILE_SECRET_KEY;
+    try {
+      process.env.TURNSTILE_SECRET_KEY = 'test_turnstile_secret_key';
+
+      // 1. Request without turnstile_token must be rejected with 400
+      let status400 = null;
+      let body400 = null;
+      let nextCalledWithoutToken = false;
+      const mockReqNoToken = {
+        body: { email: 'bot_test@example.com' },
+        headers: {},
+        originalUrl: '/api/public/inquiries'
+      };
+      const mockResNoToken = {
+        status: (code) => {
+          status400 = code;
+          return {
+            json: (data) => { body400 = data; }
+          };
+        }
+      };
+
+      await verifyBotProtection(mockReqNoToken, mockResNoToken, () => {
+        nextCalledWithoutToken = true;
+      });
+
+      assert(!nextCalledWithoutToken, 'verifyBotProtection must NOT call next() when token is missing');
+      assert(status400 === 400, `Expected 400 Bad Request when token is missing, got ${status400}`);
+      assert(body400 && body400.code === 'BOT_VERIFICATION_TOKEN_REQUIRED', `Expected BOT_VERIFICATION_TOKEN_REQUIRED, got ${JSON.stringify(body400)}`);
+
+      // 2. Request with invalid token must fail closed (403 or 503) and NEVER call next()
+      let statusInvalid = null;
+      let nextCalledInvalid = false;
+      const mockReqInvalid = {
+        body: { email: 'bot_test@example.com', turnstile_token: 'bogus_turnstile_response' },
+        headers: {},
+        originalUrl: '/api/public/inquiries'
+      };
+      const mockResInvalid = {
+        status: (code) => {
+          statusInvalid = code;
+          return {
+            json: () => {}
+          };
+        }
+      };
+
+      await verifyBotProtection(mockReqInvalid, mockResInvalid, () => {
+        nextCalledInvalid = true;
+      });
+
+      assert(!nextCalledInvalid, 'verifyBotProtection must NOT call next() when token is invalid or verification fails');
+      assert(statusInvalid === 403 || statusInvalid === 503, `Expected 403 or 503 fail-closed on invalid token, got ${statusInvalid}`);
+    } finally {
+      process.env.TURNSTILE_SECRET_KEY = origTurnstile;
+    }
   });
 
   console.log('\n========================================================');

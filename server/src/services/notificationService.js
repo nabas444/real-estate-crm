@@ -519,8 +519,75 @@ export const notificationService = {
   sendMagicLinkEmail,
   sendPropertyAlertEmail,
   notifySuperadminsPlanUpgradeRequest,
-  notifyAgencyAdminUpgradeDecision
+  notifyAgencyAdminUpgradeDecision,
+  sendAppointmentReminderEmail
 };
+
+/**
+ * Send scheduled appointment reminder email to agent or client
+ */
+export async function sendAppointmentReminderEmail({
+  to,
+  recipientName,
+  appointmentTitle,
+  appointmentType = 'viewing',
+  startsAt,
+  endsAt,
+  location,
+  propertyTitle,
+  otherPartyName,
+  otherPartyRole,
+  orgName,
+  reminderType = '24h'
+}) {
+  const brandName = orgName || 'NATSTONE HOMES';
+  const safeName = escapeHtml(recipientName || 'Valued Client');
+  const safeTitle = escapeHtml(appointmentTitle);
+  const safeType = escapeHtml(appointmentType);
+  const safeLoc = escapeHtml(location || 'To be determined / Contact agent');
+  const safeProp = propertyTitle ? escapeHtml(propertyTitle) : null;
+  const safeOther = otherPartyName ? escapeHtml(otherPartyName) : null;
+  const safeRole = otherPartyRole ? escapeHtml(otherPartyRole) : null;
+
+  const dateStr = startsAt ? new Date(startsAt).toLocaleString('en-US', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true
+  }) : 'Scheduled Date & Time';
+
+  const timeframeText = reminderType === '1h' ? 'in approximately 1 hour' : 'tomorrow';
+  const emailTitle = `Appointment Reminder: ${safeTitle} (${dateStr})`;
+
+  const emailHtml = renderEmailTemplate({
+    title: emailTitle,
+    bodyHtml: `
+      <p>Hello ${safeName},</p>
+      <p>This is a friendly reminder that you have an upcoming <strong>${safeType}</strong> scheduled ${timeframeText}.</p>
+      <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 18px; margin: 18px 0;">
+        <p style="margin: 0 0 8px;"><strong>Title:</strong> ${safeTitle}</p>
+        <p style="margin: 0 0 8px;"><strong>Date & Time:</strong> ${dateStr}</p>
+        <p style="margin: 0 0 8px;"><strong>Location / Meeting:</strong> ${safeLoc}</p>
+        ${safeProp ? `<p style="margin: 0 0 8px;"><strong>Property:</strong> ${safeProp}</p>` : ''}
+        ${safeOther ? `<p style="margin: 0;"><strong>${safeRole || 'With'}:</strong> ${safeOther}</p>` : ''}
+      </div>
+      <p style="color: #64748b; font-size: 13px;">If you need to reschedule or have any questions, please contact your ${brandName} representative directly.</p>
+    `,
+    actionUrl: `${config.clientUrl}/appointments`,
+    actionText: 'View Calendar & Appointments',
+    orgName: brandName
+  });
+
+  return emailUtil.sendEmail({
+    to,
+    subject: `[Reminder] ${appointmentTitle} — ${dateStr}`,
+    html: emailHtml,
+    text: `Appointment Reminder: ${appointmentTitle}\nTime: ${dateStr}\nLocation: ${location || 'N/A'}\n\nView details: ${config.clientUrl}/appointments`
+  });
+}
 
 export default notificationService;
 

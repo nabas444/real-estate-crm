@@ -19,11 +19,19 @@ export async function verifyBotProtection(req, res, next) {
     return res.status(400).json({ error: 'Automated spam submission detected.' });
   }
 
-  // 2. Turnstile verification if secret key is present in environment
+  // 2. Turnstile verification if secret key is configured in environment
   const turnstileSecret = process.env.TURNSTILE_SECRET_KEY;
-  const turnstileToken = req.body?.turnstile_token || req.body?.['cf-turnstile-response'] || req.headers['cf-turnstile-response'];
+  if (turnstileSecret) {
+    const turnstileToken = req.body?.turnstile_token || req.body?.['cf-turnstile-response'] || req.headers['cf-turnstile-response'];
 
-  if (turnstileSecret && turnstileToken) {
+    // Reject immediately if Turnstile is enabled but no token was provided (M4 / SEC-21)
+    if (!turnstileToken) {
+      return res.status(400).json({
+        error: 'Bot verification token is required. Please complete the security challenge.',
+        code: 'BOT_VERIFICATION_TOKEN_REQUIRED'
+      });
+    }
+
     try {
       const formData = new URLSearchParams();
       formData.append('secret', turnstileSecret);
@@ -36,10 +44,18 @@ export async function verifyBotProtection(req, res, next) {
       });
       const result = await response.json();
       if (!result.success) {
-        return res.status(403).json({ error: 'Bot verification challenge failed. Please reload and try again.' });
+        return res.status(403).json({
+          error: 'Bot verification challenge failed. Please reload and try again.',
+          code: 'BOT_VERIFICATION_FAILED'
+        });
       }
     } catch (err) {
-      console.error('Turnstile verification error:', err.message);
+      console.error('Turnstile verification service error:', err.message);
+      // Fail closed: reject request rather than allowing unverified automated submission through
+      return res.status(503).json({
+        error: 'Security verification service temporarily unavailable. Please try again shortly.',
+        code: 'BOT_VERIFICATION_UNAVAILABLE'
+      });
     }
   }
 

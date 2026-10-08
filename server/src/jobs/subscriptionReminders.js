@@ -285,7 +285,7 @@ export async function checkAndSendSubscriptionReminders({ force = false } = {}) 
           o.email AS tenant_email
         FROM invoices i
         JOIN organizations o ON o.id = i.tenant_id
-        WHERE i.status IN ('pending', 'overdue')
+        WHERE i.status IN ('pending', 'overdue', 'unpaid')
           AND i.due_date IS NOT NULL
           AND o.status != 'cancelled'
         ORDER BY i.id ASC
