@@ -26,8 +26,8 @@ export default function MultiTenantSection({ config = {}, onContactClick }) {
           maxWidth: 1220,
           margin: '0 auto',
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
-          gap: 48,
+          gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))',
+          gap: 'clamp(24px, 4vw, 48px)',
           alignItems: 'center',
         }}
       >

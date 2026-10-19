@@ -138,7 +138,7 @@ export default function Calendar() {
 
         {['appointments', 'viewings'].includes(view) && (
           <div className="filters" style={{ margin: 0, display: 'flex', gap: 8 }}>
-            <div className="search" style={{ minWidth: 200 }}>
+            <div className="search" style={{ minWidth: 0, flex: '1 1 180px', maxWidth: '100%' }}>
               <Icon name="search" size={15} />
               <input placeholder="Search…" value={q} onChange={(e) => setQ(e.target.value)} />
             </div>

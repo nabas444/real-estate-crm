@@ -218,7 +218,21 @@ export default function AgencySettings() {
                     type="url"
                     placeholder="https://example.com/logo.png"
                     value={profile.logo_url}
-                    onChange={(e) => setProfile({ ...profile, logo_url: e.target.value })}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      if (/[\r\n\t]/.test(raw) || raw.length > 2048) {
+                        toast.error('Invalid URL: Multi-line text or excessively long inputs are not supported.');
+                        return;
+                      }
+                      setProfile({ ...profile, logo_url: raw.trim() });
+                    }}
+                    onPaste={(e) => {
+                      const text = e.clipboardData?.getData('text') || '';
+                      if (/[\r\n\t]/.test(text) || text.length > 2048) {
+                        e.preventDefault();
+                        toast.error('Invalid URL: Multi-line text cannot be pasted as an image URL.');
+                      }
+                    }}
                     style={{ maxWidth: 460 }}
                   />
                 </div>

@@ -135,7 +135,7 @@ export default function Projects() {
 
       {/* ── Search & Filter Controls ── */}
       <div className="filters">
-        <div className="search" style={{ minWidth: 260, flex: 1 }}>
+        <div className="search" style={{ minWidth: 0, flex: '1 1 220px', maxWidth: '100%' }}>
           <Icon name="search" />
           <input
             placeholder="Search projects by name, location, developer…"
@@ -190,7 +190,7 @@ export default function Projects() {
           />
         </Card>
       ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(360px, 1fr))', gap: 24 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 280px), 1fr))', gap: 24 }}>
           {filtered.map((proj) => {
             const progress = proj.construction_progress || 0;
             const hasUnits = proj.total_units_count > 0;

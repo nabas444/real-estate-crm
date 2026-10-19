@@ -189,7 +189,7 @@ export default function PropertyDetail() {
           </div>
         )}
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8, marginBottom: 16, background: '#f9fafb', padding: 12, borderRadius: 8, border: '1px solid #e5e7eb', fontSize: 12 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 100px), 1fr))', gap: 8, marginBottom: 16, background: '#f9fafb', padding: 12, borderRadius: 8, border: '1px solid #e5e7eb', fontSize: 12 }}>
           <div><span style={{ color: '#6b7280' }}>Type:</span> <div style={{ fontWeight: 700 }}>{fmtLabel(p.type)}</div></div>
           <div><span style={{ color: '#6b7280' }}>Bedrooms:</span> <div style={{ fontWeight: 700 }}>{num(p.bedrooms)}</div></div>
           <div><span style={{ color: '#6b7280' }}>Bathrooms:</span> <div style={{ fontWeight: 700 }}>{num(p.bathrooms)}</div></div>
@@ -287,7 +287,7 @@ export default function PropertyDetail() {
 
           {tab === 'overview' && (
             <>
-              <div className="stat-grid" style={{ gridTemplateColumns: 'repeat(6, 1fr)', gap: 12 }}>
+              <div className="stat-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 110px), 1fr))', gap: 12 }}>
                 {specs.map((s) => (
                   <div key={s.label} style={{ background: '#f9f8fd', borderRadius: 14, padding: 14, textAlign: 'center' }}>
                     <Icon name={s.icon} size={20} style={{ color: 'var(--purple)' }} />

@@ -735,7 +735,7 @@ export default function ProjectDetail() {
           TAB 2: OVERVIEW & SPECIFICATIONS
       ────────────────────────────────────────────────────────────────────────── */}
       {activeTab === 'overview' && (
-        <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 24 }}>
+        <div className="responsive-two-col" style={{ gap: 24 }}>
           <div>
             <Card style={{ marginBottom: 24 }}>
               <CardHead title="Project Specifications & Architectural Brief" />
@@ -743,7 +743,7 @@ export default function ProjectDetail() {
                 {project.description || 'No detailed marketing brief provided.'}
               </p>
 
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 14, marginBottom: 20 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 140px), 1fr))', gap: 14, marginBottom: 20 }}>
                 <div style={{ padding: 14, background: '#faf9fd', border: '1px solid var(--line)', borderRadius: 10 }}>
                   <div style={{ fontSize: 11, fontWeight: 800, textTransform: 'uppercase', color: 'var(--muted)' }}>Total Land Area</div>
                   <div style={{ fontSize: 17, fontWeight: 800, marginTop: 4 }}>
@@ -769,7 +769,7 @@ export default function ProjectDetail() {
                 <div style={{ fontSize: 12, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--muted)', marginBottom: 12 }}>
                   Community Amenities & Features
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: 10 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 180px), 1fr))', gap: 10 }}>
                   {(project.amenities || []).map((am, i) => (
                     <div
                       key={i}
@@ -920,7 +920,7 @@ export default function ProjectDetail() {
               </Button>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 16 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))', gap: 16 }}>
               {phases.map((ph) => (
                 <div
                   key={ph.id}
@@ -972,7 +972,7 @@ export default function ProjectDetail() {
               </Button>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 16 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))', gap: 16 }}>
               {buildings.map((b) => (
                 <div
                   key={b.id}
@@ -1117,7 +1117,7 @@ export default function ProjectDetail() {
             </Button>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: 20 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))', gap: 20 }}>
             {paymentPlans.map((pl) => {
               let milestonesList = [];
               if (Array.isArray(pl.milestones)) milestonesList = pl.milestones;

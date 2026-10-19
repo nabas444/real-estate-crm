@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Modal } from './ui.jsx';
 import { publicApi } from '../api.js';
 import { useToast } from './Toast.jsx';
 
 export default function ReviewSubmitModal({ open, onClose, onSuccess }) {
   const toast = useToast();
+  const [agencies, setAgencies] = useState([]);
   const [form, setForm] = useState({
     reviewer_name: '',
     reviewer_email: '',
@@ -13,10 +14,30 @@ export default function ReviewSubmitModal({ open, onClose, onSuccess }) {
     rating: 5,
     comment: '',
     target_type: 'agency',
-    target_title: 'NATSTONE HOMES Agency',
+    target_id: 1,
+    tenant_id: 1,
+    target_title: 'NATSTONE HOMES Flag',
   });
   const [hoverRating, setHoverRating] = useState(0);
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    publicApi
+      .get('/agencies')
+      .then((res) => {
+        const list = res.items || [];
+        setAgencies(list);
+        if (list.length > 0 && !form.target_id) {
+          setForm((prev) => ({
+            ...prev,
+            target_id: list[0].id,
+            tenant_id: list[0].id,
+            target_title: list[0].name,
+          }));
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   if (!open) return null;
 
@@ -56,7 +77,7 @@ export default function ReviewSubmitModal({ open, onClose, onSuccess }) {
     <Modal
       open={open}
       onClose={onClose}
-      title="Write a Review for NATSTONE HOMES"
+      title={`Write a Review for ${form.target_title || 'Platform Agency'}`}
       subtitle="Share your authentic feedback with our team and community"
       maxWidth={580}
     >
@@ -108,20 +129,16 @@ export default function ReviewSubmitModal({ open, onClose, onSuccess }) {
               Review Subject
             </label>
             <select
-              value={form.target_type}
+              value={form.target_id || ''}
               onChange={(e) => {
                 const val = e.target.value;
+                const match = agencies.find((a) => String(a.id) === String(val));
                 setForm({
                   ...form,
-                  target_type: val,
-                  target_title:
-                    val === 'agency'
-                      ? 'NATSTONE HOMES Agency'
-                      : val === 'property'
-                      ? 'Property Purchase/Lease'
-                      : val === 'agent'
-                      ? 'Advisory Agent'
-                      : 'Property Management Service',
+                  target_type: 'agency',
+                  target_id: match ? match.id : 1,
+                  tenant_id: match ? match.id : 1,
+                  target_title: match ? match.name : 'NATSTONE HOMES Platform',
                 });
               }}
               style={{
@@ -131,12 +148,19 @@ export default function ReviewSubmitModal({ open, onClose, onSuccess }) {
                 border: '1px solid #cbd5e1',
                 fontSize: 13.5,
                 background: '#ffffff',
+                fontWeight: 600,
+                color: '#1e293b',
               }}
             >
-              <option value="agency">NATSTONE HOMES Platform</option>
-              <option value="property">A Specific Property</option>
-              <option value="agent">An Advisory Agent</option>
-              <option value="service">Agency Service / Management</option>
+              {agencies.length === 0 ? (
+                <option value="1">NATSTONE HOMES Flag (Headquarters)</option>
+              ) : (
+                agencies.map((agency) => (
+                  <option key={agency.id} value={agency.id}>
+                    {agency.name} {agency.id === 1 ? '(Platform Headquarters)' : ''}
+                  </option>
+                ))
+              )}
             </select>
           </div>
 

@@ -75,7 +75,11 @@ router.get(
       SELECT * FROM invoices WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT 20
     `, [req.tenantId]);
 
-    const availablePlans = await many('SELECT * FROM plans WHERE is_active = true ORDER BY price_monthly ASC');
+    const availablePlans = await many(`
+      SELECT * FROM plans 
+      WHERE is_active = true 
+      ORDER BY COALESCE(display_order, 99) ASC, (CASE WHEN code = 'custom' THEN 999999 ELSE price_monthly END) ASC
+    `);
 
     const isIndividual = org.account_type === 'individual' || req.user.organization_account_type === 'individual';
     const maxUsers = isIndividual ? 1 : (org.max_users || subscription?.plan_max_users || 5);

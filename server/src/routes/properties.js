@@ -351,4 +351,49 @@ router.delete(
   })
 );
 
+// POST /api/properties/:id/marketplace-request — agency submits property for public marketplace placement
+router.post(
+  '/:id/marketplace-request',
+  requirePermission('properties:write'),
+  asyncHandler(async (req, res) => {
+    const { section = 'available', fee_offered = 0, notes = '' } = req.body;
+    const vals = [req.params.id];
+    let tenantScope = '';
+    if (req.tenantId) {
+      vals.push(req.tenantId);
+      tenantScope = 'AND tenant_id = $2';
+    }
+
+    const prop = await one(`SELECT * FROM properties WHERE id = $1 ${tenantScope}`, vals);
+    if (!prop) return res.status(404).json({ error: 'Property not found' });
+
+    const validSections = ['available', 'featured', 'projects'];
+    const safeSection = validSections.includes(section) ? section : 'available';
+
+    const updated = await one(
+      `UPDATE properties
+       SET marketplace_status = 'pending',
+           marketplace_section = $1,
+           marketplace_fee = $2,
+           marketplace_notes = $3,
+           marketplace_requested_at = NOW()
+       WHERE id = $4
+       RETURNING id, title, marketplace_status, marketplace_section, marketplace_fee, marketplace_requested_at`,
+      [safeSection, Number(fee_offered) || 0, notes, prop.id]
+    );
+
+    await logActivity(
+      req.user.id,
+      'update',
+      'property',
+      prop.id,
+      `${req.user.name} requested marketplace placement (${safeSection}) for "${prop.title}"`,
+      null,
+      prop.tenant_id
+    );
+
+    res.json({ ok: true, property: updated, message: 'Marketplace placement request submitted successfully' });
+  })
+);
+
 export default router;

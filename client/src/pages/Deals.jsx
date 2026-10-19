@@ -133,7 +133,7 @@ export default function Deals() {
 
         {view !== 'pipeline' && (
           <div className="filters" style={{ margin: 0 }}>
-            <div className="search" style={{ minWidth: 240 }}>
+            <div className="search" style={{ minWidth: 0, flex: '1 1 200px', maxWidth: '100%' }}>
               <Icon name="search" size={15} />
               <input placeholder="Search deals…" value={q} onChange={(e) => setQ(e.target.value)} />
             </div>

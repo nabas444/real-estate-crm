@@ -61,6 +61,38 @@ router.get(
   })
 );
 
+// GET /api/deals/pipeline — grouped by stage with count and value for Kanban
+router.get(
+  '/pipeline',
+  requirePermission('deals:read'),
+  asyncHandler(async (req, res) => {
+    const conds = [];
+    const vals = [];
+    if (req.tenantId) {
+      vals.push(req.tenantId);
+      conds.push(`d.tenant_id = $${vals.length}`);
+    } else if (req.isSuperAdmin && req.query.tenant_id) {
+      vals.push(req.query.tenant_id);
+      conds.push(`d.tenant_id = $${vals.length}`);
+    }
+    const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
+    const allDeals = await many(`${DEAL_SELECT} ${where} ORDER BY d.created_at DESC`, vals);
+
+    const pipeline = {};
+    for (const s of STAGES) {
+      pipeline[s] = { items: [], count: 0, value: 0 };
+    }
+    for (const d of allDeals) {
+      if (pipeline[d.stage]) {
+        pipeline[d.stage].items.push(d);
+        pipeline[d.stage].count += 1;
+        pipeline[d.stage].value += Number(d.value || 0);
+      }
+    }
+    res.json(pipeline);
+  })
+);
+
 // GET /api/deals/:id
 router.get(
   '/:id',

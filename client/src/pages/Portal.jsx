@@ -2,7 +2,7 @@ import { useEffect, useState, useMemo, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Icon from '../components/Icon.jsx';
 import { Badge, Button, Modal, PageLoading, EmptyState } from '../components/ui.jsx';
-import { publicApi, assetUrl } from '../api.js';
+import { publicApi, assetUrl, isValidUrl } from '../api.js';
 import { useToast } from '../components/Toast.jsx';
 import { useAuth } from '../auth.jsx';
 import { money, num, label as fmtLabel } from '../format.js';
@@ -12,6 +12,7 @@ import MultiTenantSection from '../components/MultiTenantSection.jsx';
 import TestimonialsSection from '../components/TestimonialsSection.jsx';
 import LocaleSelector from '../components/LocaleSelector.jsx';
 import { useI18n } from '../i18n/I18nContext.jsx';
+import { useCurrency } from '../context/CurrencyContext.jsx';
 import SEO from '../components/SEO.jsx';
 
 const HERO_BRANDS_LIST = [
@@ -30,15 +31,23 @@ export default function Portal() {
   const toast = useToast();
   const { user } = useAuth() || {};
   const { t } = useI18n();
+  const { activeMeta } = useCurrency();
 
   const [properties, setProperties] = useState(null);
   const [featuredList, setFeaturedList] = useState([]);
   const [agents, setAgents] = useState([]);
+  const [locationOptions, setLocationOptions] = useState([]);
   const [config, setConfig] = useState(null);
   const [statsData, setStatsData] = useState(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const moreMenuRef = useRef(null);
+
+  const getSafeLogo = (preferredUrl, fallbackUrl) => {
+    if (preferredUrl && isValidUrl(preferredUrl)) return assetUrl(preferredUrl);
+    if (fallbackUrl && isValidUrl(fallbackUrl)) return assetUrl(fallbackUrl);
+    return '/logo.webp';
+  };
 
   useEffect(() => {
     function handleClickOutside(e) {
@@ -318,12 +327,34 @@ export default function Portal() {
     return [1, '...', page - 1, page, page + 1, '...', totalPages];
   };
 
+  // Handle complete reset of search filters
+  const handleResetFilters = () => {
+    setListingType('');
+    setSelectedType('');
+    setPriceRange('');
+    setQ('');
+    setMinPrice('');
+    setMaxPrice('');
+    setBedrooms('');
+    setPage(1);
+    loadProperties(1, {
+      listingType: '',
+      selectedType: '',
+      priceRange: '',
+      q: '',
+      minPrice: '',
+      maxPrice: '',
+      bedrooms: '',
+    });
+  };
+
   useEffect(() => {
     publicApi.get('/config').then(setConfig).catch(() => {});
     publicApi.get('/featured').then((r) => setFeaturedList(r.items || [])).catch(() => {});
     publicApi.get('/agents').then((r) => setAgents(r.items || [])).catch(() => {});
     publicApi.get('/stats').then(setStatsData).catch(() => {});
     publicApi.get('/projects').then((r) => setPublicProjects(r.items || [])).catch(() => {});
+    publicApi.get('/locations').then((r) => setLocationOptions(r.items || [])).catch(() => {});
   }, []);
 
   const openPublicProjectDetails = async (proj) => {
@@ -471,10 +502,10 @@ export default function Portal() {
     }
   };
 
-  const heroReviews = statsData?.hero_stats?.reviews ?? 356;
-  const heroProjects = statsData?.hero_stats?.projects ?? 43;
-  const heroRating = statsData?.hero_stats?.positive_rating ?? 97;
-  const heroBrands = statsData?.hero_stats?.brands ?? 15000;
+  const heroReviews = statsData?.hero_stats?.reviews ?? 9;
+  const heroProjects = statsData?.hero_stats?.projects ?? 129;
+  const heroRating = statsData?.hero_stats?.positive_rating ?? 98;
+  const heroBrands = statsData?.hero_stats?.brands ?? 30;
 
   return (
     <div style={{ background: '#f8f7fc', minHeight: '100vh', color: 'var(--ink)', fontFamily: "'Manrope', system-ui, sans-serif" }}>
@@ -488,11 +519,12 @@ export default function Portal() {
           <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexShrink: 0, minWidth: 'max-content' }}>
             <a href="/" style={{ display: 'flex', alignItems: 'center', gap: 11, textDecoration: 'none', whiteSpace: 'nowrap', flexShrink: 0 }}>
               <img
-                src={config?.nav?.logo_url || config?.branding?.logoUrl || "/logo.webp"}
+                src={getSafeLogo(config?.nav?.logo_url, config?.branding?.logoUrl)}
                 alt={config?.nav?.brand_text || (config?.company_name || "NATSTONE HOMES")}
                 width="38"
                 height="38"
                 decoding="async"
+                onError={(e) => { e.currentTarget.src = '/logo.webp'; }}
                 style={{ height: 38, width: 38, objectFit: 'contain', flexShrink: 0 }}
               />
               <span style={{ marginRight: 20,fontWeight: 800, fontSize: 18.5, color: '#1e1b2e', letterSpacing: '-0.02em', whiteSpace: 'nowrap' }}>
@@ -588,127 +620,100 @@ export default function Portal() {
                         position: 'absolute',
                         top: 'calc(100% + 8px)',
                         left: 0,
-                        minWidth: 220,
+                        minWidth: 160,
                         background: '#ffffff',
-                        borderRadius: 12,
+                        borderRadius: 10,
                         boxShadow: '0 12px 32px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.04)',
                         border: '1px solid #eeebf8',
                         padding: '6px',
                         zIndex: 250,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 2,
                       }}
                     >
                       <a
                         href="#services"
                         onClick={() => setMoreMenuOpen(false)}
+                        className="portal-nav-link"
                         style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 10,
-                          padding: '9px 12px',
-                          borderRadius: 8,
+                          display: 'block',
+                          padding: '9px 14px',
+                          borderRadius: 6,
                           textDecoration: 'none',
-                          color: '#1e293b',
-                          fontSize: 13.5,
-                          fontWeight: 600,
-                          transition: 'background 0.15s ease',
+                          color: '#475569',
+                          fontSize: 14,
+                          fontWeight: 700,
+                          fontFamily: 'inherit',
+                          whiteSpace: 'nowrap',
+                          transition: 'all 0.15s ease',
                         }}
-                        onMouseEnter={(e) => (e.currentTarget.style.background = '#f8f7fd')}
-                        onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+                        onMouseEnter={(e) => {
+                          e.currentTarget.style.background = '#f8f7fd';
+                          e.currentTarget.style.color = 'var(--purple)';
+                        }}
+                        onMouseLeave={(e) => {
+                          e.currentTarget.style.background = 'transparent';
+                          e.currentTarget.style.color = '#475569';
+                        }}
                       >
-                        <span
-                          style={{
-                            width: 28,
-                            height: 28,
-                            borderRadius: 6,
-                            background: '#f3e8ff',
-                            color: 'var(--purple)',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                          }}
-                        >
-                          <Icon name="briefcase" size={14} />
-                        </span>
-                        <div>
-                          <div style={{ fontWeight: 700 }}>{t('nav.services', {}, 'Services')}</div>
-                          <div style={{ fontSize: 11, color: 'var(--muted)' }}>{t('nav.services_sub', {}, 'Our capabilities')}</div>
-                        </div>
+                        {t('nav.services', {}, 'Services')}
                       </a>
 
                       <a
                         href="#about"
                         onClick={() => setMoreMenuOpen(false)}
+                        className="portal-nav-link"
                         style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 10,
-                          padding: '9px 12px',
-                          borderRadius: 8,
+                          display: 'block',
+                          padding: '9px 14px',
+                          borderRadius: 6,
                           textDecoration: 'none',
-                          color: '#1e293b',
-                          fontSize: 13.5,
-                          fontWeight: 600,
-                          transition: 'background 0.15s ease',
+                          color: '#475569',
+                          fontSize: 14,
+                          fontWeight: 700,
+                          fontFamily: 'inherit',
+                          whiteSpace: 'nowrap',
+                          transition: 'all 0.15s ease',
                         }}
-                        onMouseEnter={(e) => (e.currentTarget.style.background = '#f8f7fd')}
-                        onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+                        onMouseEnter={(e) => {
+                          e.currentTarget.style.background = '#f8f7fd';
+                          e.currentTarget.style.color = 'var(--purple)';
+                        }}
+                        onMouseLeave={(e) => {
+                          e.currentTarget.style.background = 'transparent';
+                          e.currentTarget.style.color = '#475569';
+                        }}
                       >
-                        <span
-                          style={{
-                            width: 28,
-                            height: 28,
-                            borderRadius: 6,
-                            background: '#e0f2fe',
-                            color: '#0284c7',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                          }}
-                        >
-                          <Icon name="info" size={14} />
-                        </span>
-                        <div>
-                          <div style={{ fontWeight: 700 }}>{t('nav.about', {}, 'About Us')}</div>
-                          <div style={{ fontSize: 11, color: 'var(--muted)' }}>{t('nav.about_sub', {}, 'Company background')}</div>
-                        </div>
+                        {t('nav.about', {}, 'About Us')}
                       </a>
 
                       <a
                         href="#testimonials"
                         onClick={() => setMoreMenuOpen(false)}
+                        className="portal-nav-link"
                         style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 10,
-                          padding: '9px 12px',
-                          borderRadius: 8,
+                          display: 'block',
+                          padding: '9px 14px',
+                          borderRadius: 6,
                           textDecoration: 'none',
-                          color: '#1e293b',
-                          fontSize: 13.5,
-                          fontWeight: 600,
-                          transition: 'background 0.15s ease',
+                          color: '#475569',
+                          fontSize: 14,
+                          fontWeight: 700,
+                          fontFamily: 'inherit',
+                          whiteSpace: 'nowrap',
+                          transition: 'all 0.15s ease',
                         }}
-                        onMouseEnter={(e) => (e.currentTarget.style.background = '#f8f7fd')}
-                        onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+                        onMouseEnter={(e) => {
+                          e.currentTarget.style.background = '#f8f7fd';
+                          e.currentTarget.style.color = 'var(--purple)';
+                        }}
+                        onMouseLeave={(e) => {
+                          e.currentTarget.style.background = 'transparent';
+                          e.currentTarget.style.color = '#475569';
+                        }}
                       >
-                        <span
-                          style={{
-                            width: 28,
-                            height: 28,
-                            borderRadius: 6,
-                            background: '#fef3c7',
-                            color: '#d97706',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                          }}
-                        >
-                          <Icon name="star" size={14} />
-                        </span>
-                        <div>
-                          <div style={{ fontWeight: 700 }}>{t('nav.testimonials', {}, 'Testimonials')}</div>
-                          <div style={{ fontSize: 11, color: 'var(--muted)' }}>{t('nav.testimonials_sub', {}, 'Client stories')}</div>
-                        </div>
+                        {t('nav.testimonials', {}, 'Testimonials')}
                       </a>
                     </div>
                   )}
@@ -795,7 +800,7 @@ export default function Portal() {
                 }}
               >
                 <Icon name="user" size={13} />
-                {t('nav.staff_login', {}, 'Staff Login')}
+                {t('nav.login', {}, 'Login')}
               </a>
             )}
           </div>
@@ -823,11 +828,12 @@ export default function Portal() {
           <div className="portal-mobile-drawer-header">
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0, minWidth: 'max-content' }}>
               <img
-                src={config?.nav?.logo_url || config?.branding?.logoUrl || "/logo.webp"}
+                src={getSafeLogo(config?.nav?.logo_url, config?.branding?.logoUrl)}
                 alt={config?.nav?.brand_text || (config?.company_name || "NATSTONE HOMES")}
                 width="32"
                 height="32"
                 decoding="async"
+                onError={(e) => { e.currentTarget.src = '/logo.webp'; }}
                 style={{ height: 32, width: 32, objectFit: 'contain', flexShrink: 0 }}
               />
               <span style={{ fontWeight: 800, fontSize: 16.5, color: '#1e1b2e', letterSpacing: '-0.02em', whiteSpace: 'nowrap' }}>
@@ -1003,7 +1009,7 @@ export default function Portal() {
                 }}
                 onClick={() => setMobileMenuOpen(false)}
               >
-                <Icon name="user" size={16} /> {t('nav.staff_login', {}, 'Staff Login')}
+                <Icon name="user" size={16} /> {t('nav.login', {}, 'Login')}
               </a>
             )}
           </div>
@@ -1094,7 +1100,7 @@ export default function Portal() {
                     <input
                       type="text"
                       list="hero-locations-list"
-                      placeholder={t('portal.search_placeholder', {}, 'Mirpur Dohs, Dhaka')}
+                      placeholder={t('portal.search_placeholder', {}, 'Enter city, location, or neighborhood...')}
                       value={q}
                       onChange={(e) => setQ(e.target.value)}
                       onKeyDown={(e) => {
@@ -1103,13 +1109,19 @@ export default function Portal() {
                       className="hero-field-input"
                     />
                     <datalist id="hero-locations-list">
-                      <option value="Mirpur Dohs, Dhaka" />
-                      <option value="Downtown" />
-                      <option value="Midtown" />
-                      <option value="Westend" />
-                      <option value="Lakeside" />
-                      <option value="Hillcrest" />
-                      <option value="Century City, CA" />
+                      {locationOptions.length > 0 ? (
+                        locationOptions.map((loc, idx) => (
+                          <option key={idx} value={loc} />
+                        ))
+                      ) : (
+                        <>
+                          <option value="Bole, Addis Ababa" />
+                          <option value="Downtown" />
+                          <option value="Midtown" />
+                          <option value="Hillcrest" />
+                          <option value="Century City, CA" />
+                        </>
+                      )}
                     </datalist>
                   </div>
                 </div>
@@ -1134,11 +1146,11 @@ export default function Portal() {
                   </div>
                 </div>
 
-                {/* Price Range Section with $ and 150.00 - 200.00 */}
+                {/* Price Range Section with dynamic currency symbol */}
                 <div className="hero-filter-field hero-field-price">
                   <div className="hero-field-label">{t('portal.budget', {}, 'PRICE RANGE')}</div>
                   <div className="hero-field-input-wrap">
-                    <span className="hero-field-icon font-bold">$</span>
+                    <span className="hero-field-icon font-bold">{activeMeta?.symbol || '$'}</span>
                     <select
                       value={priceRange}
                       onChange={(e) => setPriceRange(e.target.value)}
@@ -1206,7 +1218,7 @@ export default function Portal() {
                 {/* Stat 1 */}
                 <div className="portal-stat-item">
                   <div className="portal-stat-num">
-                    <AnimatedCounter value={heroReviews} suffix="k+" duration={1800} />
+                    <AnimatedCounter value={heroReviews} suffix="+" duration={1800} />
                   </div>
                   <div className="portal-stat-lbl">Reviews</div>
                 </div>
@@ -1214,9 +1226,9 @@ export default function Portal() {
                 {/* Stat 2 */}
                 <div className="portal-stat-item">
                   <div className="portal-stat-num">
-                    <AnimatedCounter value={heroProjects} suffix="k" duration={1800} />
+                    <AnimatedCounter value={heroProjects} suffix="+" duration={1800} />
                   </div>
-                  <div className="portal-stat-lbl">Projects</div>
+                  <div className="portal-stat-lbl">Projects &amp; Properties</div>
                 </div>
 
                 {/* Stat 3 */}
@@ -1231,7 +1243,7 @@ export default function Portal() {
                 <div className="portal-trusted-stat">
                   <div className="portal-trusted-title">Trusted By</div>
                   <div className="portal-trusted-sub">
-                    <AnimatedCounter value={heroBrands} suffix="+" duration={1800} /> Famous brands
+                    <AnimatedCounter value={heroBrands} suffix="+" duration={1800} /> Famous brands &amp; agencies
                   </div>
                 </div>
               </>
@@ -1558,14 +1570,7 @@ export default function Portal() {
               action={
                 <Button
                   variant="primary"
-                  onClick={() => {
-                    setListingType('');
-                    setSelectedType('');
-                    setQ('');
-                    setMaxPrice('');
-                    setBedrooms('');
-                    setPage(1);
-                  }}
+                  onClick={handleResetFilters}
                 >
                   Reset Filters
                 </Button>
@@ -1624,9 +1629,33 @@ export default function Portal() {
                 </div>
 
                 <div style={{ padding: 18, display: 'flex', flexDirection: 'column', flex: 1 }}>
-                  <div style={{ fontSize: 20, fontWeight: 800, color: 'var(--purple)', marginBottom: 4 }}>
-                    {money(p.price, { fromCurrency: p.currency, showOriginal: true })}
-                    {p.listing_type === 'rent' ? '/mo' : ''}
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginBottom: 4 }}>
+                    <div style={{ fontSize: 20, fontWeight: 800, color: 'var(--purple)' }}>
+                      {money(p.price, { fromCurrency: p.currency, showOriginal: true })}
+                      {p.listing_type === 'rent' ? '/mo' : ''}
+                    </div>
+                    {p.agency_name && (
+                      <span
+                        style={{
+                          fontSize: 11,
+                          fontWeight: 700,
+                          color: '#475569',
+                          background: '#f1f5f9',
+                          padding: '2px 8px',
+                          borderRadius: 6,
+                          whiteSpace: 'nowrap',
+                          maxWidth: 150,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 4,
+                        }}
+                        title={`Listed by ${p.agency_name}`}
+                      >
+                        🏢 {p.agency_name}
+                      </span>
+                    )}
                   </div>
                   <div style={{ fontWeight: 800, fontSize: 16, marginBottom: 4 }}>{p.title}</div>
                   <div style={{ color: 'var(--muted)', fontSize: 12.5, display: 'flex', alignItems: 'center', gap: 4, marginBottom: 12 }}>
@@ -2324,10 +2353,10 @@ export default function Portal() {
               {config?.agents_section?.subheading || 'Trusted Professionals'}
             </div>
             <h2 style={{ fontSize: 32, fontWeight: 800, margin: '6px 0 10px' }}>
-              {config?.agents_section?.heading || 'Meet Our Real Estate Team'}
+              {config?.agents_section?.heading || 'Meet Our Platform Team'}
             </h2>
             <p style={{ maxWidth: 580, margin: '0 auto', color: 'var(--muted)', fontSize: 14.5 }}>
-              {config?.agents_section?.description || 'Our licensed advisors bring deep neighborhood knowledge, unmatched integrity, and dedicated client service.'}
+              {config?.agents_section?.description || 'Our platform leadership, senior brokers, and licensed advisors dedicated to client success across all participating agencies.'}
             </p>
           </div>
 
@@ -2811,7 +2840,7 @@ export default function Portal() {
                   </div>
                   <div>
                     <div style={{ fontWeight: 800, fontSize: 14 }}>{selectedProp.agent_name}</div>
-                    <div className="muted" style={{ fontSize: 12 }}>NATSTONE HOMES Property Representative</div>
+                    <div className="muted" style={{ fontSize: 12 }}>{selectedProp.agency_name || 'NATSTONE HOMES Platform'} Advisor</div>
                   </div>
                 </div>
 
@@ -3495,12 +3524,13 @@ export default function Portal() {
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 14 }}>
               <img
-                src={config?.footer?.logo_url || config?.nav?.logo_url || config?.branding?.logoUrl || "/logo.webp"}
+                src={getSafeLogo(config?.footer?.logo_url, config?.nav?.logo_url || config?.branding?.logoUrl)}
                 alt={config?.nav?.brand_text || (config?.company_name || "NATSTONE HOMES")}
                 width="40"
                 height="40"
                 loading="lazy"
                 decoding="async"
+                onError={(e) => { e.currentTarget.src = '/logo.webp'; }}
                 style={{ height: 40, width: 40, objectFit: 'contain' }}
               />
               <div>
@@ -3784,63 +3814,48 @@ export default function Portal() {
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 20, flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              onClick={() => setLegalModal('privacy')}
+            <a
+              href="/privacy"
               style={{
-                background: 'none',
-                border: 'none',
-                padding: 0,
-                color: 'rgba(255,255,255,0.65)',
+                color: 'rgba(255,255,255,0.7)',
                 fontSize: 12.5,
-                cursor: 'pointer',
                 textDecoration: 'underline',
                 textUnderlineOffset: 3,
                 transition: 'color 0.18s ease',
               }}
               onMouseEnter={(e) => (e.currentTarget.style.color = '#fff')}
-              onMouseLeave={(e) => (e.currentTarget.style.color = 'rgba(255,255,255,0.65)')}
+              onMouseLeave={(e) => (e.currentTarget.style.color = 'rgba(255,255,255,0.7)')}
             >
               Privacy Policy
-            </button>
-            <button
-              type="button"
-              onClick={() => setLegalModal('terms')}
+            </a>
+            <a
+              href="/terms"
               style={{
-                background: 'none',
-                border: 'none',
-                padding: 0,
-                color: 'rgba(255,255,255,0.65)',
+                color: 'rgba(255,255,255,0.7)',
                 fontSize: 12.5,
-                cursor: 'pointer',
                 textDecoration: 'underline',
                 textUnderlineOffset: 3,
                 transition: 'color 0.18s ease',
               }}
               onMouseEnter={(e) => (e.currentTarget.style.color = '#fff')}
-              onMouseLeave={(e) => (e.currentTarget.style.color = 'rgba(255,255,255,0.65)')}
+              onMouseLeave={(e) => (e.currentTarget.style.color = 'rgba(255,255,255,0.7)')}
             >
               Terms of Service
-            </button>
-            <button
-              type="button"
-              onClick={() => setLegalModal('fair_housing')}
+            </a>
+            <a
+              href="/fair-housing"
               style={{
-                background: 'none',
-                border: 'none',
-                padding: 0,
-                color: 'rgba(255,255,255,0.65)',
+                color: 'rgba(255,255,255,0.7)',
                 fontSize: 12.5,
-                cursor: 'pointer',
                 textDecoration: 'underline',
                 textUnderlineOffset: 3,
                 transition: 'color 0.18s ease',
               }}
               onMouseEnter={(e) => (e.currentTarget.style.color = '#fff')}
-              onMouseLeave={(e) => (e.currentTarget.style.color = 'rgba(255,255,255,0.65)')}
+              onMouseLeave={(e) => (e.currentTarget.style.color = 'rgba(255,255,255,0.7)')}
             >
               Fair Housing Pledge
-            </button>
+            </a>
 
             <a
               href={user ? (user.role === 'super_admin' ? '/admin' : '/dashboard') : '/login'}
@@ -3868,7 +3883,7 @@ export default function Portal() {
               }}
             >
               <Icon name="lock" size={12} />
-              <span>{user ? t('nav.crm_dashboard', {}, 'CRM Dashboard') : t('nav.staff_login', {}, 'Staff Login')}</span>
+              <span>{user ? t('nav.crm_dashboard', {}, 'CRM Dashboard') : t('nav.login', {}, 'Login')}</span>
             </a>
           </div>
         </div>

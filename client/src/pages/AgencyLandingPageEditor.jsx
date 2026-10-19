@@ -2,7 +2,8 @@ import { useEffect, useState, useRef } from 'react';
 import Layout from '../components/Layout.jsx';
 import Icon from '../components/Icon.jsx';
 import { Card, CardHead, Button, Badge, PageLoading, Tabs } from '../components/ui.jsx';
-import { api } from '../api.js';
+import ErrorBoundary from '../components/ErrorBoundary.jsx';
+import { api, assetUrl, isValidUrl } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import { useToast } from '../components/Toast.jsx';
 
@@ -10,7 +11,12 @@ import { useToast } from '../components/Toast.jsx';
 function ImageUploadField({ label, sub, value, onChange, category = 'section_background', entityId }) {
   const [uploading, setUploading] = useState(false);
   const [err, setErr] = useState(null);
+  const [previewError, setPreviewError] = useState(false);
   const fileInputRef = useRef(null);
+
+  useEffect(() => {
+    setPreviewError(false);
+  }, [value]);
 
   const handleFile = async (e) => {
     const file = e.target.files?.[0];
@@ -28,6 +34,7 @@ function ImageUploadField({ label, sub, value, onChange, category = 'section_bac
       const uploadedUrl = Array.isArray(res) ? res[0]?.url : res?.url;
       if (uploadedUrl) {
         onChange(uploadedUrl);
+        setPreviewError(false);
       }
     } catch (error) {
       setErr(error.message || 'Upload failed');
@@ -37,18 +44,57 @@ function ImageUploadField({ label, sub, value, onChange, category = 'section_bac
     }
   };
 
+  const handleTextChange = (raw) => {
+    if (!raw) {
+      setErr(null);
+      setPreviewError(false);
+      onChange('');
+      return;
+    }
+
+    // Check for multi-line pasted text (e.g., copied webpage content or prose)
+    if (/[\r\n\t]/.test(raw) || raw.length > 2048) {
+      setErr('Invalid URL: The input contains multiple lines or is too large. Please paste a direct image URL or use "Upload Image".');
+      return;
+    }
+
+    const trimmed = raw.trim();
+    if (!isValidUrl(trimmed)) {
+      setErr('Please enter a valid URL (starting with http://, https://, or /uploads/...).');
+    } else {
+      setErr(null);
+    }
+    onChange(trimmed);
+  };
+
+  const handlePaste = (e) => {
+    const text = e.clipboardData?.getData('text') || '';
+    if (/[\r\n\t]/.test(text) || text.length > 2048) {
+      e.preventDefault();
+      setErr('Pasted content rejected: multi-line text or document content cannot be used as an image URL.');
+    }
+  };
+
+  const hasValidUrl = value && typeof value === 'string' && isValidUrl(value) && !previewError;
+  const safeSrc = hasValidUrl ? assetUrl(value) : '';
+
   return (
     <div className="field full" style={{ marginBottom: 18 }}>
       <label style={{ display: 'block', fontWeight: 700, marginBottom: 4 }}>{label}</label>
       {sub && <div className="muted" style={{ fontSize: 12.5, marginBottom: 8 }}>{sub}</div>}
 
       <div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
-        {value ? (
+        {hasValidUrl && safeSrc ? (
           <div style={{ position: 'relative', width: 140, height: 80, borderRadius: 8, overflow: 'hidden', border: '1px solid #cbd5e1', background: '#f1f5f9' }}>
-            <img src={value} alt="Preview" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+            <img
+              src={safeSrc}
+              alt="Preview"
+              style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+              onError={() => setPreviewError(true)}
+            />
             <button
               type="button"
-              onClick={() => onChange('')}
+              onClick={() => { onChange(''); setErr(null); setPreviewError(false); }}
               style={{ position: 'absolute', top: 4, right: 4, background: 'rgba(0,0,0,0.65)', color: '#fff', border: 'none', borderRadius: '50%', width: 22, height: 22, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12 }}
               title="Remove image"
             >
@@ -56,20 +102,55 @@ function ImageUploadField({ label, sub, value, onChange, category = 'section_bac
             </button>
           </div>
         ) : (
-          <div style={{ width: 140, height: 80, borderRadius: 8, border: '2px dashed #cbd5e1', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#94a3b8', fontSize: 12, background: '#f8fafc' }}>
-            No image
+          <div
+            style={{
+              width: 140,
+              height: 80,
+              borderRadius: 8,
+              border: value ? '1px dashed #ef4444' : '2px dashed #cbd5e1',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              color: value ? '#dc2626' : '#94a3b8',
+              fontSize: 11,
+              background: value ? '#fef2f2' : '#f8fafc',
+              textAlign: 'center',
+              padding: 6,
+            }}
+          >
+            {value ? (
+              <>
+                <Icon name="alertTriangle" size={16} />
+                <span style={{ marginTop: 2 }}>Invalid image URL</span>
+              </>
+            ) : (
+              'No image'
+            )}
           </div>
         )}
 
-        <div style={{ flex: 1, minWidth: 260 }}>
-          <div style={{ display: 'flex', gap: 8, marginBottom: 6 }}>
+        <div style={{ flex: '1 1 200px', minWidth: 0, width: '100%' }}>
+          <div style={{ display: 'flex', gap: 8, marginBottom: 6, flexWrap: 'wrap' }}>
             <input
               type="text"
               placeholder="https://... or click Upload Image"
-              value={value || ''}
-              onChange={(e) => onChange(e.target.value)}
-              style={{ flex: 1 }}
+              value={typeof value === 'string' ? value : ''}
+              onChange={(e) => handleTextChange(e.target.value)}
+              onPaste={handlePaste}
+              style={{ flex: 1, borderColor: err ? '#ef4444' : undefined }}
             />
+            {value && (
+              <button
+                type="button"
+                className="btn btn-outline sm"
+                onClick={() => { onChange(''); setErr(null); setPreviewError(false); }}
+                title="Clear field"
+                style={{ color: '#64748b' }}
+              >
+                Clear
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-outline sm"
@@ -87,7 +168,7 @@ function ImageUploadField({ label, sub, value, onChange, category = 'section_bac
               onChange={handleFile}
             />
           </div>
-          {err && <div style={{ color: '#dc2626', fontSize: 12 }}>{err}</div>}
+          {err && <div style={{ color: '#dc2626', fontSize: 12, marginTop: 4 }}>{err}</div>}
         </div>
       </div>
     </div>
@@ -555,9 +636,9 @@ export default function AgencyLandingPageEditor() {
         </div>
       </div>
 
-      <div style={{ display: 'flex', gap: 24, alignItems: 'flex-start' }}>
+      <div className="editor-split-container" style={{ display: 'flex', gap: 24, alignItems: 'flex-start', flexWrap: 'wrap', width: '100%' }}>
         {/* Editor Main Content Area */}
-        <div style={{ flex: livePreviewOpen ? '1 1 55%' : '1 1 100%', minWidth: 0, maxWidth: livePreviewOpen ? '60%' : 920 }}>
+        <div className="editor-main-panel" style={{ flex: livePreviewOpen ? '1 1 520px' : '1 1 100%', minWidth: 0, maxWidth: livePreviewOpen ? '100%' : 920, width: '100%' }}>
           {/* Category Filter Pills */}
           <div style={{ display: 'flex', gap: 6, marginBottom: 12, overflowX: 'auto', paddingBottom: 2, flexWrap: 'wrap' }}>
             {CATEGORIES.map((cat) => {
@@ -595,6 +676,7 @@ export default function AgencyLandingPageEditor() {
 
           <Tabs tabs={visibleTabs} active={activeTab} onChange={setActiveTab} />
 
+          <ErrorBoundary compact title={`Editor Section (${activeTab})`}>
           {/* ── TAB: NAVIGATION ── */}
           {activeTab === 'nav' && (
             <Card>
@@ -668,7 +750,7 @@ export default function AgencyLandingPageEditor() {
                           list[idx].label = e.target.value;
                           updateSection('nav', { nav_links: list });
                         }}
-                        style={{ flex: '1 1 150px', minWidth: 120 }}
+                        style={{ flex: '1 1 130px', minWidth: 0, width: '100%' }}
                       />
                       <input
                         placeholder="Target URL / Anchor (e.g. #properties or /agencies)"
@@ -678,7 +760,7 @@ export default function AgencyLandingPageEditor() {
                           list[idx].href = e.target.value;
                           updateSection('nav', { nav_links: list });
                         }}
-                        style={{ flex: '1.5 1 200px', minWidth: 140 }}
+                        style={{ flex: '1.5 1 160px', minWidth: 0, width: '100%' }}
                       />
                       <div style={{ display: 'flex', gap: 4, flexShrink: 0, marginLeft: 'auto' }}>
                         <button
@@ -770,7 +852,7 @@ export default function AgencyLandingPageEditor() {
                           list[idx].label = e.target.value;
                           updateSection('nav', { action_buttons: list });
                         }}
-                        style={{ flex: '1 1 140px', minWidth: 120 }}
+                        style={{ flex: '1 1 120px', minWidth: 0, width: '100%' }}
                       />
                       <input
                         placeholder="Target URL (e.g. #contact)"
@@ -780,7 +862,7 @@ export default function AgencyLandingPageEditor() {
                           list[idx].href = e.target.value;
                           updateSection('nav', { action_buttons: list });
                         }}
-                        style={{ flex: '1.5 1 180px', minWidth: 140 }}
+                        style={{ flex: '1.5 1 150px', minWidth: 0, width: '100%' }}
                       />
                       <select
                         value={btn.style || 'secondary'}
@@ -789,7 +871,7 @@ export default function AgencyLandingPageEditor() {
                           list[idx].style = e.target.value;
                           updateSection('nav', { action_buttons: list });
                         }}
-                        style={{ flex: '0 0 130px', minWidth: 110 }}
+                        style={{ flex: '1 1 110px', minWidth: 0, width: '100%' }}
                       >
                         <option value="primary">Primary</option>
                         <option value="secondary">Secondary</option>
@@ -2027,13 +2109,17 @@ export default function AgencyLandingPageEditor() {
               </div>
             </Card>
           )}
+          </ErrorBoundary>
         </div>
 
         {/* ── Split Screen Live Preview Iframe ── */}
         {livePreviewOpen && (
           <div
+            className="editor-live-preview-panel"
             style={{
               flex: '1 1 45%',
+              minWidth: 0,
+              maxWidth: '100%',
               position: 'sticky',
               top: 20,
               height: 'calc(100vh - 120px)',
@@ -2060,12 +2146,25 @@ export default function AgencyLandingPageEditor() {
                 ↻ Refresh
               </button>
             </div>
-            <iframe
-              key={previewKey}
-              src={publicPageUrl}
-              title="Live Landing Page Preview"
-              style={{ width: '100%', height: '100%', border: 'none' }}
-            />
+            <ErrorBoundary
+              compact
+              title="Preview Frame Unavailable"
+              fallback={
+                <div style={{ padding: 32, textAlign: 'center' }}>
+                  <p style={{ color: '#64748b', fontSize: 13, marginBottom: 12 }}>Unable to render live preview frame.</p>
+                  <button type="button" className="btn btn-outline sm" onClick={() => setPreviewKey((k) => k + 1)}>
+                    ↻ Retry Preview
+                  </button>
+                </div>
+              }
+            >
+              <iframe
+                key={previewKey}
+                src={publicPageUrl}
+                title="Live Landing Page Preview"
+                style={{ width: '100%', height: '100%', border: 'none' }}
+              />
+            </ErrorBoundary>
           </div>
         )}
       </div>

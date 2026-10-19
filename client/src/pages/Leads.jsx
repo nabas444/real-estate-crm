@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import Layout from '../components/Layout.jsx';
 import { Card, Button, Badge, Avatar, Tabs, Modal, PageLoading, EmptyState, Skeleton, CardSkeleton, TableSkeleton } from '../components/ui.jsx';
 import Icon from '../components/Icon.jsx';
@@ -24,6 +25,8 @@ const EMPTY = { name: '', phone: '', email: '', source: 'website', intent: 'buy'
 
 export default function Leads() {
   const toast = useToast();
+  const [searchParams] = useSearchParams();
+  const targetLeadId = searchParams.get('id');
   const [view, setView] = useState('pipeline'); // 'pipeline' | 'all' | 'followups' | 'converted'
   const [pipeline, setPipeline] = useState(null);
   const [list, setList] = useState(null);
@@ -39,6 +42,18 @@ export default function Leads() {
   useEffect(() => { loadPipeline(); }, [loadPipeline]);
   useEffect(() => { loadList(); }, [loadList]);
   useEffect(() => { api.get('/users').then((u) => setAgents(u.filter((x) => ['agent', 'manager', 'admin'].includes(x.role)))).catch(() => {}); }, []);
+
+  useEffect(() => {
+    if (targetLeadId) {
+      api.get(`/leads/${targetLeadId}`)
+        .then((full) => {
+          if (full && full.id) {
+            setModal({ mode: 'edit', lead: full });
+          }
+        })
+        .catch(() => {});
+    }
+  }, [targetLeadId]);
 
   const move = async (id, stage) => {
     setPipeline((pl) => {
@@ -152,7 +167,7 @@ export default function Leads() {
 
         {view !== 'pipeline' && (
           <div className="filters" role="search" style={{ margin: 0, display: 'flex', gap: 8, alignItems: 'center' }}>
-            <div className="search" style={{ minWidth: 220 }}>
+            <div className="search" style={{ minWidth: 0, flex: '1 1 200px', maxWidth: '100%' }}>
               <Icon name="search" size={15} />
               <input placeholder="Search leads…" aria-label="Search leads" value={q} onChange={(e) => setQ(e.target.value)} />
             </div>

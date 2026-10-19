@@ -14,11 +14,29 @@ export function getToken() {
   return authToken;
 }
 
-/** Prefix a stored asset path (e.g. /uploads/x.jpg) with the API origin. */
+export function isValidUrl(url) {
+  if (!url || typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.length > 4096) return false;
+  // Disallow line breaks, tabs, or ASCII control characters
+  if (/[\r\n\t\x00-\x1F]/.test(trimmed)) return false;
+  // Disallow raw multi-word text blocks without protocol
+  if (/\s/.test(trimmed) && !trimmed.startsWith('data:image/')) return false;
+
+  // Valid protocols or relative paths
+  if (/^(https?:\/\/|data:image\/|blob:)/i.test(trimmed)) return true;
+  if (/^(\/|\.\/)[\w\-./%?#&=+~]+$/i.test(trimmed)) return true;
+  return false;
+}
+
+/** Prefix a stored asset path (e.g. /uploads/x.jpg) with the API origin safely. */
 export function assetUrl(path) {
-  if (!path) return '';
-  if (/^https?:\/\//i.test(path)) return path;
-  return `${API_BASE}${path}`;
+  if (!path || typeof path !== 'string') return '';
+  const trimmed = path.trim();
+  if (!isValidUrl(trimmed)) return '';
+  if (/^(https?:\/\/|data:image\/|blob:)/i.test(trimmed)) return trimmed;
+  const cleanPath = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  return `${API_BASE}${cleanPath}`;
 }
 
 async function request(method, path, body, isForm = false) {
@@ -64,13 +82,16 @@ export const api = {
   post: (path, body) => request('POST', path, body),
   put: (path, body) => request('PUT', path, body),
   patch: (path, body) => request('PATCH', path, body),
-  del: (path) => request('DELETE', path),
+  del: (path, body) => request('DELETE', path, body),
+  delete: (path, body) => request('DELETE', path, body),
   upload: (path, formData) => request('POST', path, formData, true),
 };
 
 export const publicApi = {
   get: (path) => request('GET', `/public${path}`),
   post: (path, body) => request('POST', `/public${path}`, body),
+  del: (path, body) => request('DELETE', `/public${path}`, body),
+  delete: (path, body) => request('DELETE', `/public${path}`, body),
 };
 
 let clientPortalToken = localStorage.getItem('client_portal_token') || null;

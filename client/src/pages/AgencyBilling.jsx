@@ -6,9 +6,12 @@ import { api } from '../api.js';
 import { formatCurrency, formatDate, fromNow } from '../format.js';
 import { useAuth } from '../auth.jsx';
 import { useToast } from '../components/Toast.jsx';
+import { useCurrency } from '../context/CurrencyContext.jsx';
+import { formatFeature } from '../planFeatures.jsx';
 
 export default function AgencyBilling() {
   const { user, refreshUser } = useAuth();
+  const { activeCurrency, rates } = useCurrency();
   const toast = useToast();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -20,6 +23,8 @@ export default function AgencyBilling() {
   const [pendingUpgradeRequest, setPendingUpgradeRequest] = useState(null);
   const [upgradeNotes, setUpgradeNotes] = useState('');
   const [manualSelectedPlanId, setManualSelectedPlanId] = useState('');
+  const [customSeatsNeeded, setCustomSeatsNeeded] = useState('');
+  const [customListingsNeeded, setCustomListingsNeeded] = useState('');
 
   const loadBilling = async () => {
     try {
@@ -250,7 +255,7 @@ export default function AgencyBilling() {
 
       {/* Status Indicators via StatCard when renewal is upcoming or past due */}
       {(isExpiredOrPastDue || isUrgentRenewal) && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16, marginBottom: 24 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 200px), 1fr))', gap: 16, marginBottom: 24 }}>
           <StatCard
             icon="calendar"
             tone={isExpiredOrPastDue ? 'red' : 'amber'}
@@ -263,7 +268,11 @@ export default function AgencyBilling() {
             icon="credit-card"
             tone="purple"
             label="Renewal Amount"
-            value={formatCurrency(sub.custom_price || sub.price_monthly || 0)}
+            value={
+              sub.plan_code === 'custom' && !sub.custom_price
+                ? 'Custom Quote'
+                : formatCurrency(sub.custom_price || sub.price_monthly || 0, { fromCurrency: 'USD' })
+            }
             delta={sub.billing_cycle || 'monthly'}
           />
           <StatCard
@@ -278,7 +287,7 @@ export default function AgencyBilling() {
       )}
 
       {/* Current Plan Overview & Usage Grid */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: 20, marginBottom: 24 }}>
+      <div className="responsive-two-col" style={{ marginBottom: 24 }}>
         {/* Current Plan Card */}
         <Card style={{ padding: 24, display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
           <div>
@@ -315,15 +324,19 @@ export default function AgencyBilling() {
             </div>
 
             <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, marginTop: 20 }}>
-              <span style={{ fontSize: 32, fontWeight: 800, color: 'var(--text)' }}>
-                {formatCurrency(sub.custom_price || sub.price_monthly || 0)}
+              <span style={{ fontSize: 30, fontWeight: 800, color: 'var(--text)' }}>
+                {sub.plan_code === 'custom' && !sub.custom_price
+                  ? 'Custom Negotiated Rate'
+                  : formatCurrency(sub.custom_price || sub.price_monthly || 0, { fromCurrency: 'USD' })}
               </span>
-              <span style={{ color: 'var(--muted)', fontSize: 14 }}>
-                / {sub.billing_cycle || 'month'}
-              </span>
+              {sub.plan_code !== 'custom' && (
+                <span style={{ color: 'var(--muted)', fontSize: 14 }}>
+                  / {sub.billing_cycle || 'month'}
+                </span>
+              )}
             </div>
 
-            <div style={{ marginTop: 16, paddingTop: 16, borderTop: '1px solid var(--border)', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14, fontSize: 13 }}>
+            <div style={{ marginTop: 16, paddingTop: 16, borderTop: '1px solid var(--border)', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 140px), 1fr))', gap: 14, fontSize: 13 }}>
               <div>
                 <div style={{ color: 'var(--muted)', fontSize: 11, textTransform: 'uppercase', fontWeight: 600 }}>Billing Model</div>
                 <div style={{ fontWeight: 600, marginTop: 2, textTransform: 'capitalize' }}>
@@ -414,7 +427,7 @@ export default function AgencyBilling() {
           </div>
 
           {/* Deals & Volume stats */}
-          <div style={{ background: 'var(--bg)', padding: '12px 16px', borderRadius: 8, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+          <div style={{ background: 'var(--bg)', padding: '12px 16px', borderRadius: 8, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 140px), 1fr))', gap: 12 }}>
             <div>
               <div style={{ fontSize: 11, color: 'var(--muted)', textTransform: 'uppercase', fontWeight: 600 }}>Total Closed Deals</div>
               <div style={{ fontSize: 18, fontWeight: 800, marginTop: 2 }}>{usage.total_deals || 0}</div>
@@ -431,7 +444,7 @@ export default function AgencyBilling() {
 
       {/* Available Plans Comparison */}
       <Card style={{ marginBottom: 24, padding: 24 }}>
-        <div style={{ marginBottom: 20 }}>
+        <div style={{ marginBottom: 16 }}>
           <h3 style={{ fontSize: 18, fontWeight: 800, margin: 0 }}>
             {isIndividual ? 'Your Solo Plan & Active Subscription' : 'Available Platform Tiers'}
           </h3>
@@ -442,9 +455,41 @@ export default function AgencyBilling() {
           </p>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 20 }}>
+        {/* Live Real-Time FX Rate Engine Banner */}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 12,
+            background: 'linear-gradient(90deg, #f0fdf4 0%, #eff6ff 100%)',
+            border: '1px solid #bbf7d0',
+            padding: '12px 18px',
+            borderRadius: 12,
+            marginBottom: 22,
+            fontSize: 13,
+            color: '#166534',
+            fontWeight: 600
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 24, height: 24, borderRadius: '50%', background: '#dcfce7', color: '#16a34a' }}>
+              <Icon name="coins" size={15} />
+            </span>
+            <span>
+              <strong>Real-Time Dynamic Exchange Rate:</strong> All ETB prices are calculated automatically using live market rates (<strong>1 USD = {rates?.ETB || 125.50} ETB</strong>).
+            </span>
+          </div>
+          <span style={{ fontSize: 11.5, fontWeight: 700, background: '#ffffff', color: '#15803d', border: '1px solid #86efac', padding: '2px 10px', borderRadius: 20 }}>
+            Live Currency FX Active
+          </span>
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))', gap: 20 }}>
           {(isIndividual ? plans.filter(p => p.audience === 'individual' || p.code === 'solo' || p.id === sub.plan_id) : plans).map((p) => {
             const isCurrent = p.id === sub.plan_id;
+            const isCustom = p.code === 'custom';
             let featureList = [];
             try {
               featureList = typeof p.features === 'string' ? JSON.parse(p.features) : (p.features || []);
@@ -456,13 +501,17 @@ export default function AgencyBilling() {
               <div
                 key={p.id}
                 style={{
-                  border: isCurrent ? '2px solid var(--brand)' : '1px solid var(--border)',
+                  border: isCurrent
+                    ? '2px solid var(--brand)'
+                    : isCustom
+                    ? '2px solid #0284c7'
+                    : '1px solid var(--border)',
                   borderRadius: 12,
                   padding: 22,
                   display: 'flex',
                   flexDirection: 'column',
                   justifyContent: 'space-between',
-                  background: isCurrent ? 'var(--bg)' : 'var(--surface)',
+                  background: isCurrent ? 'var(--bg)' : isCustom ? 'linear-gradient(180deg, #f0f9ff 0%, #ffffff 20%)' : 'var(--surface)',
                   position: 'relative'
                 }}
               >
@@ -486,33 +535,90 @@ export default function AgencyBilling() {
                   </span>
                 )}
 
+                {isCustom && !isCurrent && (
+                  <span
+                    style={{
+                      position: 'absolute',
+                      top: -12,
+                      right: 18,
+                      background: '#0284c7',
+                      color: '#fff',
+                      fontSize: 10,
+                      fontWeight: 800,
+                      padding: '3px 10px',
+                      borderRadius: 10,
+                      textTransform: 'uppercase',
+                      letterSpacing: 0.5
+                    }}
+                  >
+                    Negotiable / Enterprise
+                  </span>
+                )}
+
                 <div>
-                  <h4 style={{ fontSize: 18, fontWeight: 800, margin: 0 }}>{p.name}</h4>
+                  <h4 style={{ fontSize: 18, fontWeight: 800, margin: 0, color: isCustom ? '#0369a1' : 'inherit' }}>{p.name}</h4>
                   <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 4, minHeight: 34 }}>
-                    {p.description || 'Complete real estate workspace'}
+                    {p.description || (isCustom ? 'Tailored enterprise infrastructure based on company requirements & scale.' : 'Complete real estate workspace')}
                   </div>
 
-                  <div style={{ margin: '16px 0', display: 'flex', alignItems: 'baseline', gap: 4 }}>
-                    <span style={{ fontSize: 28, fontWeight: 800 }}>{formatCurrency(p.price_monthly)}</span>
-                    <span style={{ fontSize: 12, color: 'var(--muted)' }}>/mo</span>
-                  </div>
+                  {isCustom ? (
+                    <div style={{ margin: '16px 0', minHeight: 46 }}>
+                      <div style={{ fontSize: 24, fontWeight: 900, color: '#0369a1' }}>
+                        Custom / Negotiable
+                      </div>
+                      <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 2, fontWeight: 500 }}>
+                        Tailored pricing &amp; direct consultation
+                      </div>
+                    </div>
+                  ) : (
+                    <div style={{ margin: '16px 0', minHeight: 46 }}>
+                      <div style={{ display: 'flex', alignItems: 'baseline', gap: 4 }}>
+                        <span style={{ fontSize: 28, fontWeight: 800 }}>
+                          {formatCurrency(p.price_monthly, { fromCurrency: 'USD' })}
+                        </span>
+                        <span style={{ fontSize: 12, color: 'var(--muted)' }}>/mo</span>
+                      </div>
+                      <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 2 }}>
+                        Annual: {formatCurrency(p.price_annual || (p.price_monthly * 10), { fromCurrency: 'USD' })}/yr • Base ${parseFloat(p.price_monthly).toFixed(0)} USD
+                      </div>
+                    </div>
+                  )}
 
                   <div style={{ borderTop: '1px solid var(--border)', paddingTop: 14, marginBottom: 16, fontSize: 13 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-                      <Icon name="users" size={16} style={{ color: 'var(--brand)' }} />
-                      <span><strong>{p.max_users}</strong> {p.max_users === 1 ? 'Solo Seat' : 'Team User Seats'}</span>
+                      <Icon name="users" size={16} style={{ color: isCustom ? '#0284c7' : 'var(--brand)' }} />
+                      <span>
+                        <strong>{isCustom ? 'Custom / Tailored' : p.max_users}</strong> {isCustom ? 'Team User Seats' : (p.max_users === 1 ? 'Solo Seat' : 'Team User Seats')}
+                      </span>
                     </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-                      <Icon name="building" size={16} style={{ color: 'var(--brand)' }} />
-                      <span><strong>{p.max_properties}</strong> Property Listings</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
+                      <Icon name="building" size={16} style={{ color: isCustom ? '#0284c7' : 'var(--brand)' }} />
+                      <span>
+                        <strong>{isCustom ? 'Custom / Unlimited' : p.max_properties}</strong> Property Listings
+                      </span>
                     </div>
 
-                    {featureList.map((feat, idx) => (
-                      <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6, fontSize: 12, color: 'var(--text)' }}>
-                        <Icon name="check" size={14} style={{ color: '#16a34a' }} />
-                        <span>{feat}</span>
+                    <div style={{ borderTop: '1px dashed var(--border)', paddingTop: 10, marginTop: 4 }}>
+                      <div style={{ fontSize: 11, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--muted)', marginBottom: 8 }}>
+                        Capabilities Included
                       </div>
-                    ))}
+                      {featureList.map((feat, idx) => {
+                        const meta = formatFeature(feat);
+                        return (
+                          <div key={idx} style={{ display: 'flex', alignItems: 'flex-start', gap: 8, marginBottom: 8, fontSize: 12.5, lineHeight: 1.4 }}>
+                            <span style={{ color: '#16a34a', display: 'flex', alignItems: 'center', marginTop: 2, flexShrink: 0 }}>
+                              <Icon name="check" size={13} strokeWidth={2.5} />
+                            </span>
+                            <div>
+                              <div style={{ fontWeight: 700, color: 'var(--text)' }}>{meta.label}</div>
+                              {meta.description && (
+                                <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 1 }}>{meta.description}</div>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
                 </div>
 
@@ -520,6 +626,17 @@ export default function AgencyBilling() {
                   {isCurrent ? (
                     <button className="btn btn-outline" style={{ width: '100%' }} disabled>
                       Current Tier
+                    </button>
+                  ) : isCustom ? (
+                    <button
+                      className="btn btn-primary"
+                      style={{ width: '100%', background: '#0284c7', borderColor: '#0284c7' }}
+                      onClick={() => {
+                        setSelectedTierForUpgrade(p);
+                        setShowUpgradeModal(true);
+                      }}
+                    >
+                      <Icon name="mail" size={15} /> Inquire for Custom Plan
                     </button>
                   ) : (
                     <button
@@ -555,8 +672,9 @@ export default function AgencyBilling() {
             </p>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 20 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 250px), 1fr))', gap: 20 }}>
             {plans.filter((p) => p.audience === 'agency' || p.audience === 'both').map((p) => {
+              const isCustomTeam = p.code === 'custom';
               return (
                 <div
                   key={p.id}
@@ -571,24 +689,42 @@ export default function AgencyBilling() {
                   }}
                 >
                   <div>
-                    <h4 style={{ fontSize: 18, fontWeight: 800, margin: 0, color: '#4338ca' }}>{p.name}</h4>
+                    <h4 style={{ fontSize: 18, fontWeight: 800, margin: 0, color: isCustomTeam ? '#0284c7' : '#4338ca' }}>{p.name}</h4>
                     <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 4, minHeight: 34 }}>
                       {p.description || 'Full team agency plan with multi-seat collaboration'}
                     </div>
 
-                    <div style={{ margin: '16px 0', display: 'flex', alignItems: 'baseline', gap: 4 }}>
-                      <span style={{ fontSize: 28, fontWeight: 800, color: '#1e1b4b' }}>{formatCurrency(p.price_monthly)}</span>
-                      <span style={{ fontSize: 12, color: 'var(--muted)' }}>/mo</span>
-                    </div>
+                    {isCustomTeam ? (
+                      <div style={{ margin: '16px 0', minHeight: 46 }}>
+                        <div style={{ fontSize: 22, fontWeight: 900, color: '#0369a1' }}>
+                          Custom / Negotiable
+                        </div>
+                        <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 2 }}>
+                          Tailored team quotas &amp; custom contract
+                        </div>
+                      </div>
+                    ) : (
+                      <div style={{ margin: '16px 0', minHeight: 46 }}>
+                        <div style={{ display: 'flex', alignItems: 'baseline', gap: 4 }}>
+                          <span style={{ fontSize: 28, fontWeight: 800, color: '#1e1b4b' }}>
+                            {formatCurrency(p.price_monthly, { fromCurrency: 'USD' })}
+                          </span>
+                          <span style={{ fontSize: 12, color: 'var(--muted)' }}>/mo</span>
+                        </div>
+                        <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 2 }}>
+                          Annual: {formatCurrency(p.price_annual || (p.price_monthly * 10), { fromCurrency: 'USD' })}/yr • Base ${parseFloat(p.price_monthly).toFixed(0)} USD
+                        </div>
+                      </div>
+                    )}
 
                     <div style={{ borderTop: '1px solid var(--border)', paddingTop: 14, marginBottom: 16, fontSize: 13 }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
                         <Icon name="users" size={16} style={{ color: '#7c3aed' }} />
-                        <span><strong>{p.max_users}</strong> Team User Seats</span>
+                        <span><strong>{isCustomTeam ? 'Custom / Tailored' : p.max_users}</strong> Team User Seats</span>
                       </div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
                         <Icon name="building" size={16} style={{ color: '#7c3aed' }} />
-                        <span><strong>{p.max_properties}</strong> Property Listings</span>
+                        <span><strong>{isCustomTeam ? 'Custom / Unlimited' : p.max_properties}</strong> Property Listings</span>
                       </div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
                         <Icon name="shield" size={16} style={{ color: '#16a34a' }} />
@@ -600,13 +736,13 @@ export default function AgencyBilling() {
                   <div style={{ marginTop: 'auto', paddingTop: 14 }}>
                     <button
                       className="btn btn-primary"
-                      style={{ width: '100%', background: '#7c3aed', borderColor: '#7c3aed' }}
+                      style={{ width: '100%', background: isCustomTeam ? '#0284c7' : '#7c3aed', borderColor: isCustomTeam ? '#0284c7' : '#7c3aed' }}
                       onClick={() => {
                         setSelectedTierForUpgrade(p);
                         setShowUpgradeModal(true);
                       }}
                     >
-                      <Icon name="arrowUp" size={15} /> Upgrade to {p.name}
+                      <Icon name={isCustomTeam ? 'mail' : 'arrowUp'} size={15} /> {isCustomTeam ? 'Inquire for Custom Team' : `Upgrade to ${p.name}`}
                     </button>
                   </div>
                 </div>
@@ -775,126 +911,200 @@ export default function AgencyBilling() {
       )}
 
       {/* Upgrade Modal */}
-      {showUpgradeModal && (
-        <Modal
-          title={isIndividual ? `Upgrade to Team Account (${selectedTierForUpgrade?.name})` : `Request Upgrade to ${selectedTierForUpgrade?.name || 'Higher Tier'}`}
-          onClose={() => !upgrading && setShowUpgradeModal(false)}
-        >
-          <div style={{ padding: '6px 0 0' }}>
-            {isIndividual ? (
-              <p style={{ fontSize: 14, lineHeight: 1.6, color: '#334155', margin: '0 0 16px' }}>
-                You are currently operating on an <strong>Individual Agent Plan</strong>. Upgrading to the <strong>{selectedTierForUpgrade?.name}</strong> will instantly convert your workspace into a Team/Agency account, allowing you to invite agents, manage staff seats, and structure departments.
-              </p>
-            ) : (
-              <p style={{ fontSize: 14, lineHeight: 1.6, margin: '0 0 16px' }}>
-                To adjust subscription tiers, expand user seats, or configure customized commission rates, please contact our Platform Super Admin operations team or submit an upgrade request.
-              </p>
-            )}
+      {showUpgradeModal && (() => {
+        const targetPlan = selectedTierForUpgrade || plans.find((p) => String(p.id) === String(manualSelectedPlanId));
+        const isCustomTarget = targetPlan?.code === 'custom';
 
-            <div style={{ background: 'var(--bg)', border: '1px solid var(--border)', padding: 14, borderRadius: 10, margin: '16px 0', fontSize: 13, display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <div><strong>Workspace:</strong> {org.name} (#{org.id})</div>
-              <div><strong>Current Tier:</strong> {sub.plan_name || 'Standard'} ({org.account_type || 'individual'})</div>
-              {selectedTierForUpgrade ? (
-                <div style={{ color: 'var(--brand)', fontWeight: 600 }}>
-                  <strong>Target Plan:</strong> {selectedTierForUpgrade.name} ({formatCurrency(selectedTierForUpgrade.price_monthly)}/mo) • {selectedTierForUpgrade.max_users} Team Seats
-                </div>
-              ) : !isIndividual && (
-                <div style={{ marginTop: 6 }}>
-                  <label style={{ display: 'block', fontWeight: 600, marginBottom: 4 }}>Select Desired Plan Tier *</label>
-                  <select
-                    className="form-control"
-                    style={{ width: '100%', padding: '8px 10px', borderRadius: 6, border: '1px solid var(--border)' }}
-                    value={manualSelectedPlanId}
-                    onChange={(e) => setManualSelectedPlanId(e.target.value)}
-                  >
-                    <option value="">-- Choose Plan Tier --</option>
-                    {plans.filter((p) => p.id !== sub.plan_id).map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name} ({formatCurrency(p.price_monthly)}/mo, {p.max_users} seats, {p.max_properties} listings)
-                      </option>
-                    ))}
-                  </select>
+        return (
+          <Modal
+            title={
+              isCustomTarget
+                ? 'Request Custom Enterprise Quote & Consultation'
+                : isIndividual
+                ? `Upgrade to Team Account (${targetPlan?.name || 'Higher Tier'})`
+                : `Request Upgrade to ${targetPlan?.name || 'Higher Tier'}`
+            }
+            onClose={() => !upgrading && setShowUpgradeModal(false)}
+          >
+            <div style={{ padding: '6px 0 0' }}>
+              {isCustomTarget ? (
+                <p style={{ fontSize: 13.5, lineHeight: 1.6, color: '#334155', margin: '0 0 16px' }}>
+                  The <strong>Custom Enterprise Plan</strong> provides bespoke infrastructure for developers, multi-branch brokerages, and institutional portfolios. Our executive team will contact you directly to structure a tailored contract, custom user quotas, and dedicated SLA terms.
+                </p>
+              ) : isIndividual ? (
+                <p style={{ fontSize: 14, lineHeight: 1.6, color: '#334155', margin: '0 0 16px' }}>
+                  You are currently operating on an <strong>Individual Agent Plan</strong>. Upgrading to the <strong>{targetPlan?.name}</strong> will instantly convert your workspace into a Team/Agency account, allowing you to invite agents, manage staff seats, and structure departments.
+                </p>
+              ) : (
+                <p style={{ fontSize: 14, lineHeight: 1.6, margin: '0 0 16px' }}>
+                  To adjust subscription tiers, expand user seats, or configure customized commission rates, please submit an upgrade request for Platform Super Admin review.
+                </p>
+              )}
+
+              <div style={{ background: 'var(--bg)', border: '1px solid var(--border)', padding: 14, borderRadius: 10, margin: '16px 0', fontSize: 13, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div><strong>Workspace:</strong> {org.name} (#{org.id})</div>
+                <div><strong>Current Tier:</strong> {sub.plan_name || 'Standard'} ({org.account_type || 'individual'})</div>
+                {targetPlan ? (
+                  <div style={{ color: isCustomTarget ? '#0369a1' : 'var(--brand)', fontWeight: 600 }}>
+                    <strong>Target Plan:</strong> {targetPlan.name} (
+                    {isCustomTarget
+                      ? 'Custom / Negotiable • Bespoke Quotas'
+                      : `${formatCurrency(targetPlan.price_monthly, { fromCurrency: 'USD' })}/mo • ${targetPlan.max_users} Team Seats`
+                    })
+                  </div>
+                ) : !isIndividual && (
+                  <div style={{ marginTop: 6 }}>
+                    <label style={{ display: 'block', fontWeight: 600, marginBottom: 4 }}>Select Desired Plan Tier *</label>
+                    <select
+                      className="form-control"
+                      style={{ width: '100%', padding: '8px 10px', borderRadius: 6, border: '1px solid var(--border)' }}
+                      value={manualSelectedPlanId}
+                      onChange={(e) => setManualSelectedPlanId(e.target.value)}
+                    >
+                      <option value="">-- Choose Plan Tier --</option>
+                      {plans.filter((p) => p.id !== sub.plan_id).map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.code === 'custom'
+                            ? `${p.name} (Custom / Negotiable — Bespoke Quotas)`
+                            : `${p.name} (${formatCurrency(p.price_monthly, { fromCurrency: 'USD' })}/mo, ${p.max_users} seats, ${p.max_properties} listings)`
+                          }
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
+
+              {/* Custom Quota Requirements inputs if Custom Enterprise */}
+              {isCustomTarget && (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 140px), 1fr))', gap: 12, marginBottom: 16 }}>
+                  <div>
+                    <label style={{ display: 'block', fontSize: 12.5, fontWeight: 700, marginBottom: 4 }}>
+                      Estimated Staff Seats Needed
+                    </label>
+                    <input
+                      placeholder="e.g. 50, 150, 500..."
+                      value={customSeatsNeeded}
+                      onChange={(e) => setCustomSeatsNeeded(e.target.value)}
+                      style={{ width: '100%', borderRadius: 8, border: '1px solid var(--border)', padding: '8px 12px', fontSize: 13 }}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: 12.5, fontWeight: 700, marginBottom: 4 }}>
+                      Estimated Property Listings
+                    </label>
+                    <input
+                      placeholder="e.g. 5,000, 25,000..."
+                      value={customListingsNeeded}
+                      onChange={(e) => setCustomListingsNeeded(e.target.value)}
+                      style={{ width: '100%', borderRadius: 8, border: '1px solid var(--border)', padding: '8px 12px', fontSize: 13 }}
+                    />
+                  </div>
                 </div>
               )}
-            </div>
 
-            {!isIndividual && (
               <div style={{ marginBottom: 16 }}>
                 <label style={{ display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 4 }}>
-                  Notes / Business Justification (Optional)
+                  {isCustomTarget
+                    ? 'Specific Requirements & Features (Branding, API, SLA, Custom Invoicing)'
+                    : 'Notes / Business Justification (Optional)'}
                 </label>
                 <textarea
                   rows={3}
                   style={{ width: '100%', borderRadius: 8, border: '1px solid var(--border)', padding: '8px 12px', fontSize: 13, resize: 'vertical' }}
-                  placeholder="e.g. Scaling team with 15 new agents this quarter..."
+                  placeholder={
+                    isCustomTarget
+                      ? 'e.g. Need custom white-label domain, dedicated webhook endpoints, and annual invoice billing with negotiable terms...'
+                      : 'e.g. Scaling team with 15 new agents this quarter...'
+                  }
                   value={upgradeNotes}
                   onChange={(e) => setUpgradeNotes(e.target.value)}
                 />
               </div>
-            )}
 
-            {!isIndividual && pendingUpgradeRequest && pendingUpgradeRequest.status === 'pending' && (
-              <div style={{ background: '#fffbeb', border: '1px solid #fde68a', padding: '10px 14px', borderRadius: 8, fontSize: 12, color: '#92400e', marginBottom: 14 }}>
-                <strong>Notice:</strong> You already have a pending upgrade request for <strong>{pendingUpgradeRequest.requested_plan_name}</strong> submitted on {formatDate(pendingUpgradeRequest.created_at)}. Please wait for superadmin review before submitting another.
-              </div>
-            )}
+              {!isIndividual && pendingUpgradeRequest && pendingUpgradeRequest.status === 'pending' && (
+                <div style={{ background: '#fffbeb', border: '1px solid #fde68a', padding: '10px 14px', borderRadius: 8, fontSize: 12, color: '#92400e', marginBottom: 14 }}>
+                  <strong>Notice:</strong> You already have a pending upgrade request for <strong>{pendingUpgradeRequest.requested_plan_name}</strong> submitted on {formatDate(pendingUpgradeRequest.created_at)}. Please wait for superadmin review before submitting another.
+                </div>
+              )}
 
-            <div className="modal-foot" style={{ margin: '20px -24px -24px -24px', padding: '16px 24px' }}>
-              <button className="btn btn-outline" onClick={() => setShowUpgradeModal(false)} disabled={upgrading}>
-                Cancel
-              </button>
-              <button
-                className="btn btn-primary"
-                disabled={upgrading || (!isIndividual && pendingUpgradeRequest?.status === 'pending')}
-                onClick={async () => {
-                  if (isIndividual && selectedTierForUpgrade) {
-                    try {
-                      setUpgrading(true);
-                      const res = await api.post('/tenant/upgrade-to-agency', { plan_id: selectedTierForUpgrade.id });
-                      await refreshUser();
-                      await loadBilling();
-                      setShowUpgradeModal(false);
-                      toast.success(res.message || 'Successfully upgraded to Team/Agency account! You can now invite staff.');
-                    } catch (err) {
-                      toast.error(err.message || 'Upgrade failed');
-                    } finally {
-                      setUpgrading(false);
+              <div className="modal-foot" style={{ margin: '20px -24px -24px -24px', padding: '16px 24px' }}>
+                <button className="btn btn-outline" onClick={() => setShowUpgradeModal(false)} disabled={upgrading}>
+                  Cancel
+                </button>
+                <button
+                  className="btn btn-primary"
+                  style={isCustomTarget ? { background: '#0284c7', borderColor: '#0284c7' } : {}}
+                  disabled={upgrading || (!isIndividual && pendingUpgradeRequest?.status === 'pending')}
+                  onClick={async () => {
+                    if (isIndividual && selectedTierForUpgrade && selectedTierForUpgrade.code !== 'custom') {
+                      try {
+                        setUpgrading(true);
+                        const res = await api.post('/tenant/upgrade-to-agency', { plan_id: selectedTierForUpgrade.id });
+                        await refreshUser();
+                        await loadBilling();
+                        setShowUpgradeModal(false);
+                        toast.success(res.message || 'Successfully upgraded to Team/Agency account! You can now invite staff.');
+                      } catch (err) {
+                        toast.error(err.message || 'Upgrade failed');
+                      } finally {
+                        setUpgrading(false);
+                      }
+                    } else {
+                      const finalTarget = targetPlan;
+                      if (!finalTarget) {
+                        toast.error('Please select a target plan to request an upgrade.');
+                        return;
+                      }
+                      if (finalTarget.id === sub.plan_id) {
+                        toast.error('You are already subscribed to this plan.');
+                        return;
+                      }
+
+                      let compiledNotes = upgradeNotes;
+                      if (isCustomTarget) {
+                        compiledNotes = `[Custom Enterprise Inquiry] Seats: ${customSeatsNeeded || 'Tailored'}, Listings: ${customListingsNeeded || 'Bespoke'}, Requirements: ${upgradeNotes || 'Standard consultation requested'}`;
+                      }
+
+                      try {
+                        setUpgrading(true);
+                        const res = await api.post('/tenant/upgrade-request', {
+                          requested_plan_id: finalTarget.id,
+                          notes: compiledNotes
+                        });
+                        setShowUpgradeModal(false);
+                        setUpgradeNotes('');
+                        setCustomSeatsNeeded('');
+                        setCustomListingsNeeded('');
+                        setManualSelectedPlanId('');
+                        await loadBilling();
+                        toast.success(
+                          isCustomTarget
+                            ? 'Your Custom Enterprise consultation request has been submitted! Platform Super Admin has been notified.'
+                            : (res.message || 'Upgrade request registered. Platform Super Admin has been notified.')
+                        );
+                      } catch (err) {
+                        toast.error(err.message || 'Failed to submit upgrade request');
+                      } finally {
+                        setUpgrading(false);
+                      }
                     }
-                  } else {
-                    const targetPlan = selectedTierForUpgrade || plans.find((p) => String(p.id) === String(manualSelectedPlanId));
-                    if (!targetPlan) {
-                      toast.error('Please select a target plan to request an upgrade.');
-                      return;
-                    }
-                    if (targetPlan.id === sub.plan_id) {
-                      toast.error('You are already subscribed to this plan.');
-                      return;
-                    }
-                    try {
-                      setUpgrading(true);
-                      const res = await api.post('/tenant/upgrade-request', {
-                        requested_plan_id: targetPlan.id,
-                        notes: upgradeNotes
-                      });
-                      setShowUpgradeModal(false);
-                      setUpgradeNotes('');
-                      setManualSelectedPlanId('');
-                      await loadBilling();
-                      toast.success(res.message || 'Upgrade request registered. Platform Super Admin has been notified.');
-                    } catch (err) {
-                      toast.error(err.message || 'Failed to submit upgrade request');
-                    } finally {
-                      setUpgrading(false);
-                    }
+                  }}
+                >
+                  {upgrading
+                    ? 'Submitting Request...'
+                    : isCustomTarget
+                    ? 'Submit Enterprise Consultation Request'
+                    : isIndividual
+                    ? 'Confirm & Upgrade to Team Account'
+                    : 'Submit Upgrade Request'
                   }
-                }}
-              >
-                {upgrading ? 'Submitting Request...' : (isIndividual ? 'Confirm & Upgrade to Team Account' : 'Submit Upgrade Request')}
-              </button>
+                </button>
+              </div>
             </div>
-          </div>
-        </Modal>
-      )}
+          </Modal>
+        );
+      })()}
     </Layout>
   );
 }

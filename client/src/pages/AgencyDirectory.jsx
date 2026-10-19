@@ -4,6 +4,7 @@ import Icon from '../components/Icon.jsx';
 import { Badge, Button, Modal, PageLoading, EmptyState } from '../components/ui.jsx';
 import SEO from '../components/SEO.jsx';
 import { publicApi, assetUrl } from '../api.js';
+import { money } from '../format.js';
 import { useToast } from '../components/Toast.jsx';
 import { useAuth } from '../auth.jsx';
 
@@ -398,8 +399,8 @@ export default function AgencyDirectory() {
               flexWrap: 'wrap'
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 200, paddingLeft: 8 }}>
-              <Icon name="search" size={18} style={{ color: '#94a3b8' }} />
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: '1 1 180px', minWidth: 0, paddingLeft: 8 }}>
+              <Icon name="search" size={18} style={{ color: '#94a3b8', flexShrink: 0 }} />
               <input
                 type="text"
                 placeholder="Search agencies by name or location…"
@@ -492,7 +493,7 @@ export default function AgencyDirectory() {
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fill, minmax(350px, 1fr))',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 280px), 1fr))',
               gap: 24,
             }}
           >
@@ -800,7 +801,7 @@ export default function AgencyDirectory() {
                 </p>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 16 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))', gap: 16 }}>
                 {/* Option A: Independent Solo Agent */}
                 <div
                   onClick={() => {
@@ -998,7 +999,10 @@ export default function AgencyDirectory() {
                       .filter((p) => !p.audience || p.audience === 'both' || p.audience === applyForm.account_type)
                       .map((p) => (
                         <option key={p.id} value={p.id}>
-                          {p.name} (${parseFloat(p.price_monthly).toFixed(0)}/mo) — {p.max_users} user seat{p.max_users > 1 ? 's' : ''}, {p.max_properties} listings
+                          {p.code === 'custom'
+                            ? `${p.name} (Custom / Negotiable — Bespoke Enterprise Quota)`
+                            : `${p.name} (${money(p.price_monthly, { fromCurrency: 'USD' })}/mo) — ${p.max_users} user seat${p.max_users > 1 ? 's' : ''}, ${p.max_properties} listings`
+                          }
                         </option>
                       ))}
                   </select>

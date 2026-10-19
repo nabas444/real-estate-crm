@@ -9,6 +9,7 @@ const Portal = lazy(() => import('./pages/Portal.jsx'));
 const ClientPortal = lazy(() => import('./pages/ClientPortal.jsx'));
 const AgencyDirectory = lazy(() => import('./pages/AgencyDirectory.jsx'));
 const AgencyPublicPage = lazy(() => import('./pages/AgencyPublicPage.jsx'));
+const Legal = lazy(() => import('./pages/Legal.jsx'));
 
 // Authentication Pages (Lazy Loaded)
 const Login = lazy(() => import('./pages/Login.jsx'));
@@ -87,6 +88,9 @@ export default function App() {
         <Route path="/client-portal/verify" element={<ClientPortal />} />
         <Route path="/agencies" element={<AgencyDirectory />} />
         <Route path="/agency/:slug" element={<AgencyPublicPage />} />
+        <Route path="/privacy" element={<Legal tab="privacy" />} />
+        <Route path="/terms" element={<Legal tab="terms" />} />
+        <Route path="/fair-housing" element={<Legal tab="fair-housing" />} />
 
         <Route
           path="/login"

@@ -1,6 +1,6 @@
-import { useEffect, isValidElement } from 'react';
+import { useState, useEffect, isValidElement } from 'react';
 import Icon from './Icon.jsx';
-import { assetUrl } from '../api.js';
+import { assetUrl, isValidUrl } from '../api.js';
 import { initials, label as fmtLabel } from '../format.js';
 
 export function Card({ children, className = '', ...rest }) {
@@ -48,10 +48,25 @@ export function Badge({ status, children }) {
 }
 
 export function Avatar({ src, name = '', size = 40, square = false }) {
+  const [loadError, setLoadError] = useState(false);
   const cls = square ? 'avatar avatar-sq' : 'avatar';
   const style = { width: size, height: size, fontSize: size * 0.38 };
-  if (src) {
-    return <img className={cls} style={style} width={size} height={size} loading="lazy" decoding="async" src={assetUrl(src)} alt={name} />;
+  const safeSrc = src && isValidUrl(src) ? assetUrl(src) : '';
+
+  if (safeSrc && !loadError) {
+    return (
+      <img
+        className={cls}
+        style={style}
+        width={size}
+        height={size}
+        loading="lazy"
+        decoding="async"
+        src={safeSrc}
+        alt={name}
+        onError={() => setLoadError(true)}
+      />
+    );
   }
   return (
     <span className={cls} style={style} title={name}>

@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { NavLink, useNavigate, useLocation } from 'react-router-dom';
 import Icon from './Icon.jsx';
-import { Avatar, Modal, Badge } from './ui.jsx';
+import { Avatar, Modal, Badge, Card, Button } from './ui.jsx';
+import ErrorBoundary from './ErrorBoundary.jsx';
 import { useAuth, can } from '../auth.jsx';
 import { api, getToken } from '../api.js';
 import { fromNow, dateTime } from '../format.js';
 import { useI18n } from '../i18n/I18nContext.jsx';
 import LocaleSelector from './LocaleSelector.jsx';
+import NotificationHistoryModal from './NotificationHistoryModal.jsx';
 
 const SUPER_ADMIN_NAV = [
   { to: '/admin', icon: 'home', label: 'Platform Overview', end: true },
@@ -14,6 +16,7 @@ const SUPER_ADMIN_NAV = [
   { to: '/admin/plans', icon: 'layers', label: 'Plans & Tiers' },
   { to: '/admin/invoices', icon: 'dollar', label: 'Platform Invoices' },
   { to: '/admin/audit-logs', icon: 'file', label: 'Global Audit Logs' },
+  { to: '/leads', icon: 'target', label: 'Platform Leads & Inquiries' },
   { to: '/settings/landing-page', icon: 'feather', label: 'Flagship Portal Editor' },
 ];
 
@@ -210,6 +213,9 @@ function Notifications() {
   const [items, setItems] = useState([]);
   const [unread, setUnread] = useState(0);
   const [selectedNotification, setSelectedNotification] = useState(null);
+  const [showHistory, setShowHistory] = useState(false);
+  const [selectedIds, setSelectedIds] = useState(new Set());
+  const [deleting, setDeleting] = useState(false);
   const ref = useRef(null);
   const navigate = useNavigate();
 
@@ -231,14 +237,52 @@ function Notifications() {
     let es = null;
     let reconnectTimer = null;
     let isMounted = true;
+    let retryCount = 0;
+    const maxRetries = 5;
+
+    function getBackoffDelay(count) {
+      // 5s, 10s, 20s, 40s, max 60s
+      return Math.min(60000, 5000 * Math.pow(2, count));
+    }
+
+    async function checkAuthAndConnect() {
+      if (!isMounted) return;
+      const currentToken = getToken();
+      if (!currentToken) return;
+
+      // If we've had consecutive failures, test auth first before opening EventSource
+      if (retryCount >= 2) {
+        try {
+          await api.get('/notifications');
+        } catch (err) {
+          // If auth failed (e.g. 401 Session expired), api.request already handled redirect/cleanup.
+          console.warn('[SSE Notifications] Auth check failed; pausing stream connection:', err.message);
+          return;
+        }
+      }
+
+      connect();
+    }
 
     function connect() {
       if (!isMounted) return;
+      const currentToken = getToken();
+      if (!currentToken) return;
+
+      if (retryCount >= maxRetries) {
+        console.warn(`[SSE Notifications] Pausing reconnection after ${maxRetries} consecutive failures.`);
+        return;
+      }
+
       const apiBase = import.meta.env.VITE_API_URL || '';
-      const sseUrl = `${apiBase}/api/notifications/stream?token=${encodeURIComponent(token)}`;
+      const sseUrl = `${apiBase}/api/notifications/stream?token=${encodeURIComponent(currentToken)}`;
 
       try {
         es = new EventSource(sseUrl);
+
+        es.onopen = () => {
+          retryCount = 0;
+        };
 
         es.addEventListener('notification', (e) => {
           try {
@@ -280,20 +324,33 @@ function Notifications() {
             es = null;
           }
           if (isMounted) {
-            reconnectTimer = setTimeout(connect, 5000);
+            const delay = getBackoffDelay(retryCount);
+            retryCount++;
+            reconnectTimer = setTimeout(checkAuthAndConnect, delay);
           }
         };
       } catch (err) {
         if (isMounted) {
-          reconnectTimer = setTimeout(connect, 5000);
+          const delay = getBackoffDelay(retryCount);
+          retryCount++;
+          reconnectTimer = setTimeout(checkAuthAndConnect, delay);
         }
       }
     }
 
     connect();
 
+    const onWindowFocus = () => {
+      if (isMounted && (!es || es.readyState === EventSource.CLOSED)) {
+        retryCount = 0;
+        checkAuthAndConnect();
+      }
+    };
+    window.addEventListener('focus', onWindowFocus);
+
     return () => {
       isMounted = false;
+      window.removeEventListener('focus', onWindowFocus);
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (es) es.close();
     };
@@ -312,6 +369,62 @@ function Notifications() {
       await api.patch('/notifications/read-all');
     } catch {
       load();
+    }
+  };
+
+  const toggleSelect = (e, id) => {
+    e.stopPropagation();
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const handleSelectAll = (e) => {
+    e.stopPropagation();
+    if (selectedIds.size === items.length) {
+      setSelectedIds(new Set());
+    } else {
+      setSelectedIds(new Set(items.map((i) => i.id)));
+    }
+  };
+
+  const handleDeleteSelected = async (e) => {
+    e.stopPropagation();
+    if (selectedIds.size === 0) return;
+    const count = selectedIds.size;
+    if (!window.confirm(`Delete ${count} selected notification${count > 1 ? 's' : ''}?`)) return;
+
+    try {
+      setDeleting(true);
+      await api.post('/notifications/delete-batch', {
+        ids: Array.from(selectedIds)
+      });
+      setItems((prev) => prev.filter((item) => !selectedIds.has(item.id)));
+      setSelectedIds(new Set());
+      load();
+    } catch (err) {
+      alert('Failed to delete notifications: ' + err.message);
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const handleDeleteSingle = async (e, id) => {
+    e.stopPropagation();
+    try {
+      await (api.delete || api.del)(`/notifications/${id}`);
+      setItems((prev) => prev.filter((item) => item.id !== id));
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+      load();
+    } catch (err) {
+      alert('Failed to delete notification: ' + err.message);
     }
   };
 
@@ -344,8 +457,9 @@ function Notifications() {
       {open && (
         <>
           <div className="dropdown-backdrop" onClick={() => setOpen(false)} />
-          <div className="dropdown notifications-dropdown">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '14px 16px', borderBottom: '1px solid var(--line)' }}>
+          <div className="dropdown notifications-dropdown" style={{ width: 380 }}>
+            {/* Header */}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 16px', borderBottom: '1px solid var(--line)' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <strong style={{ fontSize: 14 }}>Notifications</strong>
                 {unread > 0 && (
@@ -354,16 +468,41 @@ function Notifications() {
                   </span>
                 )}
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                {unread > 0 && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                {selectedIds.size > 0 ? (
                   <button
                     type="button"
-                    className="link"
-                    style={{ fontSize: 12, border: 'none', background: 'transparent', padding: 0, cursor: 'pointer' }}
-                    onClick={markAll}
+                    onClick={handleDeleteSelected}
+                    disabled={deleting}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 4,
+                      background: '#fee2e2',
+                      color: '#dc2626',
+                      border: '1px solid #fca5a5',
+                      borderRadius: 6,
+                      padding: '3px 8px',
+                      fontSize: 11.5,
+                      fontWeight: 700,
+                      cursor: 'pointer'
+                    }}
+                    title="Delete all selected notifications"
                   >
-                    Mark all read
+                    <Icon name="trash" size={12} />
+                    <span>Delete ({selectedIds.size})</span>
                   </button>
+                ) : (
+                  unread > 0 && (
+                    <button
+                      type="button"
+                      className="link"
+                      style={{ fontSize: 12, border: 'none', background: 'transparent', padding: 0, cursor: 'pointer' }}
+                      onClick={markAll}
+                    >
+                      Mark all read
+                    </button>
+                  )
                 )}
                 <button
                   type="button"
@@ -387,23 +526,161 @@ function Notifications() {
                 </button>
               </div>
             </div>
-            <div className="notifications-list" style={{ maxHeight: 380, overflowY: 'auto' }}>
+
+            {/* Selection Toolbar when notifications exist */}
+            {items.length > 0 && (
+              <div style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                padding: '6px 16px',
+                background: 'var(--bg-subtle, #f8fafc)',
+                borderBottom: '1px solid var(--line, #e2e8f0)',
+                fontSize: 11.5,
+                color: 'var(--muted)'
+              }}>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer', userSelect: 'none' }}>
+                  <input
+                    type="checkbox"
+                    checked={selectedIds.size === items.length && items.length > 0}
+                    onChange={handleSelectAll}
+                    style={{ width: 14, height: 14, cursor: 'pointer' }}
+                  />
+                  <span>Select all</span>
+                </label>
+                {selectedIds.size > 0 && (
+                  <span style={{ fontWeight: 700, color: '#4f46e5' }}>
+                    {selectedIds.size} selected
+                  </span>
+                )}
+              </div>
+            )}
+
+            {/* Notification items list */}
+            <div className="notifications-list" style={{ maxHeight: 330, overflowY: 'auto' }}>
               {items.length === 0 && (
                 <div style={{ padding: '28px 16px', textAlign: 'center', color: 'var(--muted)', fontSize: 13 }}>
                   No notifications
                 </div>
               )}
-              {items.map((n) => (
-                <div key={n.id} className={`dd-item ${n.read ? '' : 'unread'}`} onClick={() => click(n)}>
-                  <div className="dd-title" style={{ fontWeight: 800, fontSize: 13, color: 'var(--ink)' }}>{n.title}</div>
-                  {n.body && <div className="dd-body" style={{ fontSize: 12, color: 'var(--muted)', marginTop: 2, lineHeight: 1.4 }}>{n.body}</div>}
-                  <div className="dd-time" style={{ fontSize: 11, color: 'var(--muted-2)', marginTop: 4 }}>{fromNow(n.created_at)}</div>
-                </div>
-              ))}
+              {items.map((n) => {
+                const isSelected = selectedIds.has(n.id);
+                return (
+                  <div
+                    key={n.id}
+                    className={`dd-item ${n.read ? '' : 'unread'}`}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'flex-start',
+                      gap: 10,
+                      background: isSelected ? '#f5f3ff' : undefined,
+                      padding: '10px 14px',
+                      position: 'relative',
+                      cursor: 'pointer'
+                    }}
+                    onClick={() => click(n)}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={isSelected}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => toggleSelect(e, n.id)}
+                      style={{ marginTop: 2, width: 15, height: 15, cursor: 'pointer' }}
+                      aria-label="Select notification"
+                    />
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div className="dd-title" style={{ fontWeight: 800, fontSize: 13, color: 'var(--ink)' }}>{n.title}</div>
+                      {n.body && <div className="dd-body" style={{ fontSize: 12, color: 'var(--muted)', marginTop: 2, lineHeight: 1.45, whiteSpace: 'pre-line' }}>{n.body}</div>}
+                      <div className="dd-time" style={{ fontSize: 11, color: 'var(--muted-2)', marginTop: 4 }}>{fromNow(n.created_at)}</div>
+                    </div>
+                    <button
+                      type="button"
+                      title="Delete this notification"
+                      onClick={(e) => handleDeleteSingle(e, n.id)}
+                      style={{
+                        border: 'none',
+                        background: 'transparent',
+                        color: '#94a3b8',
+                        cursor: 'pointer',
+                        padding: 4,
+                        borderRadius: 4,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        marginTop: 1,
+                        transition: 'all 0.15s ease'
+                      }}
+                      onMouseEnter={(e) => {
+                        e.currentTarget.style.color = '#ef4444';
+                        e.currentTarget.style.background = '#fee2e2';
+                      }}
+                      onMouseLeave={(e) => {
+                        e.currentTarget.style.color = '#94a3b8';
+                        e.currentTarget.style.background = 'transparent';
+                      }}
+                    >
+                      <Icon name="trash" size={13} />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Dropdown Footer: See History Button */}
+            <div style={{
+              padding: '10px 14px',
+              borderTop: '1px solid var(--line)',
+              background: '#ffffff',
+              display: 'flex',
+              gap: 8
+            }}>
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  setShowHistory(true);
+                }}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                  width: '100%',
+                  background: '#f8fafc',
+                  color: '#334155',
+                  border: '1px solid #cbd5e1',
+                  borderRadius: 7,
+                  padding: '7px 12px',
+                  fontSize: 12.5,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  transition: 'all 0.15s ease'
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.background = '#e0e7ff';
+                  e.currentTarget.style.color = '#4338ca';
+                  e.currentTarget.style.borderColor = '#c7d2fe';
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.background = '#f8fafc';
+                  e.currentTarget.style.color = '#334155';
+                  e.currentTarget.style.borderColor = '#cbd5e1';
+                }}
+              >
+                <Icon name="clock" size={14} />
+                <span>See History</span>
+              </button>
             </div>
           </div>
         </>
       )}
+
+      {/* Notification History Modal */}
+      <NotificationHistoryModal
+        isOpen={showHistory}
+        onClose={() => setShowHistory(false)}
+        onNotificationChange={load}
+      />
 
       {/* Notification Detail View Modal */}
       {selectedNotification && (
@@ -431,7 +708,7 @@ function Notifications() {
                   }}
                   style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
                 >
-                  <span>Open related page</span>
+                  <span>{selectedNotification.link?.startsWith('/leads') ? 'View Lead in Pipeline' : 'Open related page'}</span>
                   <Icon name="arrowRight" size={14} />
                 </button>
               )}
@@ -448,9 +725,107 @@ function Notifications() {
               </span>
             </div>
 
-            <div style={{ fontSize: 14, color: 'var(--ink)', lineHeight: 1.6, marginBottom: 16 }}>
+            <div style={{ fontSize: 14, color: 'var(--ink)', lineHeight: 1.6, marginBottom: 16, whiteSpace: 'pre-line' }}>
               {selectedNotification.body}
             </div>
+
+            {/* Contact Inquiry Information Card */}
+            {selectedNotification.metadata && typeof selectedNotification.metadata === 'object' && (selectedNotification.metadata.contact_name || selectedNotification.metadata.contact_phone || selectedNotification.metadata.contact_email || selectedNotification.metadata.message) && (
+              <div
+                style={{
+                  background: 'linear-gradient(to bottom, #f8faff, #f1f5f9)',
+                  border: '1.5px solid #cbd5e1',
+                  borderRadius: 10,
+                  padding: '16px',
+                  marginTop: 12,
+                  marginBottom: 14,
+                  boxShadow: '0 1px 3px rgba(0,0,0,0.04)'
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#2563eb' }}>
+                    <Icon name="user" size={14} />
+                    <span>Contact Inquiry Information</span>
+                  </div>
+                  {selectedNotification.metadata.is_platform_inquiry ? (
+                    <span style={{ fontSize: 11, background: '#fef3c7', color: '#92400e', padding: '2px 8px', borderRadius: 12, fontWeight: 700 }}>
+                      Platform Marketplace
+                    </span>
+                  ) : selectedNotification.metadata.source ? (
+                    <span style={{ fontSize: 11, background: '#e0e7ff', color: '#4338ca', padding: '2px 8px', borderRadius: 12, fontWeight: 700 }}>
+                      {selectedNotification.metadata.source}
+                    </span>
+                  ) : null}
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px 16px' }}>
+                  {selectedNotification.metadata.contact_name && (
+                    <div>
+                      <div style={{ fontSize: 11, color: 'var(--muted)', fontWeight: 600 }}>Contact Name</div>
+                      <div style={{ fontSize: 14, fontWeight: 800, color: 'var(--ink)', marginTop: 2 }}>{selectedNotification.metadata.contact_name}</div>
+                    </div>
+                  )}
+                  {selectedNotification.metadata.contact_phone && (
+                    <div>
+                      <div style={{ fontSize: 11, color: 'var(--muted)', fontWeight: 600 }}>Phone</div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 2 }}>
+                        <a href={`tel:${selectedNotification.metadata.contact_phone}`} style={{ fontSize: 13, fontWeight: 700, color: '#2563eb', textDecoration: 'none' }}>
+                          {selectedNotification.metadata.contact_phone}
+                        </a>
+                        <a
+                          href={`https://wa.me/${selectedNotification.metadata.contact_phone.replace(/[^0-9]/g, '')}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          title="Chat on WhatsApp"
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 4,
+                            padding: '2px 6px',
+                            borderRadius: 4,
+                            background: '#dcfce7',
+                            color: '#15803d',
+                            fontSize: 11,
+                            fontWeight: 700,
+                            textDecoration: 'none'
+                          }}
+                        >
+                          <Icon name="messageCircle" size={12} /> WhatsApp
+                        </a>
+                      </div>
+                    </div>
+                  )}
+                  {selectedNotification.metadata.contact_email && (
+                    <div>
+                      <div style={{ fontSize: 11, color: 'var(--muted)', fontWeight: 600 }}>Email Address</div>
+                      <div style={{ marginTop: 2 }}>
+                        <a href={`mailto:${selectedNotification.metadata.contact_email}`} style={{ fontSize: 13, fontWeight: 700, color: '#2563eb', textDecoration: 'none' }}>
+                          {selectedNotification.metadata.contact_email}
+                        </a>
+                      </div>
+                    </div>
+                  )}
+                  {(selectedNotification.metadata.property_title || selectedNotification.metadata.project_name) && (
+                    <div>
+                      <div style={{ fontSize: 11, color: 'var(--muted)', fontWeight: 600 }}>Listing / Project</div>
+                      <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink)', marginTop: 2 }}>
+                        {selectedNotification.metadata.property_title || selectedNotification.metadata.project_name}
+                        {selectedNotification.metadata.property_ref && <span style={{ color: 'var(--muted)', marginLeft: 4 }}>({selectedNotification.metadata.property_ref})</span>}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {selectedNotification.metadata.message && (
+                  <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid #e2e8f0' }}>
+                    <div style={{ fontSize: 11, color: 'var(--muted)', fontWeight: 600, marginBottom: 4 }}>Inquiry Message</div>
+                    <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 6, padding: '10px 12px', fontSize: 13, color: '#1e293b', lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>
+                      {selectedNotification.metadata.message}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Structured Event Metadata */}
             {selectedNotification.metadata && typeof selectedNotification.metadata === 'object' && Object.keys(selectedNotification.metadata).length > 0 && (
@@ -669,7 +1044,49 @@ export default function Layout({ title, subtitle, actions, right, children }) {
           actions={actions}
           onToggleMobile={() => setMobileOpen((o) => !o)}
         />
-        {children}
+        <ErrorBoundary
+          title={title ? `${title} View Encountered an Error` : 'Section Encountered an Error'}
+          fallback={({ error, reset }) => (
+            <div style={{ padding: 32, display: 'flex', justifyContent: 'center', width: '100%' }}>
+              <Card style={{ maxWidth: 640, width: '100%', textAlign: 'center', padding: '36px 24px' }}>
+                <div
+                  style={{
+                    width: 52,
+                    height: 52,
+                    borderRadius: '50%',
+                    background: '#fee2e2',
+                    color: '#dc2626',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    marginBottom: 16,
+                  }}
+                >
+                  <Icon name="alertTriangle" size={26} />
+                </div>
+                <h2 style={{ fontSize: 19, fontWeight: 800, color: '#0f172a', marginBottom: 8 }}>
+                  {title || 'This View Encountered an Issue'}
+                </h2>
+                <p style={{ color: '#64748b', fontSize: 13.5, marginBottom: 20, wordBreak: 'break-word', lineHeight: 1.5 }}>
+                  {error?.message || 'A localized rendering error occurred in this view. Your navigation and sidebar remain active.'}
+                </p>
+                <div style={{ display: 'flex', gap: 12, justifyContent: 'center' }}>
+                  <Button variant="ghost" onClick={reset}>
+                    Try Again
+                  </Button>
+                  <Button variant="outline" onClick={() => (window.location.href = '/dashboard')}>
+                    Back to Dashboard
+                  </Button>
+                  <Button variant="primary" onClick={() => window.location.reload()}>
+                    Reload Page
+                  </Button>
+                </div>
+              </Card>
+            </div>
+          )}
+        >
+          {children}
+        </ErrorBoundary>
       </div>
       {right && <div className="right-panel">{right}</div>}
     </div>

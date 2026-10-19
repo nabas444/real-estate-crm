@@ -5,9 +5,12 @@ import { Card, CardHead, StatCard, Badge, Button, Modal, Avatar, PageLoading } f
 import { api } from '../../api.js';
 import { money, num, dateShort } from '../../format.js';
 import { useToast } from '../../components/Toast.jsx';
+import { useCurrency } from '../../context/CurrencyContext.jsx';
+import { FEATURE_CATALOG, FeatureRow, FeatureBadge, formatFeature } from '../../planFeatures.jsx';
 
 export default function SubscriptionsPlans() {
   const toast = useToast();
+  const { activeCurrency, rates } = useCurrency();
   const [plans, setPlans] = useState([]);
   const [subscriptions, setSubscriptions] = useState([]);
   const [upgradeRequests, setUpgradeRequests] = useState([]);
@@ -29,6 +32,9 @@ export default function SubscriptionsPlans() {
     features: '',
     is_active: true
   });
+  const [selectedFeatures, setSelectedFeatures] = useState([]);
+  const [customFeatureInput, setCustomFeatureInput] = useState('');
+  const [useRawFeatures, setUseRawFeatures] = useState(false);
   const [savingPlan, setSavingPlan] = useState(false);
 
   const loadData = async () => {
@@ -85,18 +91,29 @@ export default function SubscriptionsPlans() {
 
   const openEditPlan = (p) => {
     setSelectedPlan(p);
-    const feats = Array.isArray(p.features)
-      ? p.features.join('\n')
-      : (typeof p.features === 'string' ? p.features : '');
+    let featArr = [];
+    if (Array.isArray(p.features)) {
+      featArr = p.features;
+    } else if (typeof p.features === 'string') {
+      try {
+        featArr = JSON.parse(p.features);
+      } catch {
+        featArr = p.features.split('\n').map((s) => s.trim()).filter(Boolean);
+      }
+    }
+    setSelectedFeatures(featArr);
+    setCustomFeatureInput('');
+    setUseRawFeatures(false);
+
     setPlanForm({
       name: p.name,
       code: p.code,
       description: p.description || '',
-      price_monthly: p.price_monthly || p.base_price || 0,
-      price_annual: p.price_annual || (p.price_monthly * 10) || 0,
+      price_monthly: p.price_monthly !== undefined ? p.price_monthly : (p.base_price || 0),
+      price_annual: p.price_annual !== undefined ? p.price_annual : ((p.price_monthly || 0) * 10),
       max_users: p.max_users || p.user_limit || 5,
       max_properties: p.max_properties || p.property_limit || 50,
-      features: feats,
+      features: featArr.join('\n'),
       is_active: p.is_active !== undefined ? p.is_active : p.active
     });
     setShowPlanModal(true);
@@ -104,6 +121,11 @@ export default function SubscriptionsPlans() {
 
   const openNewPlan = () => {
     setSelectedPlan(null);
+    const defaults = ['crm.core', 'properties.basic', 'leads.basic', 'reports.basic', 'portal.public'];
+    setSelectedFeatures(defaults);
+    setCustomFeatureInput('');
+    setUseRawFeatures(false);
+
     setPlanForm({
       name: '',
       code: '',
@@ -112,23 +134,51 @@ export default function SubscriptionsPlans() {
       price_annual: 990,
       max_users: 10,
       max_properties: 200,
-      features: 'Full CRM Suite\nMulti-agent management\nFinancial reporting\nPriority support',
+      features: defaults.join('\n'),
       is_active: true
     });
     setShowPlanModal(true);
+  };
+
+  const toggleFeature = (key) => {
+    setSelectedFeatures((prev) => {
+      const exists = prev.some((f) => f.toLowerCase() === key.toLowerCase());
+      if (exists) {
+        return prev.filter((f) => f.toLowerCase() !== key.toLowerCase());
+      } else {
+        return [...prev, key];
+      }
+    });
+  };
+
+  const handleAddCustomFeature = (e) => {
+    if (e) e.preventDefault();
+    const val = customFeatureInput.trim();
+    if (!val) return;
+    if (!selectedFeatures.some((f) => f.toLowerCase() === val.toLowerCase())) {
+      setSelectedFeatures((prev) => [...prev, val]);
+    }
+    setCustomFeatureInput('');
+  };
+
+  const handleRemoveFeature = (key) => {
+    setSelectedFeatures((prev) => prev.filter((f) => f !== key));
   };
 
   const handleSavePlan = async (e) => {
     e.preventDefault();
     try {
       setSavingPlan(true);
-      const featureList = planForm.features.split('\n').map((s) => s.trim()).filter(Boolean);
+      const featureList = useRawFeatures
+        ? planForm.features.split('\n').map((s) => s.trim()).filter(Boolean)
+        : selectedFeatures;
+
       const payload = {
         ...planForm,
-        price_monthly: parseFloat(planForm.price_monthly),
-        price_annual: parseFloat(planForm.price_annual),
-        max_users: parseInt(planForm.max_users, 10),
-        max_properties: parseInt(planForm.max_properties, 10),
+        price_monthly: parseFloat(planForm.price_monthly) || 0,
+        price_annual: parseFloat(planForm.price_annual) || 0,
+        max_users: parseInt(planForm.max_users, 10) || 1,
+        max_properties: parseInt(planForm.max_properties, 10) || 1,
         features: featureList
       };
 
@@ -191,17 +241,48 @@ export default function SubscriptionsPlans() {
           icon="dollar"
           tone="blue"
           label="Subscription MRR"
-          value={money(totalMRR)}
-          delta={`ARR: ${money(totalMRR * 12, { compact: true })}`}
+          value={money(totalMRR, { fromCurrency: 'USD' })}
+          delta={`ARR: ${money(totalMRR * 12, { fromCurrency: 'USD', compact: true })}`}
           deltaDir="up"
         />
         <StatCard
           icon="pieChart"
           tone="orange"
           label="Average Rev / Tenant"
-          value={money(avgARPU)}
+          value={money(avgARPU, { fromCurrency: 'USD' })}
           delta="Monthly average"
         />
+      </div>
+
+      {/* ── Live Real-Time Exchange Rate Banner ── */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: 12,
+          background: 'linear-gradient(90deg, #f0fdf4 0%, #eff6ff 100%)',
+          border: '1px solid #bbf7d0',
+          padding: '12px 20px',
+          borderRadius: 14,
+          marginBottom: 24,
+          boxShadow: '0 1px 3px rgba(0,0,0,0.04)'
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 26, height: 26, borderRadius: '50%', background: '#dcfce7', color: '#16a34a' }}>
+            <Icon name="coins" size={15} />
+          </span>
+          <div style={{ fontSize: 13, color: '#166534' }}>
+            <strong>Real-Time Dynamic Exchange Rate:</strong> All ETB prices are calculated automatically from live market rates (<strong>1 USD = {rates?.ETB || 125.50} ETB</strong>). Base currency is stored in USD.
+          </div>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <span style={{ fontSize: 11.5, fontWeight: 700, background: '#ffffff', color: '#15803d', border: '1px solid #86efac', padding: '3px 10px', borderRadius: 20 }}>
+            Live Rate Active
+          </span>
+        </div>
       </div>
 
       {/* ── Plan Pricing Tiers Grid ── */}
@@ -218,6 +299,7 @@ export default function SubscriptionsPlans() {
           }
 
           const isPro = plan.code === 'professional';
+          const isCustom = plan.code === 'custom';
 
           return (
             <div
@@ -230,8 +312,13 @@ export default function SubscriptionsPlans() {
                 padding: '24px 26px',
                 position: 'relative',
                 borderRadius: 'var(--radius-lg, 16px)',
-                border: isPro ? '2px solid var(--purple-2)' : '1px solid var(--line)',
-                boxShadow: isPro ? '0 12px 28px -8px rgba(109, 40, 217, 0.18)' : 'var(--shadow)'
+                border: isPro ? '2px solid var(--purple-2)' : isCustom ? '2px solid #0284c7' : '1px solid var(--line)',
+                boxShadow: isPro
+                  ? '0 12px 28px -8px rgba(109, 40, 217, 0.18)'
+                  : isCustom
+                  ? '0 12px 28px -8px rgba(2, 132, 199, 0.18)'
+                  : 'var(--shadow)',
+                background: isCustom ? 'linear-gradient(180deg, #f0f9ff 0%, #ffffff 18%)' : '#ffffff'
               }}
             >
               {isPro && (
@@ -254,6 +341,26 @@ export default function SubscriptionsPlans() {
                 </div>
               )}
 
+              {isCustom && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: -12,
+                    right: 24,
+                    background: '#0284c7',
+                    color: '#fff',
+                    fontSize: 11,
+                    fontWeight: 800,
+                    padding: '3px 12px',
+                    borderRadius: 20,
+                    letterSpacing: '0.04em',
+                    boxShadow: '0 4px 10px rgba(2, 132, 199, 0.3)'
+                  }}
+                >
+                  NEGOTIABLE / ENTERPRISE
+                </div>
+              )}
+
               <div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 6 }}>
                   <div>
@@ -270,20 +377,38 @@ export default function SubscriptionsPlans() {
                 </div>
 
                 <div style={{ fontSize: 13, color: 'var(--muted)', minHeight: 40, marginTop: 8, lineHeight: 1.4 }}>
-                  {plan.description || 'Comprehensive real estate brokerage management tier.'}
+                  {plan.description || (isCustom ? 'Tailored enterprise workspace for large brokers, developers and custom needs.' : 'Comprehensive real estate brokerage management tier.')}
                 </div>
 
                 {/* Price Display */}
                 <div style={{ margin: '18px 0 20px', paddingBottom: 16, borderBottom: '1px solid var(--line)' }}>
-                  <div style={{ display: 'flex', alignItems: 'baseline', gap: 4 }}>
-                    <span style={{ fontSize: 34, fontWeight: 900, color: 'var(--ink)', letterSpacing: '-0.02em' }}>
-                      {money(plan.price_monthly || plan.base_price || 0)}
-                    </span>
-                    <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--muted)' }}>/ month</span>
-                  </div>
-                  <div style={{ fontSize: 12, color: 'var(--muted-2)', fontWeight: 600, marginTop: 3 }}>
-                    Annual billing: {money(plan.price_annual || (plan.price_monthly * 10))}/yr (Save ~16%)
-                  </div>
+                  {isCustom ? (
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
+                        <span style={{ fontSize: 26, fontWeight: 900, color: '#0369a1', letterSpacing: '-0.02em' }}>
+                          Custom / Negotiable
+                        </span>
+                      </div>
+                      <div style={{ fontSize: 12, color: 'var(--muted)', fontWeight: 600, marginTop: 4 }}>
+                        Bespoke contract based on requesting company's specific needs &amp; volume
+                      </div>
+                    </div>
+                  ) : (
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
+                        <span style={{ fontSize: 32, fontWeight: 900, color: 'var(--ink)', letterSpacing: '-0.02em' }}>
+                          {money(plan.price_monthly, { fromCurrency: 'USD' })}
+                        </span>
+                        <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--muted)' }}>/ month</span>
+                      </div>
+                      <div style={{ fontSize: 12, color: 'var(--muted-2)', fontWeight: 600, marginTop: 4, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                        <span>Annual billing: {money(plan.price_annual || (plan.price_monthly * 10), { fromCurrency: 'USD' })}/yr (Save ~16%)</span>
+                        <span style={{ fontSize: 11, color: '#64748b', background: '#f1f5f9', padding: '2px 6px', borderRadius: 4 }}>
+                          ${parseFloat(plan.price_monthly).toFixed(0)} USD
+                        </span>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {/* Resource Allowances */}
@@ -292,20 +417,20 @@ export default function SubscriptionsPlans() {
                     Resource Quotas
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                    <div style={{ padding: '10px 12px', background: '#faf9fd', border: '1px solid var(--line)', borderRadius: 10 }}>
+                    <div style={{ padding: '10px 12px', background: isCustom ? '#f0f9ff' : '#faf9fd', border: '1px solid var(--line)', borderRadius: 10 }}>
                       <div style={{ fontSize: 11, color: 'var(--muted)', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
                         <Icon name="users" size={12} /> Staff Seats
                       </div>
-                      <div style={{ fontSize: 16, fontWeight: 800, color: 'var(--ink)', marginTop: 3 }}>
-                        {plan.max_users || plan.user_limit || 5} seats
+                      <div style={{ fontSize: 15, fontWeight: 800, color: 'var(--ink)', marginTop: 3 }}>
+                        {isCustom ? 'Custom / Unlimited' : `${plan.max_users || plan.user_limit || 5} seats`}
                       </div>
                     </div>
-                    <div style={{ padding: '10px 12px', background: '#faf9fd', border: '1px solid var(--line)', borderRadius: 10 }}>
+                    <div style={{ padding: '10px 12px', background: isCustom ? '#f0f9ff' : '#faf9fd', border: '1px solid var(--line)', borderRadius: 10 }}>
                       <div style={{ fontSize: 11, color: 'var(--muted)', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
                         <Icon name="home" size={12} /> Max Listings
                       </div>
-                      <div style={{ fontSize: 16, fontWeight: 800, color: 'var(--ink)', marginTop: 3 }}>
-                        {plan.max_properties || plan.property_limit || 50} units
+                      <div style={{ fontSize: 15, fontWeight: 800, color: 'var(--ink)', marginTop: 3 }}>
+                        {isCustom ? 'Custom / Unlimited' : `${plan.max_properties || plan.property_limit || 50} units`}
                       </div>
                     </div>
                   </div>
@@ -318,23 +443,7 @@ export default function SubscriptionsPlans() {
                   </div>
                   <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
                     {featList.map((f, i) => (
-                      <li
-                        key={i}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 9,
-                          fontSize: 12.5,
-                          fontWeight: 600,
-                          marginBottom: 8,
-                          color: 'var(--ink)'
-                        }}
-                      >
-                        <span style={{ color: '#16a34a', display: 'flex', alignItems: 'center' }}>
-                          <Icon name="checkCircle" size={14} />
-                        </span>
-                        <span>{f}</span>
-                      </li>
+                      <FeatureRow key={i} feature={f} />
                     ))}
                   </ul>
                 </div>
@@ -612,7 +721,7 @@ export default function SubscriptionsPlans() {
                 />
               </div>
               <div className="field">
-                <label>Monthly Price ($) *</label>
+                <label>Monthly Price ($ USD) *</label>
                 <input
                   type="number"
                   step="0.01"
@@ -620,9 +729,13 @@ export default function SubscriptionsPlans() {
                   value={planForm.price_monthly}
                   onChange={(e) => setPlanForm({ ...planForm, price_monthly: e.target.value })}
                 />
+                <div style={{ fontSize: 11.5, color: '#16a34a', fontWeight: 600, marginTop: 5, display: 'flex', alignItems: 'center', gap: 4 }}>
+                  <Icon name="coins" size={13} />
+                  <span>≈ {money(planForm.price_monthly, { fromCurrency: 'USD' })} (Live real-time rate)</span>
+                </div>
               </div>
               <div className="field">
-                <label>Annual Price ($) *</label>
+                <label>Annual Price ($ USD) *</label>
                 <input
                   type="number"
                   step="0.01"
@@ -630,9 +743,13 @@ export default function SubscriptionsPlans() {
                   value={planForm.price_annual}
                   onChange={(e) => setPlanForm({ ...planForm, price_annual: e.target.value })}
                 />
+                <div style={{ fontSize: 11.5, color: '#16a34a', fontWeight: 600, marginTop: 5, display: 'flex', alignItems: 'center', gap: 4 }}>
+                  <Icon name="coins" size={13} />
+                  <span>≈ {money(planForm.price_annual, { fromCurrency: 'USD' })} (Live real-time rate)</span>
+                </div>
               </div>
               <div className="field">
-                <label>Max User Seats</label>
+                <label>Max User Seats {planForm.code === 'custom' && '(Enter high number or 9999 for unlimited)'}</label>
                 <input
                   type="number"
                   required
@@ -641,7 +758,7 @@ export default function SubscriptionsPlans() {
                 />
               </div>
               <div className="field">
-                <label>Max Property Listings</label>
+                <label>Max Property Listings {planForm.code === 'custom' && '(Enter high number or 99999 for unlimited)'}</label>
                 <input
                   type="number"
                   required
@@ -649,14 +766,132 @@ export default function SubscriptionsPlans() {
                   onChange={(e) => setPlanForm({ ...planForm, max_properties: e.target.value })}
                 />
               </div>
-              <div className="field full">
-                <label>Included Features (one per line)</label>
-                <textarea
-                  rows={4}
-                  placeholder="Full CRM Access&#10;Unlimited Leads Pipeline&#10;Multi-agent Collaboration&#10;Dedicated Account Manager"
-                  value={planForm.features}
-                  onChange={(e) => setPlanForm({ ...planForm, features: e.target.value })}
-                />
+
+              {/* ── Rich Feature Manager ── */}
+              <div className="field full" style={{ borderTop: '1px solid var(--line)', paddingTop: 16, marginTop: 8 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+                  <div>
+                    <label style={{ fontSize: 13, fontWeight: 800, margin: 0, color: 'var(--ink)' }}>
+                      Features &amp; Capabilities ({useRawFeatures ? planForm.features.split('\n').filter(Boolean).length : selectedFeatures.length})
+                    </label>
+                    <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 2 }}>
+                      Configure polished capability badges displayed on marketplace and agency billing
+                    </div>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      if (!useRawFeatures) {
+                        setPlanForm((prev) => ({ ...prev, features: selectedFeatures.join('\n') }));
+                      } else {
+                        const parsed = planForm.features.split('\n').map((s) => s.trim()).filter(Boolean);
+                        setSelectedFeatures(parsed);
+                      }
+                      setUseRawFeatures(!useRawFeatures);
+                    }}
+                  >
+                    {useRawFeatures ? 'Switch to Tag Badges Mode' : 'Switch to Raw Lines'}
+                  </Button>
+                </div>
+
+                {!useRawFeatures ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                    {/* Active Features */}
+                    <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', padding: '14px', borderRadius: 10 }}>
+                      <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: '#64748b', letterSpacing: '0.04em', marginBottom: 8 }}>
+                        Active Plan Features (Click × to remove)
+                      </div>
+                      {selectedFeatures.length === 0 ? (
+                        <div style={{ fontSize: 12.5, color: '#94a3b8', fontStyle: 'italic' }}>
+                          No features added yet. Click badges below or type a custom capability.
+                        </div>
+                      ) : (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                          {selectedFeatures.map((feat, idx) => (
+                            <FeatureBadge
+                              key={idx}
+                              feature={feat}
+                              onRemove={handleRemoveFeature}
+                            />
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Add Custom Feature */}
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <input
+                        placeholder="Type custom capability (e.g. Dedicated SMS Gateway, Bespoke SLA)..."
+                        value={customFeatureInput}
+                        onChange={(e) => setCustomFeatureInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAddCustomFeature();
+                          }
+                        }}
+                        style={{ flex: 1, fontSize: 13 }}
+                      />
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        icon="plus"
+                        onClick={handleAddCustomFeature}
+                        disabled={!customFeatureInput.trim()}
+                      >
+                        Add Custom Feature
+                      </Button>
+                    </div>
+
+                    {/* Quick Catalog Presets */}
+                    <div>
+                      <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: '#64748b', letterSpacing: '0.04em', marginBottom: 8 }}>
+                        Toggle Common Platform Capabilities
+                      </div>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7 }}>
+                        {FEATURE_CATALOG.map((cat) => {
+                          const isSelected = selectedFeatures.some(
+                            (f) => f.toLowerCase() === cat.key.toLowerCase() || f.toLowerCase() === cat.label.toLowerCase()
+                          );
+                          return (
+                            <button
+                              key={cat.key}
+                              type="button"
+                              onClick={() => toggleFeature(cat.key)}
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 6,
+                                padding: '5px 10px',
+                                borderRadius: 8,
+                                fontSize: 11.5,
+                                fontWeight: 600,
+                                border: isSelected ? '1.5px solid #2563eb' : '1px solid #cbd5e1',
+                                background: isSelected ? '#eff6ff' : '#ffffff',
+                                color: isSelected ? '#1d4ed8' : '#475569',
+                                cursor: 'pointer',
+                                transition: 'all 0.15s ease'
+                              }}
+                            >
+                              <Icon name={isSelected ? 'checkCircle' : cat.icon || 'plus'} size={12} style={{ color: isSelected ? '#2563eb' : '#94a3b8' }} />
+                              <span>{cat.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <textarea
+                    rows={5}
+                    placeholder="Full CRM Access&#10;custom.branding&#10;api.access&#10;dedicated.support&#10;rbac.custom"
+                    value={planForm.features}
+                    onChange={(e) => setPlanForm({ ...planForm, features: e.target.value })}
+                  />
+                )}
               </div>
             </div>
 

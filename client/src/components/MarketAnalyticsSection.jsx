@@ -377,7 +377,7 @@ export default function MarketAnalyticsSection({
           display: 'grid',
           gridTemplateColumns:
             analyticsConfig.show_map !== false && analyticsConfig.show_chart !== false
-              ? 'repeat(auto-fit, minmax(360px, 1fr))'
+              ? 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))'
               : '1fr',
           gap: 0,
         }}

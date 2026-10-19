@@ -545,7 +545,7 @@ router.get(
              (SELECT COUNT(*)::int FROM tenant_subscriptions ts WHERE ts.plan_id = p.id AND ts.status = 'active') AS active_subscriptions
       FROM plans p
       ${cond}
-      ORDER BY p.price_monthly ASC
+      ORDER BY COALESCE(p.display_order, 99) ASC, (CASE WHEN p.code = 'custom' THEN 999999 ELSE p.price_monthly END) ASC
     `, vals);
     res.json(rows);
   })
@@ -580,7 +580,7 @@ router.post(
 router.put(
   '/plans/:id',
   asyncHandler(async (req, res) => {
-    const allowed = ['name', 'description', 'price_monthly', 'price_annual', 'max_users', 'max_properties', 'features', 'is_active'];
+    const allowed = ['name', 'description', 'price_monthly', 'price_annual', 'max_users', 'max_properties', 'features', 'is_active', 'audience', 'display_order', 'billing_cycle'];
     const body = { ...req.body };
     if (body.features && typeof body.features !== 'string') {
       body.features = JSON.stringify(body.features);
@@ -1163,6 +1163,87 @@ router.get(
       [tenantId]
     );
     res.json({ events });
+  })
+);
+
+// GET /api/platform/marketplace-requests — list cross-agency properties requested for marketplace placement
+router.get(
+  '/marketplace-requests',
+  asyncHandler(async (req, res) => {
+    const { status = 'all' } = req.query;
+    const conds = [];
+    const vals = [];
+
+    if (status !== 'all') {
+      vals.push(status);
+      conds.push(`p.marketplace_status = $${vals.length}`);
+    } else {
+      conds.push(`p.marketplace_status IN ('pending', 'approved', 'rejected')`);
+    }
+
+    const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
+    const items = await many(
+      `SELECT p.id, p.title, p.price, p.currency, p.location, p.type, p.listing_type, p.status,
+              p.marketplace_status, p.marketplace_section, p.marketplace_fee, p.marketplace_fee_type,
+              p.marketplace_notes, p.marketplace_requested_at, p.marketplace_reviewed_at,
+              p.featured, p.published, p.created_at,
+              o.id AS agency_id, o.name AS agency_name, o.slug AS agency_slug, o.logo_url AS agency_logo,
+              u.name AS agent_name, u.email AS agent_email
+       FROM properties p
+       JOIN organizations o ON o.id = p.tenant_id
+       LEFT JOIN users u ON u.id = p.agent_id
+       ${where}
+       ORDER BY (p.marketplace_status = 'pending') DESC, p.marketplace_requested_at DESC NULLS LAST, p.created_at DESC`,
+      vals
+    );
+    res.json({ items });
+  })
+);
+
+// POST /api/platform/marketplace-requests/:id/review — superadmin approves/rejects/updates placement section & fee
+router.post(
+  '/marketplace-requests/:id/review',
+  asyncHandler(async (req, res) => {
+    const { status, section, fee = 0, fee_type = 'fixed', notes = '' } = req.body;
+    const propId = Number(req.params.id);
+
+    const validStatuses = ['approved', 'rejected', 'pending'];
+    if (!validStatuses.includes(status)) {
+      return res.status(400).json({ error: 'Invalid status. Must be approved, rejected, or pending.' });
+    }
+
+    const validSections = ['available', 'featured', 'projects'];
+    const safeSection = validSections.includes(section) ? section : 'available';
+
+    const updated = await one(
+      `UPDATE properties
+       SET marketplace_status = $1,
+           marketplace_section = $2,
+           marketplace_fee = $3,
+           marketplace_fee_type = $4,
+           marketplace_reviewed_at = NOW(),
+           marketplace_reviewed_by = $5,
+           marketplace_notes = COALESCE($6, marketplace_notes),
+           featured = CASE WHEN $1 = 'approved' AND $2 = 'featured' THEN true ELSE featured END
+       WHERE id = $7
+       RETURNING id, title, tenant_id, marketplace_status, marketplace_section, marketplace_fee, marketplace_fee_type, featured`,
+      [status, safeSection, Number(fee) || 0, fee_type, req.user.id, notes, propId]
+    );
+
+    if (!updated) {
+      return res.status(404).json({ error: 'Property not found' });
+    }
+
+    await logActivity({
+      userId: req.user.id,
+      action: 'marketplace.reviewed',
+      entityType: 'property',
+      entityId: propId,
+      description: `Platform owner set marketplace placement to "${status}" (Section: ${safeSection}, Fee: ${fee}) for "${updated.title}"`,
+      tenantId: updated.tenant_id,
+    });
+
+    res.json({ ok: true, property: updated, message: `Marketplace request ${status} successfully` });
   })
 );
 

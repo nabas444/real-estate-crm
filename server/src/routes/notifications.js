@@ -73,6 +73,152 @@ router.patch(
   })
 );
 
+// GET /api/notifications/history — full notification history with filtering by category and timestamp
+router.get(
+  '/history',
+  asyncHandler(async (req, res) => {
+    const { category, time_range, search, read, limit = 100, offset = 0 } = req.query;
+
+    const conds = ['user_id = $1'];
+    const vals = [req.user.id];
+
+    if (category && category !== 'all') {
+      vals.push(category);
+      // Support matching exact type or prefix (e.g. 'lead' matches 'lead', 'lead.assigned', etc.)
+      conds.push(`(type = $${vals.length} OR type LIKE $${vals.length} || '.%' OR type LIKE $${vals.length} || '_%')`);
+    }
+
+    if (time_range === 'today') {
+      conds.push(`created_at >= date_trunc('day', now())`);
+    } else if (time_range === 'yesterday') {
+      conds.push(`created_at >= date_trunc('day', now() - interval '1 day') AND created_at < date_trunc('day', now())`);
+    } else if (time_range === 'week') {
+      conds.push(`created_at >= now() - interval '7 days'`);
+    } else if (time_range === 'month') {
+      conds.push(`created_at >= now() - interval '30 days'`);
+    }
+
+    if (read === 'unread') {
+      conds.push('read = false');
+    } else if (read === 'read') {
+      conds.push('read = true');
+    }
+
+    if (search && String(search).trim()) {
+      vals.push(`%${String(search).trim()}%`);
+      conds.push(`(title ILIKE $${vals.length} OR body ILIKE $${vals.length})`);
+    }
+
+    const whereClause = conds.join(' AND ');
+
+    const countRes = await one(
+      `SELECT COUNT(*)::int AS count FROM notifications WHERE ${whereClause}`,
+      vals
+    );
+    const total = countRes ? countRes.count : 0;
+
+    const limitNum = Math.min(Math.max(1, parseInt(limit, 10) || 50), 200);
+    const offsetNum = Math.max(0, parseInt(offset, 10) || 0);
+
+    vals.push(limitNum, offsetNum);
+    const items = await many(
+      `SELECT * FROM notifications WHERE ${whereClause} ORDER BY created_at DESC LIMIT $${vals.length - 1} OFFSET $${vals.length}`,
+      vals
+    );
+
+    // Summary counts by category for this user
+    const categoryCounts = await many(
+      `SELECT COALESCE(type, 'info') as category, COUNT(*)::int as count 
+       FROM notifications WHERE user_id = $1 GROUP BY type ORDER BY count DESC`,
+      [req.user.id]
+    );
+
+    // Summary count for unread
+    const unreadCount = await one(
+      `SELECT COUNT(*)::int AS count FROM notifications WHERE user_id = $1 AND read = false`,
+      [req.user.id]
+    );
+
+    res.json({
+      items,
+      total,
+      unread: unreadCount ? unreadCount.count : 0,
+      categories: categoryCounts,
+    });
+  })
+);
+
+// POST /api/notifications/delete-batch — delete selected notifications
+router.post(
+  '/delete-batch',
+  asyncHandler(async (req, res) => {
+    const { ids } = req.body;
+    if (!Array.isArray(ids) || ids.length === 0) {
+      return res.status(400).json({ error: 'ids array is required' });
+    }
+
+    const safeIds = ids.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0);
+    if (safeIds.length === 0) {
+      return res.status(400).json({ error: 'No valid notification IDs provided' });
+    }
+
+    const result = await query(
+      `DELETE FROM notifications WHERE user_id = $1 AND id = ANY($2::int[])`,
+      [req.user.id, safeIds]
+    );
+
+    const unread = await one(
+      `SELECT COUNT(*)::int AS count FROM notifications WHERE user_id = $1 AND read = false`,
+      [req.user.id]
+    );
+    sendToUser(req.user.id, 'unread_count', { unread: unread ? unread.count : 0 });
+
+    res.json({ ok: true, deletedCount: result.rowCount, unread: unread ? unread.count : 0 });
+  })
+);
+
+// DELETE /api/notifications/:id — delete a single notification
+router.delete(
+  '/:id',
+  asyncHandler(async (req, res) => {
+    const nid = Number(req.params.id);
+    if (!Number.isInteger(nid)) {
+      return res.status(400).json({ error: 'Invalid notification ID' });
+    }
+
+    await query('DELETE FROM notifications WHERE id = $1 AND user_id = $2', [nid, req.user.id]);
+
+    const unread = await one(
+      `SELECT COUNT(*)::int AS count FROM notifications WHERE user_id = $1 AND read = false`,
+      [req.user.id]
+    );
+    sendToUser(req.user.id, 'unread_count', { unread: unread ? unread.count : 0 });
+
+    res.json({ ok: true, unread: unread ? unread.count : 0 });
+  })
+);
+
+// DELETE /api/notifications — delete all notifications (or read_only=true)
+router.delete(
+  '/',
+  asyncHandler(async (req, res) => {
+    const readOnly = req.query.read_only === 'true';
+    let sql = 'DELETE FROM notifications WHERE user_id = $1';
+    if (readOnly) {
+      sql += ' AND read = true';
+    }
+    const result = await query(sql, [req.user.id]);
+
+    const unread = await one(
+      `SELECT COUNT(*)::int AS count FROM notifications WHERE user_id = $1 AND read = false`,
+      [req.user.id]
+    );
+    sendToUser(req.user.id, 'unread_count', { unread: unread ? unread.count : 0 });
+
+    res.json({ ok: true, deletedCount: result.rowCount, unread: unread ? unread.count : 0 });
+  })
+);
+
 // Standard supported events
 const SUPPORTED_EVENT_TYPES = [
   { key: 'lead.assigned', label: 'Lead assigned to me', defaultInApp: true, defaultEmail: true, defaultSms: true },

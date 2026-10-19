@@ -558,7 +558,7 @@ export default function TeamRoles() {
                 <div style={{ fontSize: 12 }}>Create custom roles to grant specific feature access to different teams</div>
               </div>
             ) : (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 16 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))', gap: 16 }}>
                 {rolesData.customRoles.map((cr) => {
                   let perms = [];
                   try {
@@ -671,13 +671,13 @@ export default function TeamRoles() {
               </div>
             </div>
           ) : (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 16 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))', gap: 16 }}>
               {teams.map((t) => (
                 <div key={t.id} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 18, background: 'var(--surface)' }}>
                   <h4 style={{ fontSize: 16, fontWeight: 800, margin: 0 }}>{t.name}</h4>
                   {t.description && <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 4 }}>{t.description}</div>}
 
-                  <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--border)', fontSize: 13, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                  <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--border)', fontSize: 13, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 120px), 1fr))', gap: 10 }}>
                     <div>
                       <div style={{ fontSize: 11, color: 'var(--muted)', textTransform: 'uppercase', fontWeight: 600 }}>Team Leader</div>
                       <div style={{ fontWeight: 600, marginTop: 2 }}>{t.leader_name || 'Unassigned'}</div>

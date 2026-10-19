@@ -2149,34 +2149,34 @@ footer .portal-nav-link::after {
 
 /* ---------- Portal Hero & Responsive Search Bar ---------- */
 .hero-glass-box {
-  background: rgba(255, 255, 255, 0.18);
-  backdrop-filter: blur(2.5px);
-  -webkit-backdrop-filter: blur(2.5px);
-  border: 1px solid rgba(255, 255, 255, 0.38);
-  border-radius: 6px;
-  padding: 60px 40px 48px;
+  background: rgba(255, 255, 255, 0.68);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.75);
+  border-radius: 12px;
+  padding: 56px 40px 46px;
   text-align: center;
-  box-shadow: 0 12px 35px rgba(15, 23, 42, 0.06);
+  box-shadow: 0 16px 45px rgba(15, 23, 42, 0.12);
 }
 .hero-heading {
   font-size: clamp(26px, 5.5vw, 52px);
-  font-weight: 800;
-  color: #34425d;
+  font-weight: 900;
+  color: #090d16;
   margin: 0 0 16px;
-  line-height: 1.16;
+  line-height: 1.18;
   letter-spacing: -0.025em;
   font-family: 'Manrope', system-ui, sans-serif;
-  text-shadow: 0 1px 2px rgba(255, 255, 255, 0.5);
+  text-shadow: 0 2px 4px rgba(255, 255, 255, 0.95), 0 0 16px rgba(255, 255, 255, 0.75);
 }
 .hero-subtext {
-  font-size: 15.5px;
-  color: #2d3748;
-  max-width: 580px;
+  font-size: 16px;
+  color: #1e293b;
+  max-width: 620px;
   margin: 0 auto 36px;
-  line-height: 1.6;
-  font-weight: 600;
+  line-height: 1.65;
+  font-weight: 700;
   font-family: 'Manrope', system-ui, sans-serif;
-  text-shadow: 0 1px 1px rgba(255, 255, 255, 0.4);
+  text-shadow: 0 1px 3px rgba(255, 255, 255, 0.95);
 }
 .hero-filter-bar {
   background: #ffffff;
@@ -2897,5 +2897,186 @@ button:focus-visible {
 .clickable-row:hover {
   background-color: var(--hover, #f8fafc);
 }
+
+/* ============================================================================
+   AGENCY PUBLIC PAGES & BRANDING PORTAL RESPONSIVENESS
+   ========================================================================== */
+.agency-public-header {
+  position: sticky;
+  top: 0;
+  z-index: 200;
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border-bottom: 1px solid #e2e8f0;
+}
+.agency-desktop-nav {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+.agency-desktop-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.agency-mobile-hamburger {
+  display: none;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 8px 10px;
+  color: #0f172a;
+  cursor: pointer;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s ease;
+}
+.agency-mobile-hamburger:hover {
+  background: #f1f5f9;
+}
+
+@media (max-width: 860px) {
+  .agency-desktop-nav,
+  .agency-desktop-actions {
+    display: none !important;
+  }
+  .agency-mobile-hamburger {
+    display: flex !important;
+  }
+}
+
+/* ============================================================================
+   AGENCY LANDING PAGE EDITOR SPLIT LAYOUT RESPONSIVENESS
+   ========================================================================== */
+.editor-split-container {
+  display: flex;
+  gap: 24px;
+  align-items: flex-start;
+  width: 100%;
+}
+.editor-main-panel {
+  min-width: 0;
+}
+.editor-live-preview-panel {
+  min-width: 0;
+}
+@media (max-width: 1024px) {
+  .editor-split-container {
+    flex-direction: column !important;
+  }
+  .editor-main-panel,
+  .editor-live-preview-panel {
+    flex: 1 1 100% !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    position: static !important;
+  }
+  .editor-live-preview-panel {
+    height: 520px !important;
+  }
+}
+
+/* ============================================================================
+   ULTRA-RESPONSIVE ADAPTATIONS (MOBILE DOWN TO < 360PX AND EXTREME SMALL VIEWPORTS)
+   ========================================================================== */
+/* Ensure media never forces parent width blowout */
+img, video, canvas, svg {
+  max-width: 100%;
+}
+
+/* Ensure break-word behavior for typography across all pages */
+h1, h2, h3, h4, h5, h6, p, span, a, label, strong, .title, .sub {
+  overflow-wrap: break-word;
+  word-wrap: break-word;
+}
+
+/* Tables and horizontal scrolls guarantee */
+table {
+  max-width: 100%;
+}
+
+@media (max-width: 520px) {
+  .portal-header-inner,
+  .agency-header-inner {
+    padding: 10px 12px !important;
+  }
+  .modal {
+    width: 96vw !important;
+    max-width: 96vw !important;
+    margin: 8px auto !important;
+    padding: 14px !important;
+  }
+  .modal-head {
+    margin-bottom: 14px !important;
+  }
+  .modal-head h3 {
+    font-size: 16px !important;
+  }
+  .field {
+    min-width: 0 !important;
+  }
+  .form-grid {
+    grid-template-columns: 1fr !important;
+    gap: 10px !important;
+  }
+  .btn-group {
+    flex-wrap: wrap !important;
+  }
+}
+
+@media (max-width: 380px) {
+  .main {
+    padding: 10px 8px 30px !important;
+  }
+  .card {
+    padding: 12px 10px !important;
+    border-radius: 12px !important;
+    overflow-x: auto !important;
+    max-width: 100% !important;
+  }
+  .portal-mobile-drawer {
+    width: 92vw !important;
+    max-width: 92vw !important;
+    padding: 16px 12px !important;
+  }
+  .sidebar {
+    width: 90vw !important;
+    max-width: 90vw !important;
+  }
+  .table-wrap {
+    margin: 0 -6px !important;
+    padding: 0 6px !important;
+  }
+  table th, table td {
+    padding: 8px 6px !important;
+    font-size: 11.5px !important;
+  }
+  .badge {
+    font-size: 10.5px !important;
+    padding: 2px 6px !important;
+  }
+  .stat .value {
+    font-size: 18px !important;
+  }
+}
+
+@media (max-width: 260px) {
+  .main {
+    padding: 6px 4px 20px !important;
+  }
+  .card {
+    padding: 8px 6px !important;
+    border-radius: 8px !important;
+  }
+  .btn, button {
+    padding: 6px 8px !important;
+    font-size: 11px !important;
+  }
+  .topbar h1 {
+    font-size: 14px !important;
+  }
+}
+
 
 

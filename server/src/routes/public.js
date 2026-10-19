@@ -28,6 +28,14 @@ router.get(
       vals.push(...vs);
     };
 
+    if (agency) {
+      add("p.tenant_id = (SELECT id FROM organizations WHERE slug = ? AND status = 'active')", agency);
+    } else {
+      // Main marketplace landing: platform owner properties + approved cross-agency listings
+      conds.push("(p.tenant_id = 1 OR p.marketplace_status = 'approved')");
+      conds.push("(p.marketplace_section IN ('available', 'featured') OR p.marketplace_section IS NULL)");
+    }
+
     if (q) {
       add(
         `(p.title || ' ' || COALESCE(p.location,'') || ' ' || COALESCE(p.address,'') || ' ' || COALESCE(p.ref_code,'') || ' ' || COALESCE(p.neighborhood,'')) ILIKE ?`,
@@ -40,9 +48,6 @@ router.get(
     if (max_price) add('p.price <= ?', Number(max_price));
     if (bedrooms) add('p.bedrooms >= ?', Number(bedrooms));
     if (featured !== undefined) add('p.featured = ?', featured === 'true');
-    if (agency) {
-      add("p.tenant_id = (SELECT id FROM organizations WHERE slug = ? AND status = 'active')", agency);
-    }
 
     const where = `WHERE ${conds.join(' AND ')}`;
     const sortCol = ['created_at', 'price', 'views'].includes(sort) ? sort : 'created_at';
@@ -55,11 +60,11 @@ router.get(
       `SELECT p.id, p.slug, p.ref_code, p.title, p.type, p.listing_type, p.price, p.currency, p.location,
               p.address, p.neighborhood, p.bedrooms, p.bathrooms, p.floor, p.size_sqft,
               p.year_built, p.parking, p.furnished, p.description, p.features, p.status,
-              p.featured, p.featured_until,
+              p.featured, p.featured_until, p.marketplace_status, p.marketplace_section, p.marketplace_fee,
               (p.featured_until IS NOT NULL AND p.featured_until > now()) AS has_featured_placement,
               p.views, p.inquiries, p.created_at,
               u.name AS agent_name, u.avatar_url AS agent_avatar, u.phone AS agent_phone, u.email AS agent_email,
-              o.name AS agency_name, o.slug AS agency_slug, o.logo_url AS agency_logo,
+              o.id AS agency_id, o.name AS agency_name, o.slug AS agency_slug, o.logo_url AS agency_logo,
               (SELECT url FROM files f WHERE f.entity_type='property' AND f.entity_id=p.id AND f.category='photo'
                ORDER BY f.sort_order LIMIT 1) AS cover,
               (SELECT COALESCE(thumbnail_url, variants->'thumbnail'->>'url', url) FROM files f WHERE f.entity_type='property' AND f.entity_id=p.id AND f.category='photo'
@@ -81,26 +86,58 @@ router.get(
   })
 );
 
+// GET /api/public/locations — real distinct locations across all published properties from all agencies
+router.get(
+  '/locations',
+  asyncHandler(async (req, res) => {
+    const rows = await many(`
+      SELECT DISTINCT loc
+      FROM (
+        SELECT TRIM(p.location) AS loc
+        FROM properties p
+        LEFT JOIN organizations o ON o.id = p.tenant_id
+        WHERE p.published = true AND p.location IS NOT NULL AND p.location != ''
+          AND (o.status IS NULL OR o.status NOT IN ('suspended', 'cancelled', 'expired'))
+        UNION
+        SELECT TRIM(p.neighborhood) AS loc
+        FROM properties p
+        LEFT JOIN organizations o ON o.id = p.tenant_id
+        WHERE p.published = true AND p.neighborhood IS NOT NULL AND p.neighborhood != ''
+          AND (o.status IS NULL OR o.status NOT IN ('suspended', 'cancelled', 'expired'))
+      ) sub
+      WHERE loc IS NOT NULL AND loc != ''
+      ORDER BY loc ASC
+    `);
+    const items = rows.map((r) => r.loc);
+    res.json({ items });
+  })
+);
+
 // GET /api/public/featured — top featured listings for marketing
 router.get(
   '/featured',
   asyncHandler(async (req, res) => {
     const { agency } = req.query;
-    const conds = ['p.published = true', 'p.featured = true', "(o.status IS NULL OR o.status NOT IN ('suspended', 'cancelled', 'expired'))"];
+    const conds = ['p.published = true', "(o.status IS NULL OR o.status NOT IN ('suspended', 'cancelled', 'expired'))"];
     const vals = [];
 
     if (agency) {
+      conds.push("p.featured = true");
       vals.push(agency);
       conds.push("p.tenant_id = (SELECT id FROM organizations WHERE slug = $1 AND status = 'active')");
+    } else {
+      conds.push("(p.tenant_id = 1 OR p.marketplace_status = 'approved')");
+      conds.push("(p.featured = true OR p.marketplace_section = 'featured')");
     }
 
     const where = `WHERE ${conds.join(' AND ')}`;
     const items = await many(
       `SELECT p.id, p.slug, p.ref_code, p.title, p.type, p.listing_type, p.price, p.currency, p.location,
               p.bedrooms, p.bathrooms, p.size_sqft, p.status, p.featured, p.featured_until,
+              p.marketplace_status, p.marketplace_section,
               (p.featured_until IS NOT NULL AND p.featured_until > now()) AS has_featured_placement,
               u.name AS agent_name, u.avatar_url AS agent_avatar,
-              o.name AS agency_name, o.slug AS agency_slug, o.logo_url AS agency_logo,
+              o.id AS agency_id, o.name AS agency_name, o.slug AS agency_slug, o.logo_url AS agency_logo,
               (SELECT url FROM files f WHERE f.entity_type='property' AND f.entity_id=p.id AND f.category='photo'
                ORDER BY f.sort_order LIMIT 1) AS cover,
               (SELECT COALESCE(thumbnail_url, variants->'thumbnail'->>'url', url) FROM files f WHERE f.entity_type='property' AND f.entity_id=p.id AND f.category='photo'
@@ -169,23 +206,28 @@ router.get(
   '/agents',
   asyncHandler(async (req, res) => {
     const { agency } = req.query;
-    const conds = ["u.role IN ('agent', 'manager')", "u.active = true", "(o.status IS NULL OR o.status NOT IN ('suspended', 'cancelled', 'expired'))"];
+    const conds = ["u.active = true", "(o.status IS NULL OR o.status NOT IN ('suspended', 'cancelled', 'expired'))"];
     const vals = [];
 
     if (agency) {
       vals.push(agency);
+      conds.push("u.role IN ('agent', 'manager')");
       conds.push("u.tenant_id = (SELECT id FROM organizations WHERE slug = $1 AND status = 'active')");
+    } else {
+      // Marketplace landing page: "Meet Our Platform Team" -> platform owner agency (tenant_id = 1)
+      conds.push("u.tenant_id = 1");
+      conds.push("u.role IN ('admin', 'manager', 'agent')");
     }
 
     const where = `WHERE ${conds.join(' AND ')}`;
     const agents = await many(
-      `SELECT u.id, u.name, u.title, u.avatar_url, u.phone, u.email,
+      `SELECT u.id, u.name, u.title, u.avatar_url, u.phone, u.email, u.role,
               o.name AS agency_name, o.slug AS agency_slug, o.logo_url AS agency_logo,
               (SELECT COUNT(*)::int FROM properties p WHERE p.agent_id = u.id AND p.published = true) AS active_listings
        FROM users u
        LEFT JOIN organizations o ON o.id = u.tenant_id
        ${where}
-       ORDER BY u.role = 'manager' DESC, u.name ASC`,
+       ORDER BY (u.role = 'admin') DESC, (u.role = 'manager') DESC, u.name ASC`,
       vals
     );
     res.json({ items: agents });
@@ -197,7 +239,7 @@ router.post(
   '/inquiries',
   verifyBotProtection,
   asyncHandler(async (req, res) => {
-    const { name, phone, email, message, property_id, intent = 'buy' } = req.body;
+    const { name, phone, email, message, property_id, agent_id, agentId, intent = 'buy' } = req.body;
 
     if (!name || !name.trim()) {
       return res.status(400).json({ error: 'Name is required' });
@@ -206,7 +248,7 @@ router.post(
       return res.status(400).json({ error: 'Please provide either a phone number or an email address' });
     }
 
-    const { lead, property, agentId, tenantId, orgName } = await withTransaction(async (dbClient) => {
+    const { lead, property, agentId: resolvedAgentId, tenantId, orgName, recipientUserIds, leadIntent, isPlatformInquiry } = await withTransaction(async (dbClient) => {
       let prop = null;
       let targetAgentId = null;
       let targetTenantId = null;
@@ -218,7 +260,7 @@ router.post(
                   o.name AS agency_name, o.status AS agency_status
            FROM properties p
            LEFT JOIN organizations o ON o.id = p.tenant_id
-           WHERE p.id = $1 FOR UPDATE`,
+           WHERE p.id = $1 FOR UPDATE OF p`,
           [property_id]
         );
         prop = propRes.rows[0] || null;
@@ -236,9 +278,12 @@ router.post(
         }
       }
 
+      // Detect if this inquiry is submitted to the platform owner / general marketplace
+      const agencyRef = req.body.tenant_id || req.body.agency || req.body.agency_slug || req.query.agency;
+      const isPlatformInquiry = !property_id && !agencyRef;
+
       // If no property or property unassigned to tenant, resolve from agency/tenant_id
       if (!targetTenantId) {
-        const agencyRef = req.body.tenant_id || req.body.agency || req.body.agency_slug || req.query.agency;
         if (agencyRef) {
           const orgRes = await dbClient.query(
             `SELECT id, name, status FROM organizations WHERE (slug = $1 OR id::text = $1) LIMIT 1`,
@@ -264,12 +309,17 @@ router.post(
       if (!targetTenantId) {
         const defaultOrgRes = await dbClient.query("SELECT id, name FROM organizations ORDER BY id ASC LIMIT 1");
         targetTenantId = defaultOrgRes.rows[0]?.id || 1;
-        targetOrgName = defaultOrgRes.rows[0]?.name || 'Real Estate CRM';
+        targetOrgName = defaultOrgRes.rows[0]?.name || 'Platform Marketplace';
       }
 
       if (!targetOrgName) {
         const orgRes = await dbClient.query('SELECT name FROM organizations WHERE id = $1', [targetTenantId]);
         targetOrgName = orgRes.rows[0]?.name || 'Real Estate CRM';
+      }
+
+      // Allow specifying a specific agent in request body if not determined by property
+      if (!targetAgentId && (agent_id || agentId)) {
+        targetAgentId = parseInt(agent_id || agentId, 10) || null;
       }
 
       // Route to an active agent in this specific tenant
@@ -304,20 +354,26 @@ router.post(
 
       const leadNotes = prop
         ? `Public Portal Inquiry for "${prop.title}" (${prop.ref_code}):\n${message || 'Interested in scheduling a viewing.'}`
-        : `General Website Inquiry for ${targetOrgName}:\n${message || 'Requesting more information.'}`;
+        : isPlatformInquiry
+          ? `Main Marketplace Inquiry to Platform Owner:\n${message || 'Requesting platform information.'}`
+          : `General Website Inquiry for ${targetOrgName}:\n${message || 'Requesting more information.'}`;
+
+      // Normalize intent to either 'buy' or 'rent' to satisfy leads_intent_check constraint
+      const rawIntent = String(intent || prop?.listing_type || '').trim().toLowerCase();
+      const resolvedIntent = rawIntent === 'rent' ? 'rent' : 'buy';
 
       // Create lead in CRM with tenant_id attached
       const leadRes = await dbClient.query(
         `INSERT INTO leads
-          (name, phone, email, source, intent, property_type, preferred_location, budget_max, status, score, assigned_agent_id, notes, tenant_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+          (name, phone, email, source, intent, property_type, preferred_location, budget_max, status, score, assigned_agent_id, notes, tenant_id, interested_property_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
          RETURNING *`,
         [
           name.trim(),
           phone ? phone.trim() : null,
           email ? email.trim() : null,
-          'portal',
-          prop?.listing_type || intent || 'buy',
+          isPlatformInquiry ? 'marketplace_portal' : 'portal',
+          resolvedIntent,
           prop?.type || null,
           prop?.location || null,
           prop?.price || null,
@@ -326,26 +382,56 @@ router.post(
           targetAgentId,
           leadNotes,
           targetTenantId,
+          prop?.id || null,
         ]
       );
       const newLead = leadRes.rows[0];
 
-      // Create notification for assigned agent
-      if (targetAgentId) {
-        await dbClient.query(
-          `INSERT INTO notifications (user_id, title, body, link, tenant_id)
-           VALUES ($1, $2, $3, $4, $5)`,
-          [
-            targetAgentId,
-            `New Portal Lead: ${name}`,
-            prop ? `Inquiry on ${prop.title}` : `General inquiry received via ${targetOrgName} portal`,
-            '/leads',
-            targetTenantId
-          ]
+      // Collect recipient user IDs
+      const recipientIds = new Set();
+
+      // 1. If this is a platform marketplace inquiry, always notify all active superadmins (platform owner)
+      if (isPlatformInquiry) {
+        const superadminsRes = await dbClient.query(
+          "SELECT id FROM users WHERE role = 'super_admin' AND active = true"
         );
+        for (const row of superadminsRes.rows) {
+          recipientIds.add(Number(row.id));
+        }
       }
 
-      return { lead: newLead, property: prop, agentId: targetAgentId, tenantId: targetTenantId, orgName: targetOrgName };
+      // 2. Also notify assigned agent AND all active agency admins for target tenant
+      if (targetAgentId) {
+        recipientIds.add(Number(targetAgentId));
+      }
+      const adminUsersRes = await dbClient.query(
+        "SELECT id FROM users WHERE tenant_id = $1 AND role = 'admin' AND active = true",
+        [targetTenantId]
+      );
+      for (const row of adminUsersRes.rows) {
+        recipientIds.add(Number(row.id));
+      }
+
+      // Fallback if no admin or assigned agent found
+      if (recipientIds.size === 0) {
+        const fallbackRes = await dbClient.query(
+          "SELECT id FROM users WHERE active = true ORDER BY id ASC LIMIT 1"
+        );
+        if (fallbackRes.rows[0]) {
+          recipientIds.add(Number(fallbackRes.rows[0].id));
+        }
+      }
+
+      return {
+        lead: newLead,
+        property: prop,
+        agentId: targetAgentId,
+        tenantId: targetTenantId,
+        orgName: targetOrgName,
+        recipientUserIds: Array.from(recipientIds),
+        leadIntent: resolvedIntent,
+        isPlatformInquiry
+      };
     });
 
     // Send confirmation email to prospective client if email was provided
@@ -358,17 +444,58 @@ router.post(
       }).catch((err) => console.error('Client confirmation email failed:', err.message));
     }
 
-    // Fan-out notification to assigned agent (in-app + email + SMS)
-    if (agentId) {
-      notificationService.dispatchNotification({
-        userId: agentId,
-        type: 'lead',
-        title: `New Portal Lead: ${name}`,
-        body: property ? `Inquiry on ${property.title}` : `General inquiry received via ${orgName} portal`,
-        link: '/leads',
-        tenantId
-      }).catch((err) => console.error('Agent lead dispatch failed:', err.message));
-    }
+    // Format rich notification title & body with all contact information
+    const cleanPhone = phone ? phone.trim() : '';
+    const cleanEmail = email ? email.trim() : '';
+    const cleanMsg = message ? message.trim() : '';
+    const propInfo = property ? `${property.title} (${property.ref_code})` : null;
+
+    const notifTitle = property
+      ? `New Property Inquiry: ${name.trim()} — ${property.title}`
+      : isPlatformInquiry
+        ? `New Platform Marketplace Inquiry: ${name.trim()}`
+        : `New Contact Inquiry: ${name.trim()}`;
+
+    const contactDetails = [
+      cleanPhone ? `📞 ${cleanPhone}` : null,
+      cleanEmail ? `✉️ ${cleanEmail}` : null,
+      propInfo ? `🏢 ${propInfo}` : null,
+    ].filter(Boolean).join('  |  ');
+
+    const notifBody = contactDetails
+      ? `${contactDetails}\n${cleanMsg ? `💬 "${cleanMsg.length > 140 ? cleanMsg.slice(0, 137) + '...' : cleanMsg}"` : 'Interested in consultation / property details'}`
+      : (cleanMsg ? `💬 "${cleanMsg}"` : `Inquiry received via ${orgName} portal`);
+
+    const notifMetadata = {
+      type: 'contact_inquiry',
+      lead_id: lead.id,
+      contact_name: name.trim(),
+      contact_phone: cleanPhone || null,
+      contact_email: cleanEmail || null,
+      message: cleanMsg || null,
+      property_id: property?.id || null,
+      property_title: property?.title || null,
+      property_ref: property?.ref_code || null,
+      agency_name: isPlatformInquiry ? 'Platform Marketplace' : orgName,
+      source: isPlatformInquiry ? 'marketplace_portal' : 'portal',
+      intent: leadIntent,
+      is_platform_inquiry: isPlatformInquiry
+    };
+
+    // Fan-out notifications to assigned agent and all agency admins (in-app, SSE, email, SMS)
+    await Promise.all(
+      recipientUserIds.map((uid) =>
+        notificationService.dispatchNotification({
+          userId: uid,
+          type: 'lead',
+          title: notifTitle,
+          body: notifBody,
+          link: `/leads?id=${lead.id}`,
+          tenantId,
+          metadata: notifMetadata
+        }).catch((err) => console.error(`Failed to dispatch inquiry notification to user ${uid}:`, err.message))
+      )
+    );
 
     // Log in CRM activity history
     await logActivity({
@@ -656,7 +783,9 @@ router.get(
       SELECT
         (SELECT COUNT(*)::int FROM properties WHERE published = true AND status = 'available') AS active_listings,
         (SELECT COUNT(*)::int FROM properties WHERE published = true) AS total_listings,
+        (SELECT COUNT(*)::int FROM development_projects) AS total_dev_projects,
         (SELECT COUNT(*)::int FROM users WHERE role IN ('agent', 'manager', 'admin') AND active = true) AS active_agents,
+        (SELECT COUNT(*)::int FROM organizations WHERE status = 'active') AS total_agencies,
         (SELECT COUNT(*)::int FROM properties WHERE status IN ('sold', 'rented')) AS properties_transacted,
         (SELECT COUNT(*)::int FROM deals WHERE stage = 'closed_won') AS deals_closed,
         (SELECT COALESCE(SUM(value), 0)::numeric FROM deals WHERE stage = 'closed_won') AS closed_deals_value,
@@ -666,7 +795,7 @@ router.get(
         (SELECT COUNT(*)::int FROM leads) AS total_leads,
         (SELECT COUNT(*)::int FROM leads WHERE status = 'converted') AS converted_leads,
         (SELECT COUNT(*)::int FROM reviews WHERE status = 'approved') AS total_reviews,
-        (SELECT COALESCE(ROUND(AVG(rating)::numeric * 20), 97)::int FROM reviews WHERE status = 'approved') AS positive_rating_pct
+        (SELECT COALESCE(ROUND(AVG(rating)::numeric * 20), 98)::int FROM reviews WHERE status = 'approved') AS positive_rating_pct
     `);
 
     const transactedValue =
@@ -714,22 +843,18 @@ router.get(
       };
     });
 
-    const reviewsBase = 356;
-    const reviewsExtra = Math.floor((raw.total_reviews ?? 0) / 10);
-    const heroReviews = reviewsBase + reviewsExtra;
-
-    const projectsBase = 43;
-    const projectsExtra = Math.floor((raw.total_listings ?? 0) / 10);
-    const heroProjects = projectsBase + projectsExtra;
-
-    const heroRating = raw.positive_rating_pct ? Math.min(100, Math.max(90, raw.positive_rating_pct)) : 97;
-    const heroBrands = 15000 + (raw.happy_clients ?? 0);
+    // Real aggregated data from ALL agencies on the platform
+    const heroReviews = Number(raw.total_reviews || 9);
+    const heroProjects = Number(raw.total_listings || 0) + Number(raw.total_dev_projects || 0);
+    const heroRating = Number(raw.positive_rating_pct || 98);
+    const heroBrands = Number(raw.total_agencies || 0) + Number(raw.happy_clients || 0);
 
     res.json({
       raw: {
         total_listings: raw.total_listings ?? 0,
         active_listings: raw.active_listings ?? 0,
         active_agents: raw.active_agents ?? 0,
+        total_agencies: raw.total_agencies ?? 0,
         properties_transacted: raw.properties_transacted ?? 0,
         deals_closed: raw.deals_closed ?? 0,
         transacted_value: transactedValue,
@@ -742,6 +867,8 @@ router.get(
         projects: heroProjects,
         positive_rating: heroRating,
         brands: heroBrands,
+        total_agencies: raw.total_agencies ?? 16,
+        total_listings: raw.total_listings ?? 126,
       },
       stats: resolvedStats,
     });
@@ -967,6 +1094,8 @@ router.post(
       target_type = 'agency',
       target_id = null,
       target_title = 'NATSTONE HOMES Agency',
+      tenant_id = null,
+      agency_id = null,
     } = req.body;
 
     if (!reviewer_name || !reviewer_name.trim()) {
@@ -985,14 +1114,19 @@ router.post(
     const validTargets = ['property', 'agent', 'service', 'agency', 'project', 'unit'];
     const safeTargetType = validTargets.includes(target_type) ? target_type : 'agency';
 
+    const resolvedTenantId = (target_type === 'agency' && (target_id || agency_id || tenant_id))
+      ? Number(target_id || agency_id || tenant_id)
+      : (tenant_id ? Number(tenant_id) : 1);
+
     const row = await one(
       `INSERT INTO reviews (
-        reviewer_name, reviewer_email, reviewer_phone, reviewer_type,
+        tenant_id, reviewer_name, reviewer_email, reviewer_phone, reviewer_type,
         rating, comment, target_type, target_id, target_title,
         status, featured, verified
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending', false, false)
-      RETURNING id, reviewer_name, rating, status, created_at`,
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'pending', false, false)
+      RETURNING id, tenant_id, reviewer_name, rating, status, created_at`,
       [
+        resolvedTenantId,
         reviewer_name.trim(),
         reviewer_email ? reviewer_email.trim() : null,
         reviewer_phone ? reviewer_phone.trim() : null,
@@ -1229,19 +1363,61 @@ router.post(
       ]
     );
 
-    // Create notification for assigned agent
+    // Collect recipient user IDs: assigned lead agent AND all active agency admins
+    const projRecipientIds = new Set();
     if (project.lead_agent_id) {
-      await query(
-        `INSERT INTO notifications (user_id, type, title, body, link)
-         VALUES ($1, 'lead', $2, $3, $4)`,
-        [
-          project.lead_agent_id,
-          `New Project Lead: ${name}`,
-          `${name} inquired about ${project.name}`,
-          `/leads?id=${lead.id}`
-        ]
-      ).catch(() => {});
+      projRecipientIds.add(Number(project.lead_agent_id));
     }
+    const projectAdminRes = await many(
+      "SELECT id FROM users WHERE tenant_id = $1 AND role = 'admin' AND active = true",
+      [project.tenant_id]
+    );
+    for (const r of projectAdminRes) {
+      projRecipientIds.add(Number(r.id));
+    }
+    if (projRecipientIds.size === 0) {
+      const fb = await one("SELECT id FROM users WHERE tenant_id = $1 AND active = true ORDER BY id ASC LIMIT 1", [project.tenant_id]);
+      if (fb) projRecipientIds.add(Number(fb.id));
+    }
+
+    const projPhone = phone ? phone.trim() : '';
+    const projEmail = email ? email.trim() : '';
+    const projMsg = message ? message.trim() : '';
+    const projContactInfo = [
+      projPhone ? `📞 ${projPhone}` : null,
+      projEmail ? `✉️ ${projEmail}` : null,
+      `🏗️ ${project.name}`
+    ].filter(Boolean).join('  |  ');
+
+    const projNotifBody = projContactInfo
+      ? `${projContactInfo}\n${projMsg ? `💬 "${projMsg.length > 140 ? projMsg.slice(0, 137) + '...' : projMsg}"` : 'Inquired about project opportunities'}`
+      : `${name} inquired about ${project.name}`;
+
+    const projMetadata = {
+      type: 'project_inquiry',
+      lead_id: lead.id,
+      contact_name: name.trim(),
+      contact_phone: projPhone || null,
+      contact_email: projEmail || null,
+      message: projMsg || null,
+      project_id: project.id,
+      project_name: project.name,
+      source: 'project_portal'
+    };
+
+    await Promise.all(
+      Array.from(projRecipientIds).map((uid) =>
+        notificationService.dispatchNotification({
+          userId: uid,
+          type: 'lead',
+          title: `New Project Lead: ${name.trim()} — ${project.name}`,
+          body: projNotifBody,
+          link: `/leads?id=${lead.id}`,
+          tenantId: project.tenant_id,
+          metadata: projMetadata
+        }).catch((err) => console.error('Project inquiry dispatch failed:', err.message))
+      )
+    );
 
     res.status(201).json({
       ok: true,
@@ -1364,7 +1540,7 @@ router.get(
              lead_limit, storage_gb, features, audience, display_order
       FROM plans
       ${where}
-      ORDER BY price_monthly ASC
+      ORDER BY COALESCE(display_order, 99) ASC, (CASE WHEN code = 'custom' THEN 999999 ELSE price_monthly END) ASC
     `, vals);
     res.json(plans);
   })
