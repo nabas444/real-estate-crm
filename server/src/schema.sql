@@ -447,6 +447,14 @@ CREATE TABLE properties (
   featured           BOOLEAN     NOT NULL DEFAULT false,
   featured_until     TIMESTAMPTZ,
   published          BOOLEAN     NOT NULL DEFAULT true,
+  marketplace_status       VARCHAR(20) DEFAULT 'unlisted' CHECK (marketplace_status IN ('unlisted', 'pending', 'approved', 'rejected')),
+  marketplace_section      VARCHAR(50) DEFAULT 'available',
+  marketplace_fee          NUMERIC(12,2) DEFAULT 0,
+  marketplace_fee_type     VARCHAR(20) DEFAULT 'fixed',
+  marketplace_requested_at TIMESTAMPTZ,
+  marketplace_reviewed_at  TIMESTAMPTZ,
+  marketplace_reviewed_by  INTEGER     REFERENCES users(id) ON DELETE SET NULL,
+  marketplace_notes        TEXT,
   listing_expiry     DATE,
   views              INTEGER     NOT NULL DEFAULT 0,
   inquiries          INTEGER     NOT NULL DEFAULT 0,
@@ -466,6 +474,7 @@ CREATE INDEX idx_properties_status  ON properties(status);
 CREATE INDEX idx_properties_type    ON properties(type);
 CREATE INDEX idx_properties_agent   ON properties(agent_id);
 CREATE INDEX idx_properties_owner   ON properties(owner_id);
+CREATE INDEX idx_properties_marketplace ON properties(marketplace_status, marketplace_section);
 CREATE UNIQUE INDEX properties_tenant_ref_code_idx ON properties(tenant_id, ref_code) WHERE ref_code IS NOT NULL;
 CREATE TRIGGER trg_properties_updated BEFORE UPDATE ON properties
   FOR EACH ROW EXECUTE FUNCTION set_updated_at();

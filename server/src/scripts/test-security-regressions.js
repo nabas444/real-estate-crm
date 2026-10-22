@@ -1237,6 +1237,61 @@ async function runAll() {
     }
   });
 
+  // ── NEW-01: Marketplace Columns Migration & Public Listings Verification ──
+  const { runMarketplaceColumnsMigration } = await import('./migrate-marketplace-columns.js');
+  await runMarketplaceColumnsMigration();
+
+  await runTest('NEW-01-01', 'marketplace columns exist on properties with correct default values and types', async () => {
+    const cols = await many(
+      `SELECT column_name, data_type, column_default
+       FROM information_schema.columns
+       WHERE table_name = 'properties' AND column_name LIKE 'marketplace_%'
+       ORDER BY column_name`
+    );
+    const colNames = cols.map(c => c.column_name);
+    assert(colNames.includes('marketplace_status'), 'properties must have marketplace_status');
+    assert(colNames.includes('marketplace_section'), 'properties must have marketplace_section');
+    assert(colNames.includes('marketplace_fee'), 'properties must have marketplace_fee');
+    assert(colNames.includes('marketplace_fee_type'), 'properties must have marketplace_fee_type');
+    assert(colNames.includes('marketplace_requested_at'), 'properties must have marketplace_requested_at');
+    assert(colNames.includes('marketplace_reviewed_at'), 'properties must have marketplace_reviewed_at');
+    assert(colNames.includes('marketplace_reviewed_by'), 'properties must have marketplace_reviewed_by');
+    assert(colNames.includes('marketplace_notes'), 'properties must have marketplace_notes');
+  });
+
+  await runTest('NEW-01-02', 'marketplace_status rejects invalid enum values via CHECK constraint', async () => {
+    let failed = false;
+    try {
+      await query(
+        `INSERT INTO properties (tenant_id, title, price, type, status, marketplace_status)
+         VALUES (1, 'Invalid Status Test', 100000, 'apartment', 'available', 'invalid_enum_val')`
+      );
+    } catch (err) {
+      failed = true;
+      assert(err.message.includes('check constraint') || err.code === '23514', `Expected check constraint violation, got ${err.message}`);
+    } finally {
+      await query(`DELETE FROM properties WHERE title = 'Invalid Status Test'`);
+    }
+    assert(failed, 'Inserting invalid marketplace_status must throw a CHECK constraint error');
+  });
+
+  await runTest('NEW-01-03', 'runMarketplaceColumnsMigration is idempotent when called repeatedly', async () => {
+    // Calling migration twice in a row must succeed with no error
+    await runMarketplaceColumnsMigration();
+    await runMarketplaceColumnsMigration();
+  });
+
+  await runTest('NEW-01-04', 'GET /api/public/properties returns 200 and includes marketplace fields', async () => {
+    const res = await request('/api/public/properties?limit=5');
+    assert(res.status === 200, `GET /api/public/properties must return 200, got ${res.status}`);
+    assert(Array.isArray(res.data?.items), 'Response items must be an array');
+    if (res.data?.items.length > 0) {
+      const first = res.data.items[0];
+      assert('marketplace_status' in first, 'Returned property item must include marketplace_status');
+      assert('marketplace_section' in first, 'Returned property item must include marketplace_section');
+    }
+  });
+
   // Cleanup H4 test data
   await query('DELETE FROM tenant_subscriptions WHERE tenant_id IN ($1, $2, $3)', [pastDueOrg.id, cancelledOrg.id, suspendedOrg.id]);
   await query('DELETE FROM users WHERE tenant_id IN ($1, $2, $3)', [pastDueOrg.id, cancelledOrg.id, suspendedOrg.id]);

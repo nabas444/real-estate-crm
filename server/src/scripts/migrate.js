@@ -19,6 +19,7 @@ import { runPlanUpgradeRequestsMigration } from './migrate-plan-upgrade-requests
 import { runRefCodeMigration } from './migrate-ref-code.js';
 import { runInvoicesSchemaMigration } from './migrate-invoices-schema.js';
 import { runPrivateFilesSegregation } from './migrate-private-files.js';
+import { runMarketplaceColumnsMigration } from './migrate-marketplace-columns.js';
 
 export async function runAllMigrations() {
   logger.info('[Migrations] Running full idempotent schema migration pipeline...');
@@ -43,6 +44,7 @@ export async function runAllMigrations() {
     await runPlanUpgradeRequestsMigration();
     await runRefCodeMigration();
     await runInvoicesSchemaMigration();
+    await runMarketplaceColumnsMigration();
     logger.info('[Migrations] ✅ All schema migrations completed successfully.');
   });
 }
