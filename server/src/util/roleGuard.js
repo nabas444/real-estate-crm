@@ -83,3 +83,54 @@ export async function validateRoleAssignment({ caller, role, customRoleId, tenan
     }
   }
 }
+
+/**
+ * Checks whether a user possesses administrative or managerial hierarchy privileges.
+ */
+export function isPrivilegedRole(caller) {
+  if (!caller) return false;
+  return (
+    caller.role === 'super_admin' ||
+    caller.role === 'admin' ||
+    caller.role === 'manager' ||
+    Boolean(caller.isSuperAdmin) ||
+    Boolean(caller.is_super_admin)
+  );
+}
+
+/**
+ * Asserts that a subordinate role (e.g. an agent) cannot reassign an agent-assigned entity.
+ * If the caller is not an admin/manager, any attempt to change the assigned agent throws 403.
+ */
+export function assertCanReassignAgent({ caller, currentAgentId, newAgentId, entityName = 'record' }) {
+  if (newAgentId === undefined) return;
+  if (isPrivilegedRole(caller)) return;
+
+  const curId = currentAgentId !== null && currentAgentId !== undefined && currentAgentId !== ''
+    ? Number(currentAgentId)
+    : null;
+  const targetId = newAgentId !== null && newAgentId !== undefined && newAgentId !== ''
+    ? Number(newAgentId)
+    : null;
+
+  if (curId !== targetId) {
+    const err = new Error(`Only administrators and managers can reassign a ${entityName} to another agent`);
+    err.status = 403;
+    throw err;
+  }
+}
+
+/**
+ * Asserts that a caller cannot modify an admin-restricted field.
+ */
+export function assertCanModifyAdminField({ caller, fieldName, currentValue, newValue, allowedRoles = ['admin', 'super_admin'], message }) {
+  if (newValue === undefined) return;
+  if (caller?.role === 'super_admin' || caller?.isSuperAdmin || caller?.is_super_admin) return;
+  if (allowedRoles.includes(caller?.role)) return;
+
+  if (currentValue !== newValue) {
+    const err = new Error(message || `Only administrators can modify ${fieldName}`);
+    err.status = 403;
+    throw err;
+  }
+}

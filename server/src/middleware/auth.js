@@ -1,6 +1,7 @@
 import jwt from 'jsonwebtoken';
 import config from '../config.js';
 import { one } from '../db.js';
+import sseTicketService from '../services/sseTicketService.js';
 
 export const ROLE_DEFAULT_PERMISSIONS = {
   super_admin: ['*'],
@@ -81,7 +82,7 @@ export const authenticateToken = authRequired;
 export async function optionalAuth(req, res, next) {
   try {
     const header = req.headers.authorization || '';
-    const token = header.startsWith('Bearer ') ? header.slice(7) : null;
+    const token = header.startsWith('Bearer ') ? header.slice(7) : (req.cookies?.auth_token || null);
     if (token) {
       const payload = jwt.verify(token, config.jwtSecret);
       if (payload.typ === 'staff' && payload.tv !== undefined) {
@@ -96,13 +97,37 @@ export async function optionalAuth(req, res, next) {
   next();
 }
 
-/** Specific auth for SSE streams where browser EventSource cannot send custom headers */
+/** Specific auth for SSE streams: validates short-lived single-use ticket or Bearer auth */
 export async function sseAuthRequired(req, res, next) {
   if (req.user) return next();
   try {
+    // 1. Single-use ticket authentication (preferred for EventSource)
+    const ticket = req.query?.ticket;
+    if (ticket) {
+      const consumed = sseTicketService.consumeStreamTicket(ticket);
+      if (consumed) {
+        req.user = consumed.user;
+        req.tenantId = consumed.tenantId;
+        return next();
+      }
+      return res.status(401).json({ error: 'Invalid, expired, or already-consumed stream ticket' });
+    }
+
+    // 2. Bearer Authorization header
     const header = req.headers.authorization || '';
-    const token = header.startsWith('Bearer ') ? header.slice(7) : (req.query?.token || null);
-    if (!token) return res.status(401).json({ error: 'Authentication required' });
+    let token = header.startsWith('Bearer ') ? header.slice(7) : null;
+
+    // 3. Fallback token in query string (forbidden in production to prevent JWT leakage in URLs)
+    if (!token && req.query?.token) {
+      if (process.env.NODE_ENV === 'production') {
+        return res.status(401).json({
+          error: 'Direct JWT query parameters are forbidden in production. Please obtain a single-use stream ticket via POST /api/notifications/stream-ticket.'
+        });
+      }
+      token = req.query.token;
+    }
+
+    if (!token) return res.status(401).json({ error: 'Authentication required: provide a stream ticket or Bearer token' });
 
     const payload = jwt.verify(token, config.jwtSecret);
     if (payload.typ !== 'staff') {
@@ -128,13 +153,30 @@ export async function sseAuthRequired(req, res, next) {
   }
 }
 
-/** Verify Bearer token, attach req.user, req.tenantId, req.isSuperAdmin and permissions */
+/** Verify Bearer token or httpOnly cookie, attach req.user, req.tenantId, req.isSuperAdmin and permissions */
 export async function authRequired(req, res, next) {
   if (req.user) return next();
   try {
     const header = req.headers.authorization || '';
-    const token = header.startsWith('Bearer ') ? header.slice(7) : null;
+    let token = header.startsWith('Bearer ') ? header.slice(7) : null;
+    let isCookieAuth = false;
+
+    // Fallback to httpOnly session cookie if Bearer header is omitted (P0-14)
+    if (!token && req.cookies?.auth_token) {
+      token = req.cookies.auth_token;
+      isCookieAuth = true;
+    }
+
     if (!token) return res.status(401).json({ error: 'Authentication required' });
+
+    // When relying on cookies on state-modifying requests, verify CSRF token
+    if (isCookieAuth && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+      const clientCsrf = req.headers['x-csrf-token'];
+      const cookieCsrf = req.cookies?.csrf_token;
+      if (!clientCsrf || !cookieCsrf || clientCsrf !== cookieCsrf) {
+        return res.status(403).json({ error: 'CSRF token mismatch or missing. Request blocked.' });
+      }
+    }
 
     const payload = jwt.verify(token, config.jwtSecret);
 
@@ -254,6 +296,15 @@ export function requireRole(...roles) {
   };
 }
 
+/** Check if user has specific granular permission (Super Admin and Tenant Admin always true) */
+export function hasPermission(user, permission) {
+  if (!user) return false;
+  if (user.role === 'super_admin' || user.isSuperAdmin || user.is_super_admin) return true;
+  if (user.role === 'admin' || user.is_admin) return true;
+  if (!user.permissions) return false;
+  return user.permissions.includes(permission) || user.permissions.includes('*');
+}
+
 /** Restrict route to specific granular permissions (Super Admin and Tenant Admin always bypass) */
 export function requirePermission(...requiredPermissions) {
   return (req, res, next) => {
@@ -261,7 +312,7 @@ export function requirePermission(...requiredPermissions) {
     if (req.user.role === 'super_admin' || req.user.role === 'admin') {
       return next();
     }
-    const hasPerm = requiredPermissions.some(p => req.user.permissions?.includes(p) || req.user.permissions?.includes('*'));
+    const hasPerm = requiredPermissions.some(p => hasPermission(req.user, p));
     if (!hasPerm) {
       return res.status(403).json({
         error: `Missing required permission: ${requiredPermissions.join(' or ')}`

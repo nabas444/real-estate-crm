@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import { one, many, query, pool, withTransaction } from '../db.js';
 import { authRequired, requireSuperAdmin } from '../middleware/auth.js';
 import { asyncHandler, logActivity, buildUpdate } from '../util/helpers.js';
+import { parsePagination } from '../util/pagination.js';
 import notificationService from '../services/notificationService.js';
 import {
   evaluateSubscriptionLifecycle,
@@ -882,7 +883,8 @@ router.put(
 router.get(
   '/audit-logs',
   asyncHandler(async (req, res) => {
-    const { tenant_id, action, limit = 100 } = req.query;
+    const { tenant_id, action } = req.query;
+    const { limit, offset } = parsePagination(req.query, { defaultLimit: 100, maxLimit: 200 });
     const conds = [];
     const vals = [];
 
@@ -896,8 +898,10 @@ router.get(
     }
 
     const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
-    vals.push(limit);
+    const countRow = await one(`SELECT COUNT(*)::int AS count FROM activities a ${where}`, vals);
+    const total = countRow ? countRow.count : 0;
 
+    const pageVals = [...vals, limit, offset];
     const logs = await many(`
       SELECT a.*, u.name AS user_name, u.email AS user_email, u.role AS user_role,
              o.name AS tenant_name, o.slug AS tenant_slug
@@ -906,10 +910,15 @@ router.get(
       LEFT JOIN organizations o ON o.id = a.tenant_id
       ${where}
       ORDER BY a.created_at DESC
-      LIMIT $${vals.length}
-    `, vals);
+      LIMIT $${pageVals.length - 1} OFFSET $${pageVals.length}
+    `, pageVals);
 
-    res.json(logs);
+    res.set('X-Total-Count', String(total));
+    if (req.query.envelope === 'true') {
+      res.json({ items: logs, total, limit, offset });
+    } else {
+      res.json(logs);
+    }
   })
 );
 

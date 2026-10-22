@@ -5,6 +5,7 @@ import { Card, CardHead, Button, Badge, Avatar, Tabs, Modal, PageLoading } from 
 import Icon from '../components/Icon.jsx';
 import FileUploader from '../components/FileUploader.jsx';
 import { api, assetUrl } from '../api.js';
+import { useAuth } from '../auth.jsx';
 import { useToast } from '../components/Toast.jsx';
 import { money, num, dateShort, fromNow, label as fmtLabel } from '../format.js';
 
@@ -12,10 +13,17 @@ export default function ClientDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
   const toast = useToast();
+  const { user } = useAuth();
   const [c, setC] = useState(null);
   const [tab, setTab] = useState('overview');
   const [comm, setComm] = useState({ type: 'call', subject: '', body: '' });
   const [addPropModal, setAddPropModal] = useState(false);
+  const [editModal, setEditModal] = useState(false);
+  const [agents, setAgents] = useState([]);
+
+  useEffect(() => {
+    api.get('/users').then((u) => setAgents(u.filter((x) => ['agent', 'manager', 'admin'].includes(x.role)))).catch(() => {});
+  }, []);
 
   const load = useCallback(() => api.get(`/clients/${id}`).then(setC).catch(() => { toast.error('Client not found'); navigate('/clients'); }), [id]);
   useEffect(() => { load(); }, [load]);
@@ -102,6 +110,7 @@ export default function ClientDetail() {
       actions={
         <div style={{ display: 'flex', gap: 8 }}>
           <Button variant="ghost" icon="chevronLeft" onClick={() => navigate('/clients')}>All Clients</Button>
+          <Button variant="ghost" icon="edit" onClick={() => setEditModal(true)}>Edit Details</Button>
           {(c.favorites || []).length >= 2 && (
             <Button
               variant="ghost"
@@ -321,7 +330,94 @@ export default function ClientDetail() {
           }}
         />
       )}
+
+      {editModal && (
+        <EditClientModal
+          client={c}
+          agents={agents}
+          user={user}
+          onClose={() => setEditModal(false)}
+          onSaved={() => {
+            setEditModal(false);
+            load();
+          }}
+        />
+      )}
     </Layout>
+  );
+}
+
+const CLIENT_TYPES = ['buyer', 'seller', 'tenant', 'landlord', 'owner', 'investor', 'agent', 'other'];
+
+function EditClientModal({ client, agents, user, onClose, onSaved }) {
+  const toast = useToast();
+  const isPrivileged = user?.role === 'admin' || user?.role === 'manager' || user?.role === 'super_admin';
+  const [form, setForm] = useState({
+    name: client.name || '',
+    type: client.type || 'buyer',
+    phone: client.phone || '',
+    email: client.email || '',
+    company: client.company || '',
+    address: client.address || '',
+    notes: client.notes || '',
+    assigned_agent_id: client.assigned_agent_id ?? ''
+  });
+  const [saving, setSaving] = useState(false);
+  const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
+
+  const save = async () => {
+    if (!form.name.trim()) return toast.error('Name is required');
+    setSaving(true);
+    try {
+      const payload = {
+        ...form,
+        assigned_agent_id: isPrivileged
+          ? (form.assigned_agent_id === '' ? null : Number(form.assigned_agent_id))
+          : (client.assigned_agent_id ?? null)
+      };
+      await api.put(`/clients/${client.id}`, payload);
+      toast.success('Client updated');
+      onSaved();
+    } catch (e) {
+      toast.error(e.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal
+      title="Edit Client Details"
+      onClose={onClose}
+      footer={<>
+        <Button variant="ghost" onClick={onClose}>Cancel</Button>
+        <Button variant="primary" icon="check" onClick={save} disabled={saving}>Save Changes</Button>
+      </>}
+    >
+      <div className="form-grid">
+        <div className="field"><label>Name *</label><input value={form.name} onChange={(e) => set('name', e.target.value)} /></div>
+        <div className="field"><label>Type</label><select value={form.type} onChange={(e) => set('type', e.target.value)}>{CLIENT_TYPES.map((t) => <option key={t} value={t}>{fmtLabel(t)}</option>)}</select></div>
+        <div className="field"><label>Phone</label><input value={form.phone || ''} onChange={(e) => set('phone', e.target.value)} /></div>
+        <div className="field"><label>Email</label><input value={form.email || ''} onChange={(e) => set('email', e.target.value)} /></div>
+        <div className="field"><label>Company</label><input value={form.company || ''} onChange={(e) => set('company', e.target.value)} /></div>
+        <div className="field">
+          <label>
+            Assigned agent {!isPrivileged && <span style={{ fontSize: 11, color: 'var(--text-sub)' }}>(Admin managed)</span>}
+          </label>
+          <select
+            value={form.assigned_agent_id}
+            onChange={(e) => set('assigned_agent_id', e.target.value)}
+            disabled={!isPrivileged}
+            title={!isPrivileged ? "Only admins and managers can reassign clients" : undefined}
+          >
+            <option value="">Unassigned</option>
+            {agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+          </select>
+        </div>
+        <div className="field full"><label>Address</label><input value={form.address || ''} onChange={(e) => set('address', e.target.value)} /></div>
+        <div className="field full"><label>Notes</label><textarea value={form.notes || ''} onChange={(e) => set('notes', e.target.value)} /></div>
+      </div>
+    </Modal>
   );
 }
 

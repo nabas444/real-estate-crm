@@ -25,16 +25,26 @@ const ENTITY_TABLE_MAP = {
 
 /**
  * Verify that a foreign ID belongs to the specified tenant.
- * If tenantId is not specified or caller is super_admin without tenantId, returns true.
- * If entity does not exist or does not belong to tenantId, throws an Error with status 400, 403 or 404.
+ * Rejects missing tenant IDs (unless caller is explicitly super_admin) and rejects NULL tenant rows
+ * unless allowGlobalShared is explicitly set.
  *
  * @param {string} entityType - e.g. 'client', 'property', 'lead', 'agent', 'project', etc.
  * @param {number|string} id - the foreign ID
  * @param {number} tenantId - caller's tenant ID
- * @param {object} [options] - optional overrides (status, fieldName)
+ * @param {object} [options] - optional overrides (status, fieldName, isSuperAdmin, allowGlobalShared)
  */
 export async function verifyTenantOwnership(entityType, id, tenantId, options = {}) {
-  if (!id || !tenantId) return true;
+  // If no foreign key was provided, nothing to validate
+  if (id === undefined || id === null || id === '') return true;
+
+  // Platform super-admin bypass
+  if (options.isSuperAdmin && !tenantId) return true;
+
+  if (!tenantId) {
+    const err = new Error('Tenant ID required for ownership validation');
+    err.status = 400;
+    throw err;
+  }
 
   const mapping = ENTITY_TABLE_MAP[entityType];
   if (!mapping) {
@@ -55,8 +65,15 @@ export async function verifyTenantOwnership(entityType, id, tenantId, options = 
     throw err;
   }
 
-  // Check tenant ownership
-  if (row[mapping.col] !== null && row[mapping.col] !== undefined && Number(row[mapping.col]) !== Number(tenantId)) {
+  // Check tenant ownership: NULL tenant_id is NOT treated as universally shared unless allowGlobalShared is set
+  const rowTenant = row[mapping.col];
+  if (rowTenant === null || rowTenant === undefined) {
+    if (!options.allowGlobalShared) {
+      const err = new Error(`Forbidden: ${options.fieldName || entityType} does not belong to your organization`);
+      err.status = options.status || 403;
+      throw err;
+    }
+  } else if (Number(rowTenant) !== Number(tenantId)) {
     const err = new Error(`Forbidden: ${options.fieldName || entityType} does not belong to your organization`);
     err.status = options.status || 403;
     throw err;
@@ -74,13 +91,13 @@ export async function verifyTenantOwnership(entityType, id, tenantId, options = 
  * }, req.tenantId);
  */
 export async function validateTenantForeignKeys(keysMap, tenantId, options = {}) {
-  if (!tenantId) return;
-
   for (const [keyName, [entityType, idValue]] of Object.entries(keysMap)) {
     if (idValue !== undefined && idValue !== null && idValue !== '') {
       await verifyTenantOwnership(entityType, idValue, tenantId, {
         fieldName: keyName,
-        status: options.status || 400
+        status: options.status || 400,
+        isSuperAdmin: options.isSuperAdmin || false,
+        allowGlobalShared: options.allowGlobalShared || false
       });
     }
   }

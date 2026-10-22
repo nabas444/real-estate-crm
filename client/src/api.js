@@ -39,9 +39,18 @@ export function assetUrl(path) {
   return `${API_BASE}${cleanPath}`;
 }
 
+function getCsrfToken() {
+  if (typeof document === 'undefined' || !document.cookie) return null;
+  const match = document.cookie.match(/(?:^|;\s*)csrf_token=([^;]+)/);
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
 async function request(method, path, body, isForm = false) {
   const headers = {};
   if (authToken) headers.Authorization = `Bearer ${authToken}`;
+  const csrf = getCsrfToken();
+  if (csrf) headers['X-CSRF-Token'] = csrf;
+
   let payload;
   if (isForm) {
     payload = body; // FormData — let the browser set the Content-Type boundary
@@ -50,7 +59,12 @@ async function request(method, path, body, isForm = false) {
     payload = JSON.stringify(body);
   }
 
-  const res = await fetch(`${API_BASE}/api${path}`, { method, headers, body: payload });
+  const res = await fetch(`${API_BASE}/api${path}`, {
+    method,
+    headers,
+    body: payload,
+    credentials: 'include'
+  });
 
   const text = await res.text();
   let data = null;
@@ -109,12 +123,20 @@ export function getPortalToken() {
 async function portalRequest(method, path, body) {
   const headers = {};
   if (clientPortalToken) headers.Authorization = `Bearer ${clientPortalToken}`;
+  const csrf = getCsrfToken();
+  if (csrf) headers['X-CSRF-Token'] = csrf;
+
   let payload;
   if (body !== undefined) {
     headers['Content-Type'] = 'application/json';
     payload = JSON.stringify(body);
   }
-  const res = await fetch(`${API_BASE}/api/portal${path}`, { method, headers, body: payload });
+  const res = await fetch(`${API_BASE}/api/portal${path}`, {
+    method,
+    headers,
+    body: payload,
+    credentials: 'include'
+  });
   const text = await res.text();
   const data = text ? JSON.parse(text) : null;
   if (!res.ok) throw new Error((data && data.error) || `Request failed (${res.status})`);

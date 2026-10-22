@@ -42,7 +42,7 @@ export default function PlatformDashboard() {
     <Layout
       title="Platform Overview"
       actions={
-        <div style={{ display: 'flex', gap: 10 }}>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
           <Button variant="ghost" icon="refreshCw" onClick={loadMetrics}>
             Refresh
           </Button>
@@ -143,12 +143,12 @@ export default function PlatformDashboard() {
             sub="Breakdown of agency monetization agreements"
           />
 
-          <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+          <div style={{ display: 'flex', gap: 12, alignItems: 'stretch', flexWrap: 'wrap' }}>
             {billingBreakdown.map((b) => (
               <div
                 key={b.billing_model}
                 style={{
-                  flex: 1,
+                  flex: '1 1 130px',
                   padding: '14px 12px',
                   borderRadius: 14,
                   border: '1px solid var(--line)',

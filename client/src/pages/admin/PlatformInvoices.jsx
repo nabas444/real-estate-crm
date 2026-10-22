@@ -257,7 +257,7 @@ export default function PlatformInvoices() {
 
       {/* ── Filters & Search Bar ── */}
       <div className="filters">
-        <div className="search" style={{ minWidth: 260, flex: 1 }}>
+        <div className="search" style={{ minWidth: 180, flex: 1 }}>
           <Icon name="search" />
           <input
             placeholder="Search invoice number or agency…"
@@ -269,7 +269,7 @@ export default function PlatformInvoices() {
         <select
           value={orgFilter}
           onChange={(e) => setOrgFilter(e.target.value)}
-          style={{ minWidth: 200 }}
+          style={{ minWidth: 160 }}
         >
           <option value="all">All Tenant Agencies</option>
           {organizations.map((org) => (
@@ -426,6 +426,8 @@ export default function PlatformInvoices() {
               style={{
                 display: 'flex',
                 justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: 12,
                 borderBottom: '1px solid var(--line)',
                 paddingBottom: 16,
                 marginBottom: 20
@@ -739,7 +741,7 @@ export default function PlatformInvoices() {
               </div>
 
               {createForm.line_items.map((item, idx) => (
-                <div key={idx} style={{ display: 'grid', gridTemplateColumns: '3fr 1fr auto', gap: 10, marginBottom: 8, alignItems: 'center' }}>
+                <div key={idx} className="admin-invoice-line-item">
                   <input
                     type="text"
                     placeholder="Description (e.g. Monthly Pro Plan)"

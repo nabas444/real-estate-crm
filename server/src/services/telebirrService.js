@@ -12,49 +12,88 @@ const TELEBIRR_APP_KEY = process.env.TELEBIRR_APP_KEY || 'TELEBIRR_APP_KEY_DEMO'
 const TELEBIRR_SHORT_CODE = process.env.TELEBIRR_SHORT_CODE || '10011';
 const TELEBIRR_PAYMENT_URL = process.env.TELEBIRR_PAYMENT_URL || 'https://app.ethiomobilemoney.et:2121/ammapi/payment/service-open/createOrder';
 const TELEBIRR_QUERY_URL = process.env.TELEBIRR_QUERY_URL || 'https://app.ethiomobilemoney.et:2121/ammapi/payment/service-open/queryOrder';
-const TELEBIRR_NOTIFY_URL = process.env.TELEBIRR_NOTIFY_URL || `${config.clientUrl?.replace(/:\d+$/, ':4001') || 'http://localhost:4001'}/api/payments/webhook`;
+const TELEBIRR_NOTIFY_URL = process.env.TELEBIRR_NOTIFY_URL || `${config.serverUrl || `http://localhost:${config.port}`}/api/payments/webhook`;
 const TELEBIRR_RETURN_URL = process.env.TELEBIRR_RETURN_URL || `${config.clientUrl || 'http://localhost:5174'}/agency-settings/billing?payment=complete`;
 
-import fs from 'fs';
-import path from 'path';
-import { fileURLToPath } from 'url';
+// Standard dev/sandbox RSA keypair for testing across processes without writing files to disk (strictly non-production)
+const DEV_FALLBACK_PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
+MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAmpAbQ1a9Ln9mJdm2BNhV
+lcV08JAykd2mLdTqAdk0ZuNGSGY8JkIJ1daRyeOk0tCHRmtdqD64rGrYp3Zh4m8N
+mnTRkKuxT2JwMaTSYHuy6WTkuX7xlMjhYoDAO7ZTz1C8Nz36a/0peZWIShurGk3w
+6aynCTqELP5IuIhwNChQEx8xfdX8Ha2lZ1izuS178LyaRsppy1GUm4Ud/f6gE0fA
+BsQ/bKTqAz/Ofy0iHnL/VKWJm3ZUdR8vctah8w4uNz8Wha1UpJIRxdIaWk3UPPka
+QjK5QLOLsaHiEwhIEoqa1zOxPJz+8XUAtPnwiWrLI71jlnEQ74zC6bEZZYnW+NBi
+7wIDAQAB
+-----END PUBLIC KEY-----`;
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const KEYS_DIR = path.resolve(__dirname, '../../keys');
-const PRIV_KEY_PATH = path.join(KEYS_DIR, 'telebirr_private.pem');
-const PUB_KEY_PATH = path.join(KEYS_DIR, 'telebirr_public.pem');
+const DEV_FALLBACK_PRIVATE_KEY = `-----BEGIN PRIVATE KEY-----
+MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQCakBtDVr0uf2Yl
+2bYE2FWVxXTwkDKR3aYt1OoB2TRm40ZIZjwmQgnV1pHJ46TS0IdGa12oPrisatin
+dmHibw2adNGQq7FPYnAxpNJge7LpZOS5fvGUyOFigMA7tlPPULw3Pfpr/Sl5lYhK
+G6saTfDprKcJOoQs/ki4iHA0KFATHzF91fwdraVnWLO5LXvwvJpGymnLUZSbhR39
+/qATR8AGxD9spOoDP85/LSIecv9UpYmbdlR1Hy9y1qHzDi43PxaFrVSkkhHF0hpa
+TdQ8+RpCMrlAs4uxoeITCEgSiprXM7E8nP7xdQC0+fCJassjvWOWcRDvjMLpsRll
+idb40GLvAgMBAAECggEAHt0AvKkQ3LyOyqcXDA+gw2fq6nB40Jy4ZrV5xsW3C4Z9
+jc5wW1lbemo+sVg2HOyL3plo2cQwfylUutfOQvdW+Y0zHZbTMJ1g9uDJK3/34VgG
+vi2lksasDs3T1Pia8q5V7xf+rdqfEgq0bMvqljWTEi4qKpMXOp7KKaMA+MFGABMu
+h670YmhsT1Uc2VALbieCFqMcF3GgHqCYiU/4jpeIo/5P7CKoQTSxC0XuNk3JZtu1
+BLRWYBnJhF2xQt5h/rqmBK0tv6UaTwIpgyjVaor66UQbq3+l1dZ7HkQjVuc2njln
+CrSFqHoH2h7lohriSeriBYDHzyT/Tw5fCksObBhAaQKBgQDMcVNn7l4HLWj0OlZM
+eJwk3VE8Cc+kiE70FT07c1ruybFOYZA7SQYEmlXNn9OIbHD073P3wKFIg/EFDpPY
+JZGHcDv5pALtAQj7q79EYaByg1Wg+2oil+yuC+ZMCFwnoAtnHtiV5gjnZpaKJk7h
+Jclm63Tl621kJr19icuLOG7zBwKBgQDBipQf8IAvxgDDd9HhG/OABYlIn5olC1zp
+wccZFZHtVEuQ23SHhw/fMqFoRHHy+iRJs6QrOUvIFKhU+xlDAOkP52ZBY5XsPeA4
+6w5KnniP3/tjVppSpLNQ/Bq+laEQcomxqpgGyLOuGkoXYqila7kCIMNGdBcbJ1nM
+sSoZQjYO2QKBgQC4Rm2ngHPAhG3Vtb+TriMQF2zhcPZ4l2STHZHTxGZyVdo7jDU1
+OtzxySsN7MH+dcBbBnrBFiBJ/KOCq2EXssU6DzAAFJWOiyBNuMDuIhE9JqRINlW0
+WLw9JPywC9kE3n1otaUDeBUOfqmyXFU9G5It8o2rsEkpvMGQJmQRWQyogQKBgHNt
+YLZDy0+yuVXaqjOlZe4eXygO9/HL+xf21/Vf5e4zbfXwzGjf5llpatYyq/sLsIS8
+PNcCju2/VD2KnCBX9KfljBjHeeyxYn7PwXBDXwf/v4AZcGSFkeRk1tZ/itWyWei6
+I304SeE2EKYt0wMFYgug2pW0OuuY5ner2b3CvVbRAoGARDEkemoYPSYWFRgg0Q8n
+kqwFERpfD8mupSqT5iM8JHKWG2rg1bRat3Ub4DnVTCL/+VF715FwKL9l4a9DzEXS
+x2SqlLOS7XDdXEO7D8SGE1D+cEvuozrWlPgOXeCRAKaOwySV4VH3gJxM08+Lryqu
+2PwS+laxQapQhUXw/0OXL6o=
+-----END PRIVATE KEY-----`;
 
-// Shared RSA keypair for testing/sandbox across processes if not provided in environment
-let localKeyPair = null;
 function getFallbackKeyPair() {
-  if (localKeyPair) return localKeyPair;
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('Fatal: Telebirr RSA keys are missing from environment in production. Application will not generate ephemeral keys on disk.');
+  }
+  return {
+    privateKey: DEV_FALLBACK_PRIVATE_KEY,
+    publicKey: DEV_FALLBACK_PUBLIC_KEY
+  };
+}
 
-  try {
-    if (fs.existsSync(PRIV_KEY_PATH) && fs.existsSync(PUB_KEY_PATH)) {
-      localKeyPair = {
-        privateKey: fs.readFileSync(PRIV_KEY_PATH, 'utf8'),
-        publicKey: fs.readFileSync(PUB_KEY_PATH, 'utf8')
-      };
-      return localKeyPair;
+/**
+ * Verify production Telebirr configuration on boot.
+ * Fails loud if demo placeholders or missing keys are detected in production.
+ */
+export function verifyTelebirrProductionConfig() {
+  if (process.env.NODE_ENV !== 'production') return;
+
+  const demoPlaceholders = [
+    'TELEBIRR_APP_ID_DEMO',
+    'TELEBIRR_APP_KEY_DEMO',
+    'CHANGE_ME',
+    'YOUR_TELEBIRR_KEY'
+  ];
+
+  const required = [
+    { key: 'TELEBIRR_APP_ID', val: process.env.TELEBIRR_APP_ID },
+    { key: 'TELEBIRR_APP_KEY', val: process.env.TELEBIRR_APP_KEY },
+    { key: 'TELEBIRR_SHORT_CODE', val: process.env.TELEBIRR_SHORT_CODE },
+    { key: 'TELEBIRR_PUBLIC_KEY', val: process.env.TELEBIRR_PUBLIC_KEY },
+    { key: 'TELEBIRR_PRIVATE_KEY', val: process.env.TELEBIRR_PRIVATE_KEY }
+  ];
+
+  for (const { key, val } of required) {
+    if (!val || demoPlaceholders.includes(val.trim())) {
+      const msg = `FATAL SECURITY ERROR: ${key} is unset or using a demo placeholder in production. Server refuses to start.`;
+      logger.error(msg);
+      throw new Error(msg);
     }
-  } catch (_) {}
-
-  localKeyPair = crypto.generateKeyPairSync('rsa', {
-    modulusLength: 2048,
-    publicKeyEncoding: { type: 'spki', format: 'pem' },
-    privateKeyEncoding: { type: 'pkcs8', format: 'pem' }
-  });
-
-  try {
-    if (!fs.existsSync(KEYS_DIR)) {
-      fs.mkdirSync(KEYS_DIR, { recursive: true });
-    }
-    fs.writeFileSync(PRIV_KEY_PATH, localKeyPair.privateKey, 'utf8');
-    fs.writeFileSync(PUB_KEY_PATH, localKeyPair.publicKey, 'utf8');
-  } catch (_) {}
-
-  return localKeyPair;
+  }
 }
 
 export function getTelebirrPrivateKey() {
@@ -124,13 +163,14 @@ export function verifySignature(data, signature, publicKey = getTelebirrPublicKe
 export async function createH5Order({ orderId, amount, title, notifyUrl = TELEBIRR_NOTIFY_URL, returnUrl = TELEBIRR_RETURN_URL }) {
   const nonce = crypto.randomBytes(16).toString('hex');
   const timestamp = Math.floor(Date.now() / 1000).toString();
+  const formattedAmount = Number(amount).toFixed(2);
 
   const orderPayload = {
     appId: TELEBIRR_APP_ID,
     shortCode: TELEBIRR_SHORT_CODE,
     outTradeNo: orderId,
     subject: title || 'CRM Subscription',
-    totalAmount: Number(amount).toFixed(2),
+    totalAmount: formattedAmount,
     receiveName: 'NATSTONE CRM Platforms',
     notifyUrl,
     returnUrl,
@@ -145,11 +185,10 @@ export async function createH5Order({ orderId, amount, title, notifyUrl = TELEBI
     sign: signature
   };
 
-  logger.info(`[Telebirr] Initiating H5 order for Order ID: ${orderId}, Amount: ${amount} ETB`);
+  logger.info(`[Telebirr] Initiating H5 order for Order ID: ${orderId}, Amount: ${formattedAmount} ETB`);
 
   // In live production, dispatch to Telebirr H5 API endpoint.
-  // In development/test environments or when Telebirr endpoint is unreachable, fallback to simulation URL.
-  let paymentUrl = `${TELEBIRR_PAYMENT_URL}?orderId=${encodeURIComponent(orderId)}&amount=${encodeURIComponent(amount)}`;
+  let paymentUrl = null;
 
   try {
     const controller = new AbortController();
@@ -168,22 +207,31 @@ export async function createH5Order({ orderId, amount, title, notifyUrl = TELEBI
       if (json.data?.toPayUrl) {
         paymentUrl = json.data.toPayUrl;
       }
+    } else {
+      throw new Error(`Telebirr gateway returned HTTP ${res.status}`);
     }
   } catch (err) {
-    // Graceful fallback for sandbox / mock testing
-    logger.info(`[Telebirr] External gateway unreachable, using simulation payment URL: ${err.message}`);
-    paymentUrl = `${returnUrl}&simulatedOrder=${encodeURIComponent(orderId)}&amount=${encodeURIComponent(amount)}`;
+    if (process.env.NODE_ENV === 'production') {
+      logger.error(`[Telebirr] Gateway call failed in production for order ${orderId}: ${err.message}`);
+      throw new Error(`Telebirr gateway error: ${err.message}`);
+    }
+    // Strictly in dev / test environments: graceful fallback to simulation URL
+    logger.info(`[Telebirr] External gateway unreachable in dev/test, using simulation payment URL: ${err.message}`);
+    paymentUrl = `${returnUrl}&simulatedOrder=${encodeURIComponent(orderId)}&amount=${encodeURIComponent(formattedAmount)}`;
   }
 
   return {
     orderId,
     paymentUrl,
-    amount: Number(amount).toFixed(2)
+    amount: formattedAmount
   };
 }
 
 let mockQueryHandler = null;
 export function setMockQueryHandler(fn) {
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('Mock handlers are strictly prohibited in production mode');
+  }
   mockQueryHandler = fn;
 }
 
@@ -228,13 +276,14 @@ export async function queryTelebirrOrder(orderId) {
 /**
  * Process Telebirr payment success idempotently
  * 1. Verifies order is currently in pending state
- * 2. Marks payment_transactions status = 'success'
- * 3. Immediately flips subscription to 'active'
- * 4. Recalculates currentPeriodEnd and sets graceEndsAt (currentPeriodEnd + 5 days)
- * 5. Clears past_due / grace clocks
- * 6. Guarantees that duplicate webhooks do NOT double-extend
+ * 2. Compares webhook totalAmount and appId against stored transaction
+ * 3. Marks payment_transactions status = 'success'
+ * 4. Immediately flips subscription to 'active'
+ * 5. Recalculates currentPeriodEnd and sets graceEndsAt (currentPeriodEnd + 5 days)
+ * 6. Clears past_due / grace clocks
+ * 7. Guarantees that duplicate webhooks do NOT double-extend
  */
-export async function processPaymentSuccess({ telebirrOrderId, tradeNo = null, rawData = {} }) {
+export async function processPaymentSuccess({ telebirrOrderId, tradeNo = null, totalAmount = null, appId = null, currency = null, rawData = {} }) {
   return await withTransaction(async (client) => {
     // Lock transaction record for update
     const txRes = await client.query(
@@ -252,6 +301,45 @@ export async function processPaymentSuccess({ telebirrOrderId, tradeNo = null, r
     if (tx.status === 'success') {
       logger.info(`[Telebirr] Idempotency: Order ${telebirrOrderId} already processed successfully. Skipping.`);
       return { ok: true, alreadyProcessed: true, transaction: tx };
+    }
+
+    // Amount verification: webhook totalAmount MUST match stored transaction amount
+    if (totalAmount !== null && totalAmount !== undefined) {
+      const receivedAmount = Number(totalAmount).toFixed(2);
+      const storedAmount = Number(tx.amount).toFixed(2);
+      if (receivedAmount !== storedAmount) {
+        logger.error(`[Telebirr Webhook] 🚨 FRAUD SUSPECTED: Amount mismatch for order ${telebirrOrderId}. Stored: ${storedAmount}, Received: ${receivedAmount}`);
+        await client.query(
+          `UPDATE payment_transactions
+           SET status = 'fraud_suspected', raw_response = $1, verified_at = now()
+           WHERE id = $2`,
+          [JSON.stringify(rawData), tx.id]
+        );
+        return {
+          ok: false,
+          fraudSuspected: true,
+          error: `Amount mismatch: expected ${storedAmount} ETB, received ${receivedAmount} ETB`
+        };
+      }
+    }
+
+    // App ID verification: if appId provided in payload and configured, verify match
+    const configuredAppId = process.env.TELEBIRR_APP_ID || TELEBIRR_APP_ID;
+    if (appId && configuredAppId && appId !== configuredAppId && process.env.NODE_ENV === 'production') {
+      logger.error(`[Telebirr Webhook] 🚨 FRAUD SUSPECTED: App ID mismatch for order ${telebirrOrderId}. Expected: ${configuredAppId}, Received: ${appId}`);
+      await client.query(
+        `UPDATE payment_transactions
+         SET status = 'fraud_suspected', raw_response = $1, verified_at = now()
+         WHERE id = $2`,
+        [JSON.stringify(rawData), tx.id]
+      );
+      return { ok: false, fraudSuspected: true, error: 'App ID mismatch' };
+    }
+
+    // Currency verification: ETB only
+    if (currency && currency !== tx.currency) {
+      logger.error(`[Telebirr Webhook] Currency mismatch for order ${telebirrOrderId}. Expected: ${tx.currency}, Received: ${currency}`);
+      return { ok: false, error: `Currency mismatch: expected ${tx.currency}` };
     }
 
     // 1. Mark transaction success
@@ -274,8 +362,9 @@ export async function processPaymentSuccess({ telebirrOrderId, tradeNo = null, r
     );
 
     const now = new Date();
-    // Default 30 days subscription duration
-    const durationDays = 30;
+    // Default 30 days subscription duration (or 365 for annual transactions)
+    const isAnnual = tx.amount >= (plan?.price_annual || (plan?.price_monthly ? plan.price_monthly * 9 : 999999));
+    const durationDays = isAnnual ? 365 : 30;
 
     let newPeriodStart = now;
     let newPeriodEnd = new Date(now.getTime() + durationDays * 24 * 60 * 60 * 1000);
@@ -313,8 +402,8 @@ export async function processPaymentSuccess({ telebirrOrderId, tradeNo = null, r
       await client.query(
         `INSERT INTO tenant_subscriptions (
            tenant_id, plan_id, status, billing_cycle, current_period_start, current_period_end, grace_ends_at
-         ) VALUES ($1, $2, 'active', 'monthly', $3, $4, $5)`,
-        [tx.agency_id, planId, newPeriodStart, newPeriodEnd, graceEndsAt]
+         ) VALUES ($1, $2, 'active', $3, $4, $5, $6)`,
+        [tx.agency_id, planId, isAnnual ? 'annual' : 'monthly', newPeriodStart, newPeriodEnd, graceEndsAt]
       );
     }
 
@@ -382,5 +471,7 @@ export default {
   queryTelebirrOrder,
   processPaymentSuccess,
   getTelebirrPrivateKey,
-  getTelebirrPublicKey
+  getTelebirrPublicKey,
+  verifyTelebirrProductionConfig,
+  setMockQueryHandler
 };

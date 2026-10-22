@@ -6,6 +6,7 @@ import { one, query } from '../db.js';
 import { signToken, authRequired } from '../middleware/auth.js';
 import { asyncHandler, logActivity } from '../util/helpers.js';
 import { sendEmail, escapeHtml } from '../services/notificationService.js';
+import { validatePasswordStrength } from '../util/passwordPolicy.js';
 
 const router = Router();
 
@@ -93,7 +94,28 @@ router.post(
     user.organization_account_type = user.organization_account_type || 'agency';
 
     await logActivity(user.id, 'login', 'user', user.id, `${user.name} logged in`, null, user.tenant_id);
-    res.json({ token, user });
+
+    // Set secure httpOnly cookie for session authentication (P0-14 defense against XSS)
+    const isProduction = process.env.NODE_ENV === 'production';
+    const csrfToken = crypto.randomBytes(24).toString('hex');
+
+    res.cookie('auth_token', token, {
+      httpOnly: true,
+      secure: isProduction,
+      sameSite: 'lax',
+      maxAge: 7 * 24 * 60 * 60 * 1000,
+      path: '/'
+    });
+
+    res.cookie('csrf_token', csrfToken, {
+      httpOnly: false,
+      secure: isProduction,
+      sameSite: 'lax',
+      maxAge: 7 * 24 * 60 * 60 * 1000,
+      path: '/'
+    });
+
+    res.json({ token, csrfToken, user });
   })
 );
 
@@ -103,7 +125,29 @@ router.post(
   authRequired,
   asyncHandler(async (req, res) => {
     await query(`UPDATE users SET token_version = token_version + 1 WHERE id = $1`, [req.user.id]);
+    res.clearCookie('auth_token', { path: '/' });
+    res.clearCookie('csrf_token', { path: '/' });
     res.json({ ok: true, message: 'Logged out successfully' });
+  })
+);
+
+// POST /api/auth/logout-all — revoke all sessions across all devices (P1-04)
+router.post(
+  '/logout-all',
+  authRequired,
+  asyncHandler(async (req, res) => {
+    await query(`UPDATE users SET token_version = token_version + 1 WHERE id = $1`, [req.user.id]);
+    res.clearCookie('auth_token', { path: '/' });
+    res.clearCookie('csrf_token', { path: '/' });
+    await logActivity({
+      userId: req.user.id,
+      action: 'security.sessions_revoked_all',
+      entityType: 'user',
+      entityId: req.user.id,
+      description: 'Logged out from all active sessions and devices',
+      tenantId: req.user.tenant_id
+    });
+    res.json({ ok: true, message: 'All active sessions on all devices have been revoked' });
   })
 );
 
@@ -159,7 +203,8 @@ router.post(
     const { token, new_password, _hp } = req.body;
     if (_hp) return res.status(400).json({ error: 'Invalid submission' });
     if (!token || !new_password) return res.status(400).json({ error: 'Token and new password are required' });
-    if (new_password.length < 10) return res.status(400).json({ error: 'New password must be at least 10 characters' });
+    const pwCheck = validatePasswordStrength(new_password);
+    if (!pwCheck.valid) return res.status(400).json({ error: pwCheck.error });
 
     const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
     const user = await one(
@@ -235,8 +280,9 @@ router.put(
   authRequired,
   asyncHandler(async (req, res) => {
     const { current_password, new_password } = req.body;
-    if (!new_password || new_password.length < 10)
-      return res.status(400).json({ error: 'New password must be at least 10 characters' });
+    if (!new_password) return res.status(400).json({ error: 'New password is required' });
+    const pwCheck = validatePasswordStrength(new_password);
+    if (!pwCheck.valid) return res.status(400).json({ error: pwCheck.error });
 
     const user = await one('SELECT * FROM users WHERE id = $1', [req.user.id]);
     const ok = await bcrypt.compare(current_password || '', user.password_hash);

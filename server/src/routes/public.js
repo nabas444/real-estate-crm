@@ -244,6 +244,18 @@ router.post(
     if (!name || !name.trim()) {
       return res.status(400).json({ error: 'Name is required' });
     }
+    if (name.trim().length > 150) {
+      return res.status(400).json({ error: 'Name must not exceed 150 characters' });
+    }
+    if (email && email.trim().length > 254) {
+      return res.status(400).json({ error: 'Email must not exceed 254 characters' });
+    }
+    if (phone && phone.trim().length > 50) {
+      return res.status(400).json({ error: 'Phone number must not exceed 50 characters' });
+    }
+    if (message && message.trim().length > 3000) {
+      return res.status(400).json({ error: 'Message must not exceed 3,000 characters' });
+    }
     if ((!phone || !phone.trim()) && (!email || !email.trim())) {
       return res.status(400).json({ error: 'Please provide either a phone number or an email address' });
     }
@@ -1333,6 +1345,18 @@ router.post(
 
     if (!name || !name.trim()) {
       return res.status(400).json({ error: 'Please provide your full name.' });
+    }
+    if (name.trim().length > 150) {
+      return res.status(400).json({ error: 'Name must not exceed 150 characters' });
+    }
+    if (email && email.trim().length > 254) {
+      return res.status(400).json({ error: 'Email must not exceed 254 characters' });
+    }
+    if (phone && phone.trim().length > 50) {
+      return res.status(400).json({ error: 'Phone number must not exceed 50 characters' });
+    }
+    if (message && message.trim().length > 3000) {
+      return res.status(400).json({ error: 'Message must not exceed 3,000 characters' });
     }
     if (!phone && !email) {
       return res.status(400).json({ error: 'Please provide either a phone number or email address.' });

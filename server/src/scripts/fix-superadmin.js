@@ -5,6 +5,11 @@ import config from '../config.js';
 const { Client } = pg;
 
 async function fix() {
+  if (process.env.NODE_ENV === 'production' || Boolean(process.env.RENDER || process.env.VERCEL || process.env.FLY_APP_NAME || process.env.AWS_EXECUTION_ENV || process.env.IS_PRODUCTION)) {
+    console.error('FATAL REFUSAL: fix-superadmin.js must never be run in production or remote deployments.');
+    process.exit(1);
+  }
+
   const hash = await bcrypt.hash('admin123', 10);
   const client = new Client(config.db);
   await client.connect();

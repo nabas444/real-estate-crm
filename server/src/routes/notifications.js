@@ -1,19 +1,27 @@
 import { Router } from 'express';
 import { one, many, query } from '../db.js';
 import { authRequired, sseAuthRequired } from '../middleware/auth.js';
+import { requireActiveSubscription } from '../middleware/subscription.js';
 import { asyncHandler } from '../util/helpers.js';
 import { registerClient, sendToUser } from '../services/sseService.js';
 import { dispatchNotification } from '../services/notificationService.js';
+import sseTicketService from '../services/sseTicketService.js';
 
 const router = Router();
 
-// GET /api/notifications/stream — real-time SSE push stream (supports query token for browser EventSource)
-router.get('/stream', sseAuthRequired, (req, res) => {
+// GET /api/notifications/stream — real-time SSE push stream (supports single-use ticket or Bearer auth)
+router.get('/stream', sseAuthRequired, requireActiveSubscription, (req, res) => {
   registerClient(req, res);
 });
 
-// Protect all standard notification endpoints with standard Bearer authRequired
-router.use(authRequired);
+// Protect all standard notification endpoints with standard Bearer authRequired + requireActiveSubscription
+router.use(authRequired, requireActiveSubscription);
+
+// POST /api/notifications/stream-ticket — issue short-lived (60s), single-use ticket for SSE stream
+router.post('/stream-ticket', (req, res) => {
+  const ticketData = sseTicketService.createStreamTicket(req.user, req.tenantId);
+  res.json(ticketData);
+});
 
 // POST /api/notifications/test-send — trigger test notification (dispatches via SSE + DB)
 router.post(

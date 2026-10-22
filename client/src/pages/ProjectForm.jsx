@@ -4,6 +4,7 @@ import Layout from '../components/Layout.jsx';
 import Icon from '../components/Icon.jsx';
 import { Card, CardHead, Button, PageLoading } from '../components/ui.jsx';
 import { api } from '../api.js';
+import { useAuth, can } from '../auth.jsx';
 
 const PROJECT_TYPES = [
   { value: 'residential', label: 'Residential' },
@@ -41,6 +42,8 @@ const PRESET_AMENITIES = [
 export default function ProjectForm() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const isPrivileged = can(user, 'admin', 'manager');
   const isEdit = Boolean(id);
 
   const [loading, setLoading] = useState(isEdit);
@@ -145,7 +148,10 @@ export default function ProjectForm() {
         total_units: parseInt(form.total_units, 10) || 0,
         construction_progress: Math.min(100, Math.max(0, parseInt(form.construction_progress, 10) || 0)),
         starting_price: parseFloat(form.starting_price) || 0,
-        lead_agent_id: form.lead_agent_id ? parseInt(form.lead_agent_id, 10) : null
+        lead_agent_id: isPrivileged
+          ? (form.lead_agent_id ? parseInt(form.lead_agent_id, 10) : null)
+          : (isEdit ? (form.lead_agent_id ? parseInt(form.lead_agent_id, 10) : null) : (user?.id ? Number(user.id) : null)),
+        featured: isPrivileged ? Boolean(form.featured) : (isEdit ? Boolean(form.featured) : false),
       };
 
       if (isEdit) {
@@ -359,10 +365,14 @@ export default function ProjectForm() {
             </div>
 
             <div className="field">
-              <label>Lead Project Advisor</label>
+              <label>
+                Lead Project Advisor {!isPrivileged && <span style={{ fontSize: 11, color: 'var(--text-sub)' }}>({isEdit ? 'Admin managed' : 'Auto-assigned to you'})</span>}
+              </label>
               <select
-                value={form.lead_agent_id}
+                value={isPrivileged ? form.lead_agent_id : (isEdit ? (form.lead_agent_id || '') : (user?.id || ''))}
                 onChange={(e) => setForm({ ...form, lead_agent_id: e.target.value })}
+                disabled={!isPrivileged}
+                title={!isPrivileged ? "Only admins and managers can reassign lead project advisors" : undefined}
               >
                 <option value="">Select lead broker…</option>
                 {agents.map((a) => (
@@ -431,8 +441,9 @@ export default function ProjectForm() {
                 type="checkbox"
                 checked={form.featured}
                 onChange={(e) => setForm({ ...form, featured: e.target.checked })}
+                disabled={!isPrivileged}
               />
-              <span>Featured Development Showcase</span>
+              <span>Featured Development Showcase {!isPrivileged && <span style={{ fontSize: 11, color: 'var(--text-sub)' }}>(Admin only)</span>}</span>
             </label>
           </div>
         </Card>

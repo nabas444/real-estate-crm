@@ -1,9 +1,10 @@
 import { Router } from 'express';
 import { one, many, query, withTransaction } from '../db.js';
-import { authRequired, requireRole } from '../middleware/auth.js';
+import { authRequired, requireRole, requirePermission } from '../middleware/auth.js';
 import { requirePropertyQuota, getTenantPlanAndQuotas } from '../middleware/planLimits.js';
 import { asyncHandler, logActivity, buildUpdate } from '../util/helpers.js';
 import { validateTenantForeignKeys, verifyTenantOwnership } from '../util/tenantGuard.js';
+import { isPrivilegedRole, assertCanReassignAgent, assertCanModifyAdminField } from '../util/roleGuard.js';
 
 const router = Router();
 router.use(authRequired);
@@ -291,6 +292,7 @@ router.get(
 // ----------------------------------------------------------------------------
 router.post(
   '/',
+  requirePermission('projects:write'),
   asyncHandler(async (req, res) => {
     const tenantId = req.tenantId || (req.isSuperAdmin && req.body.tenant_id) || 1;
     const {
@@ -318,8 +320,19 @@ router.post(
       cover_image
     } = req.body;
 
-    if (lead_agent_id) {
-      await verifyTenantOwnership('agent', lead_agent_id, tenantId);
+    let targetLeadAgentId = lead_agent_id;
+    if (!isPrivilegedRole(req.user)) {
+      if (lead_agent_id && Number(lead_agent_id) !== Number(req.user.id)) {
+        return res.status(403).json({ error: 'Agents cannot assign other users as project lead agents' });
+      }
+      if (featured) {
+        return res.status(403).json({ error: 'Only administrators and managers can mark projects as featured' });
+      }
+      targetLeadAgentId = lead_agent_id || req.user.id;
+    }
+
+    if (targetLeadAgentId) {
+      await verifyTenantOwnership('agent', targetLeadAgentId, tenantId);
     }
 
     if (!name?.trim()) {
@@ -374,19 +387,19 @@ router.post(
         currency || 'USD',
         Boolean(featured),
         Boolean(published),
-        lead_agent_id ? parseInt(lead_agent_id, 10) : null,
+        targetLeadAgentId ? parseInt(targetLeadAgentId, 10) : null,
         Array.isArray(amenities) ? amenities : [],
         cover_image || null
       ]
     );
 
     // If lead agent was specified, assign to project_agents
-    if (lead_agent_id) {
+    if (targetLeadAgentId) {
       await query(
         `INSERT INTO project_agents (tenant_id, project_id, user_id, role)
          VALUES ($1, $2, $3, 'lead_agent')
          ON CONFLICT (project_id, user_id) DO NOTHING`,
-        [tenantId, created.id, lead_agent_id]
+        [tenantId, created.id, targetLeadAgentId]
       );
     }
 
@@ -408,6 +421,7 @@ router.post(
 // ----------------------------------------------------------------------------
 router.put(
   '/:id',
+  requirePermission('projects:write'),
   asyncHandler(async (req, res) => {
     const { id } = req.params;
     const conds = ['id = $1'];
@@ -421,6 +435,22 @@ router.put(
     if (!existing) {
       return res.status(404).json({ error: 'Project not found' });
     }
+
+    // Role hierarchy: agents cannot reassign project lead agent or featured status
+    assertCanReassignAgent({
+      caller: req.user,
+      currentAgentId: existing.lead_agent_id,
+      newAgentId: req.body.lead_agent_id,
+      entityName: 'project'
+    });
+    assertCanModifyAdminField({
+      caller: req.user,
+      fieldName: 'featured status',
+      currentValue: existing.featured,
+      newValue: req.body.featured,
+      allowedRoles: ['admin', 'manager'],
+      message: 'Only administrators and managers can modify project featured status'
+    });
 
     const UPDATABLE = [
       'name', 'description', 'project_type', 'status', 'developer', 'location',

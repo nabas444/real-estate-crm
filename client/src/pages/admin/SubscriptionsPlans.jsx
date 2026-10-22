@@ -286,7 +286,7 @@ export default function SubscriptionsPlans() {
       </div>
 
       {/* ── Plan Pricing Tiers Grid ── */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(310px, 1fr))', gap: 20, marginBottom: 28 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))', gap: 20, marginBottom: 28 }}>
         {plans.map((plan) => {
           let featList = [];
           if (Array.isArray(plan.features)) featList = plan.features;
@@ -769,7 +769,7 @@ export default function SubscriptionsPlans() {
 
               {/* ── Rich Feature Manager ── */}
               <div className="field full" style={{ borderTop: '1px solid var(--line)', paddingTop: 16, marginTop: 8 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, flexWrap: 'wrap', gap: 10 }}>
                   <div>
                     <label style={{ fontSize: 13, fontWeight: 800, margin: 0, color: 'var(--ink)' }}>
                       Features &amp; Capabilities ({useRawFeatures ? planForm.features.split('\n').filter(Boolean).length : selectedFeatures.length})
@@ -821,7 +821,7 @@ export default function SubscriptionsPlans() {
                     </div>
 
                     {/* Add Custom Feature */}
-                    <div style={{ display: 'flex', gap: 8 }}>
+                    <div className="admin-custom-feature-row">
                       <input
                         placeholder="Type custom capability (e.g. Dedicated SMS Gateway, Bespoke SLA)..."
                         value={customFeatureInput}
@@ -914,7 +914,7 @@ export default function SubscriptionsPlans() {
           onClose={() => !processingReview && setReviewModal(null)}
           size="sm"
           footer={
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, width: '100%' }}>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, width: '100%', flexWrap: 'wrap' }}>
               <button
                 type="button"
                 className="btn btn-outline"

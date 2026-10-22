@@ -140,7 +140,7 @@ export default function GlobalAuditLogs() {
 
       {/* ── Filters & Search Controls ── */}
       <div className="filters">
-        <div className="search" style={{ minWidth: 260, flex: 1 }}>
+        <div className="search" style={{ minWidth: 180, flex: 1 }}>
           <Icon name="search" />
           <input
             placeholder="Search descriptions, actors, or metadata…"
@@ -325,7 +325,7 @@ export default function GlobalAuditLogs() {
         >
           <div style={{ padding: '8px 0' }}>
             {/* Quick Context Summary */}
-            <div className="stat-grid mb-16" style={{ gridTemplateColumns: 'repeat(2, 1fr)' }}>
+            <div className="stat-grid mb-16 admin-audit-actor-grid">
               <div className="stat" style={{ padding: '12px 14px' }}>
                 <div className="label">Event Timestamp</div>
                 <div className="value" style={{ fontSize: 15, marginTop: 4 }}>
@@ -357,7 +357,7 @@ export default function GlobalAuditLogs() {
             </div>
 
             {/* Actor & Entity Cards */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14, marginBottom: 18 }}>
+            <div className="admin-audit-actor-grid" style={{ marginBottom: 18 }}>
               <div style={{ padding: 14, background: '#faf9fd', border: '1px solid var(--line)', borderRadius: 10 }}>
                 <div style={{ fontSize: 11, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--muted)', marginBottom: 6 }}>
                   Initiating Actor

@@ -10,6 +10,9 @@
     "db:setup": "node src/scripts/setup.js",
     "db:seed": "node src/scripts/seed.js",
     "db:reset": "node src/scripts/setup.js && node src/scripts/seed.js",
+    "db:migrate": "node src/scripts/migrate.js",
+    "db:backup": "node src/scripts/backup.js",
+    "db:restore": "node src/scripts/restore.js",
     "test": "node src/scripts/test-security-regressions.js"
   },
   "dependencies": {

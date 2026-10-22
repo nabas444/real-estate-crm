@@ -5,6 +5,7 @@ import { asyncHandler, logActivity, buildUpdate } from '../util/helpers.js';
 import { requirePropertyQuota } from '../middleware/planLimits.js';
 import { matchAndNotifyPropertyAlerts } from '../services/propertyAlertMatcher.js';
 import { validateTenantForeignKeys } from '../util/tenantGuard.js';
+import { isPrivilegedRole, assertCanReassignAgent } from '../util/roleGuard.js';
 
 const router = Router();
 router.use(authRequired);
@@ -162,13 +163,26 @@ router.post(
     const tenantId = req.tenantId || b.tenant_id;
     if (!tenantId) return res.status(400).json({ error: 'Tenant organization is required' });
 
+    // Operational roles (e.g. agents) cannot assign listings to other agents or set featured
+    let agentId = b.agent_id;
+    if (!isPrivilegedRole(req.user)) {
+      if (b.agent_id && Number(b.agent_id) !== Number(req.user.id)) {
+        return res.status(403).json({ error: 'Agents cannot assign property listings to another agent' });
+      }
+      agentId = req.user.role === 'agent' ? req.user.id : (b.agent_id || null);
+      if (b.featured === true) {
+        return res.status(403).json({ error: 'Only administrators can mark properties as featured' });
+      }
+    } else {
+      agentId = b.agent_id || null;
+    }
+
     await validateTenantForeignKeys({
       owner_id: ['owner', b.owner_id],
-      agent_id: ['agent', b.agent_id],
+      agent_id: ['agent', agentId],
       project_id: ['project', b.project_id]
     }, tenantId);
 
-    const agentId = b.agent_id || (req.user.role === 'agent' ? req.user.id : null);
     const ownerId = b.owner_id || null;
 
     if (b.ref_code && typeof b.ref_code === 'string' && b.ref_code.trim()) {
@@ -241,6 +255,27 @@ router.put(
   '/:id',
   requirePermission('properties:write'),
   asyncHandler(async (req, res) => {
+    const existing = await one('SELECT id, agent_id, featured, tenant_id FROM properties WHERE id = $1', [req.params.id]);
+    if (!existing) return res.status(404).json({ error: 'Property not found' });
+    if (req.tenantId && existing.tenant_id !== req.tenantId) {
+      return res.status(404).json({ error: 'Property not found' });
+    }
+
+    // Role hierarchy: agents cannot reassign listings to another agent
+    assertCanReassignAgent({
+      caller: req.user,
+      currentAgentId: existing.agent_id,
+      newAgentId: req.body.agent_id,
+      entityName: 'property'
+    });
+
+    // Role hierarchy: only admin/manager can toggle featured status
+    if (req.body.featured !== undefined && !isPrivilegedRole(req.user)) {
+      if (Boolean(req.body.featured) !== Boolean(existing.featured)) {
+        return res.status(403).json({ error: 'Only administrators can change the featured status of a property' });
+      }
+    }
+
     if (req.body.owner_id !== undefined || req.body.agent_id !== undefined || req.body.project_id !== undefined) {
       await validateTenantForeignKeys({
         owner_id: ['owner', req.body.owner_id],

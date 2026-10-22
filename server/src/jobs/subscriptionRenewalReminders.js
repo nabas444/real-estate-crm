@@ -1,8 +1,10 @@
 import cron from 'node-cron';
-import { query, one, many } from '../db.js';
+import { query, one, many, withAdvisoryLock } from '../db.js';
 import { logger } from '../util/logger.js';
 import { dispatchNotification, sendEmail, renderEmailTemplate } from '../services/notificationService.js';
 import config from '../config.js';
+
+export const RENEWAL_REMINDERS_LOCK_ID = 849201970;
 
 /**
  * Check if a reminder has already been logged/sent to prevent double-sends
@@ -31,33 +33,34 @@ export async function recordReminderLogged(subscriptionId, reminderType, metadat
  * Daily job to evaluate upcoming renewals, grace periods, and dispatch reminders
  */
 export async function runSubscriptionRenewalReminders() {
-  logger.info('[Renewal Reminders] 🔄 Evaluating subscription renewal reminder schedule...');
+  return await withAdvisoryLock(RENEWAL_REMINDERS_LOCK_ID, async () => {
+    logger.info('[Renewal Reminders] 🔄 Evaluating subscription renewal reminder schedule...');
 
-  const rows = await many(`
-    SELECT DISTINCT ON (ts.id)
-      ts.id AS subscription_id,
-      ts.tenant_id,
-      ts.status AS sub_status,
-      ts.current_period_end,
-      ts.grace_ends_at,
-      p.name AS plan_name,
-      p.code AS plan_code,
-      o.name AS agency_name,
-      u.id AS admin_user_id,
-      u.name AS admin_name,
-      u.email AS admin_email
-    FROM tenant_subscriptions ts
-    JOIN organizations o ON o.id = ts.tenant_id
-    LEFT JOIN plans p ON p.id = ts.plan_id
-    LEFT JOIN users u ON u.tenant_id = o.id AND u.role IN ('admin', 'manager') AND u.active = true
-    WHERE ts.status IN ('active', 'trial', 'past_due')
-    ORDER BY ts.id, u.id ASC
-  `);
+    const rows = await many(`
+      SELECT DISTINCT ON (ts.id)
+        ts.id AS subscription_id,
+        ts.tenant_id,
+        ts.status AS sub_status,
+        ts.current_period_end,
+        ts.grace_ends_at,
+        p.name AS plan_name,
+        p.code AS plan_code,
+        o.name AS agency_name,
+        u.id AS admin_user_id,
+        u.name AS admin_name,
+        u.email AS admin_email
+      FROM tenant_subscriptions ts
+      JOIN organizations o ON o.id = ts.tenant_id
+      LEFT JOIN plans p ON p.id = ts.plan_id
+      LEFT JOIN users u ON u.tenant_id = o.id AND u.role IN ('admin', 'manager') AND u.active = true
+      WHERE ts.status IN ('active', 'trial', 'past_due')
+      ORDER BY ts.id, u.id ASC
+    `);
 
-  const summary = {
-    evaluated: rows.length,
-    sent7d: 0,
-    sent3d: 0,
+    const summary = {
+      evaluated: rows.length,
+      sent7d: 0,
+      sent3d: 0,
     sent1d: 0,
     sentDay0Overdue: 0,
     sentMidGrace: 0,
@@ -180,8 +183,9 @@ export async function runSubscriptionRenewalReminders() {
     }
   }
 
-  logger.info('[Renewal Reminders] Run complete:', summary);
-  return summary;
+    logger.info('[Renewal Reminders] Run complete:', summary);
+    return summary;
+  });
 }
 
 /**

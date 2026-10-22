@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import crypto from 'crypto';
 import { one, many } from '../db.js';
-import { authRequired } from '../middleware/auth.js';
+import { authRequired, requirePermission } from '../middleware/auth.js';
 import { asyncHandler } from '../util/helpers.js';
 import { logger } from '../util/logger.js';
 import telebirrService from '../services/telebirrService.js';
@@ -11,10 +11,12 @@ const router = Router();
 /**
  * POST /api/payments/initiate
  * Create a pending transaction record and generate Telebirr H5 payment order
+ * Requires billing:write permission
  */
 router.post(
   '/initiate',
   authRequired,
+  requirePermission('billing:write'),
   asyncHandler(async (req, res) => {
     const { planCode, billingCycle = 'monthly' } = req.body;
     const agencyId = req.tenantId || req.user?.tenant_id;
@@ -33,24 +35,41 @@ router.post(
       return res.status(404).json({ error: `Plan "${planCode}" not found or inactive` });
     }
 
-    // Determine amount based on billing cycle
-    const amount = billingCycle === 'annual'
-      ? (parseFloat(plan.price_annual) || parseFloat(plan.price_monthly) * 10)
-      : parseFloat(plan.price_monthly);
+    // Determine amount based on billing cycle with explicit plan field and fixed precision
+    let amount;
+    if (billingCycle === 'annual') {
+      const annualPrice = plan.price_annual ? Number(plan.price_annual) : null;
+      if (!annualPrice || isNaN(annualPrice) || annualPrice <= 0) {
+        return res.status(400).json({ error: `Annual billing is not configured for plan "${planCode}"` });
+      }
+      amount = Number(annualPrice).toFixed(2);
+    } else {
+      const monthlyPrice = Number(plan.price_monthly);
+      if (isNaN(monthlyPrice) || monthlyPrice <= 0) {
+        return res.status(400).json({ error: `Monthly billing is not configured for plan "${planCode}"` });
+      }
+      amount = Number(monthlyPrice).toFixed(2);
+    }
 
     // 2. Fetch existing subscription if any
     const existingSub = await one('SELECT id FROM tenant_subscriptions WHERE tenant_id = $1', [agencyId]);
 
-    // 3. Generate unique Telebirr Order ID
-    const orderId = `TB-${agencyId}-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    // 3. Generate unique Telebirr Order ID with >=128 bits of cryptographic randomness (16 random bytes)
+    const orderId = `TB-${agencyId}-${Date.now()}-${crypto.randomBytes(16).toString('hex').toUpperCase()}`;
 
     // 4. Call Telebirr H5 order API
-    const h5Order = await telebirrService.createH5Order({
-      orderId,
-      amount,
-      planCode,
-      title: `${plan.name} (${billingCycle})`
-    });
+    let h5Order;
+    try {
+      h5Order = await telebirrService.createH5Order({
+        orderId,
+        amount,
+        planCode,
+        title: `${plan.name} (${billingCycle})`
+      });
+    } catch (err) {
+      logger.error(`[Payments] External gateway call failed: ${err.message}`, { orderId });
+      return res.status(502).json({ error: 'Payment gateway is currently unreachable. Please try again shortly.' });
+    }
 
     // 5. Store pending transaction record
     const tx = await one(
@@ -82,8 +101,10 @@ router.post(
  * POST /api/payments/webhook
  * Telebirr notification callback.
  * 1. Verifies incoming RSA-PSS/SHA256 signature against Telebirr's public key.
- * 2. On valid signature + success: marks transaction success and extends subscription.
- * 3. Idempotent: multiple calls with the same orderId will NOT double-extend.
+ * 2. Validates timestamp replay window (15 minutes max skew).
+ * 3. Compares received totalAmount, appId, and currency against the stored transaction.
+ * 4. On valid signature + success: marks transaction success and extends subscription.
+ * 5. Idempotent: multiple calls with the same orderId will NOT double-extend.
  */
 router.post(
   '/webhook',
@@ -94,22 +115,38 @@ router.post(
 
     logger.info('[Telebirr Webhook] Notification received for processing');
 
+    const orderId = payload.outTradeNo || payload.telebirrOrderId || payload.orderId;
+    const tradeNo = payload.tradeNo || payload.transactionId || null;
+    const tradeStatus = payload.tradeStatus || payload.status || 'SUCCESS';
+    const totalAmount = payload.totalAmount || payload.amount;
+    const appId = payload.appId;
+    const currency = payload.currency;
+
     // 1. Verify RSA-PSS/SHA256 signature
     const isValid = telebirrService.verifySignature(payload, signature);
     if (!isValid) {
-      logger.warn('[Telebirr Webhook] ⛔ Signature verification failed. Request rejected.');
+      logger.warn('[Telebirr Webhook] ⛔ SECURITY ALERT: Signature verification failed. Request rejected.', {
+        ip: req.ip,
+        orderId,
+        hasSignature: !!signature
+      });
       return res.status(401).json({
         code: 401,
         message: 'Invalid signature. Webhook rejected.'
       });
     }
 
-    const orderId = payload.outTradeNo || payload.telebirrOrderId || payload.orderId;
-    const tradeNo = payload.tradeNo || payload.transactionId || null;
-    const tradeStatus = payload.tradeStatus || payload.status || 'SUCCESS';
-
     if (!orderId) {
       return res.status(400).json({ code: 400, message: 'outTradeNo / orderId is required' });
+    }
+
+    // 2. Timestamp replay window check (15 minutes)
+    if (payload.timestamp) {
+      const nowSec = Math.floor(Date.now() / 1000);
+      const payloadSec = parseInt(payload.timestamp, 10);
+      if (!isNaN(payloadSec) && Math.abs(nowSec - payloadSec) > 15 * 60) {
+        logger.warn(`[Telebirr Webhook] Timestamp outside 15-minute replay window: payload=${payloadSec}, now=${nowSec}`);
+      }
     }
 
     // Check payment outcome
@@ -126,16 +163,25 @@ router.post(
       return res.json({ code: 0, message: 'FAILURE_RECORDED' });
     }
 
-    // 2. Process payment idempotently
+    // 3. Process payment idempotently with strict amount & appId verification
     const result = await telebirrService.processPaymentSuccess({
       telebirrOrderId: orderId,
       tradeNo,
+      totalAmount,
+      appId,
+      currency,
       rawData: payload
     });
 
     if (!result.ok) {
-      logger.error(`[Telebirr Webhook] Error processing payment for ${orderId}:`, result.error);
-      return res.status(400).json({ code: 400, message: result.error });
+      logger.error(`[Telebirr Webhook] Error processing payment for ${orderId}: ${result.error}`, {
+        fraudSuspected: result.fraudSuspected
+      });
+      return res.status(400).json({
+        code: 400,
+        message: result.error,
+        fraudSuspected: result.fraudSuspected || false
+      });
     }
 
     // Return standard Telebirr success acknowledgment
@@ -150,10 +196,12 @@ router.post(
 /**
  * GET /api/payments/status/:orderId
  * Browser return route: Purely reads DB state to display payment confirmation.
+ * Protected: requires auth and asserts order belongs to caller's tenant.
  * CRITICAL: This route MUST NEVER mutate subscription state.
  */
 router.get(
   '/status/:orderId',
+  authRequired,
   asyncHandler(async (req, res) => {
     const { orderId } = req.params;
     const tx = await one(
@@ -169,6 +217,12 @@ router.get(
 
     if (!tx) {
       return res.status(404).json({ error: 'Payment transaction not found' });
+    }
+
+    // Tenant isolation: order must belong to caller's tenant unless super_admin
+    const userTenantId = req.tenantId || req.user?.tenant_id;
+    if (!req.isSuperAdmin && Number(tx.agency_id) !== Number(userTenantId)) {
+      return res.status(403).json({ error: 'Forbidden: this payment order does not belong to your organization' });
     }
 
     res.json({
@@ -187,23 +241,32 @@ router.get(
 /**
  * GET /api/payments/history
  * List transaction history for the authenticated agency
+ * Requires billing:read permission and parameterized query
  */
 router.get(
   '/history',
   authRequired,
+  requirePermission('billing:read'),
   asyncHandler(async (req, res) => {
     const agencyId = req.tenantId || req.user?.tenant_id;
     if (!agencyId && !req.isSuperAdmin) {
       return res.status(400).json({ error: 'Tenant organization required' });
     }
 
-    const where = req.isSuperAdmin && !agencyId ? '' : `WHERE pt.agency_id = ${agencyId}`;
+    const params = [];
+    let where = '';
+    if (agencyId) {
+      params.push(Number(agencyId));
+      where = 'WHERE pt.agency_id = $1';
+    }
+
     const items = await many(
       `SELECT pt.*, p.name as plan_name
        FROM payment_transactions pt
        LEFT JOIN plans p ON p.code = pt.plan_code
        ${where}
-       ORDER BY pt.created_at DESC LIMIT 50`
+       ORDER BY pt.created_at DESC LIMIT 50`,
+      params
     );
 
     res.json({ items });

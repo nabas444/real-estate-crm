@@ -242,17 +242,27 @@ export default function Deals() {
 
 function DealModal({ data, refs, canDelete, onClose, onGenerateDoc, onSaved }) {
   const toast = useToast();
+  const { user } = useAuth();
+  const isPrivileged = user?.role === 'admin' || user?.role === 'manager' || user?.role === 'super_admin';
+  const canEditFinance = isPrivileged || user?.role === 'accountant';
   const editing = Boolean(data.id);
-  const [form, setForm] = useState(data);
+  const defaultAgentId = editing
+    ? (data.agent_id ?? '')
+    : (isPrivileged ? (data.agent_id ?? '') : (user?.id || ''));
+
+  const [form, setForm] = useState({ ...data, agent_id: defaultAgentId });
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
 
   const payload = () => ({
     ...form,
     client_id: form.client_id === '' ? null : Number(form.client_id),
     property_id: form.property_id === '' ? null : Number(form.property_id),
-    agent_id: form.agent_id === '' ? null : Number(form.agent_id),
+    agent_id: isPrivileged
+      ? (form.agent_id === '' ? null : Number(form.agent_id))
+      : (editing ? (data.agent_id ?? null) : (user?.id || null)),
     value: form.value === '' ? 0 : Number(form.value),
-    commission: form.commission === '' ? 0 : Number(form.commission),
+    commission: canEditFinance ? (form.commission === '' ? 0 : Number(form.commission)) : Number(data.commission || 0),
+    payment_status: canEditFinance ? form.payment_status : (data.payment_status || 'pending'),
     expected_close: form.expected_close || null,
   });
 
@@ -270,7 +280,7 @@ function DealModal({ data, refs, canDelete, onClose, onGenerateDoc, onSaved }) {
 
   const onValue = (v) => {
     set('value', v);
-    if (!form.commission && v) set('commission', Math.round(Number(v) * 0.025));
+    if (canEditFinance && !form.commission && v) set('commission', Math.round(Number(v) * 0.025));
   };
 
   return (
@@ -293,12 +303,48 @@ function DealModal({ data, refs, canDelete, onClose, onGenerateDoc, onSaved }) {
         <div className="field full"><label>Title *</label><input value={form.title} onChange={(e) => set('title', e.target.value)} placeholder="e.g. Hawthorne sale — Chen" /></div>
         <div className="field"><label>Client</label><select value={form.client_id} onChange={(e) => set('client_id', e.target.value)}><option value="">—</option>{refs.clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
         <div className="field"><label>Property</label><select value={form.property_id} onChange={(e) => set('property_id', e.target.value)}><option value="">—</option>{refs.properties.map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}</select></div>
-        <div className="field"><label>Agent</label><select value={form.agent_id} onChange={(e) => set('agent_id', e.target.value)}><option value="">—</option>{refs.agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></div>
+        <div className="field">
+          <label>
+            Agent {!isPrivileged && <span style={{ fontSize: 11, color: 'var(--text-sub)' }}>({editing ? 'Admin managed' : 'Auto-assigned to you'})</span>}
+          </label>
+          <select
+            value={form.agent_id}
+            onChange={(e) => set('agent_id', e.target.value)}
+            disabled={!isPrivileged}
+            title={!isPrivileged ? "Only admins and managers can reassign deals" : undefined}
+          >
+            <option value="">—</option>
+            {refs.agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+          </select>
+        </div>
         <div className="field"><label>Stage</label><select value={form.stage} onChange={(e) => set('stage', e.target.value)}>{STAGES.map((s) => <option key={s.key} value={s.key}>{s.title}</option>)}</select></div>
         <div className="field"><label>Deal value</label><input type="number" value={form.value} onChange={(e) => onValue(e.target.value)} /></div>
-        <div className="field"><label>Commission</label><input type="number" value={form.commission} onChange={(e) => set('commission', e.target.value)} /></div>
+        <div className="field">
+          <label>
+            Commission {!canEditFinance && <span style={{ fontSize: 11, color: 'var(--text-sub)' }}>(Admin managed)</span>}
+          </label>
+          <input
+            type="number"
+            value={form.commission}
+            onChange={(e) => set('commission', e.target.value)}
+            disabled={!canEditFinance}
+            title={!canEditFinance ? "Commission is managed by administrators and accountants" : undefined}
+          />
+        </div>
         <div className="field"><label>Expected close</label><input type="date" value={form.expected_close || ''} onChange={(e) => set('expected_close', e.target.value)} /></div>
-        <div className="field"><label>Payment status</label><select value={form.payment_status} onChange={(e) => set('payment_status', e.target.value)}>{PAYMENT.map((p) => <option key={p} value={p}>{fmtLabel(p)}</option>)}</select></div>
+        <div className="field">
+          <label>
+            Payment status {!canEditFinance && <span style={{ fontSize: 11, color: 'var(--text-sub)' }}>(Admin managed)</span>}
+          </label>
+          <select
+            value={form.payment_status}
+            onChange={(e) => set('payment_status', e.target.value)}
+            disabled={!canEditFinance}
+            title={!canEditFinance ? "Payment status is managed by administrators and accountants" : undefined}
+          >
+            {PAYMENT.map((p) => <option key={p} value={p}>{fmtLabel(p)}</option>)}
+          </select>
+        </div>
         <div className="field full"><label>Notes</label><textarea value={form.notes || ''} onChange={(e) => set('notes', e.target.value)} /></div>
       </div>
     </Modal>

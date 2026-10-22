@@ -209,9 +209,9 @@ export default function AgencySettings() {
               sub="These details appear on your public directory listing, client emails, and official documents"
             />
             <form onSubmit={saveIdentity}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 20, marginBottom: 24, padding: '16px 20px', background: '#f8fafc', borderRadius: 10, border: '1px solid #e2e8f0' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 20, marginBottom: 24, padding: '16px 20px', background: '#f8fafc', borderRadius: 10, border: '1px solid #e2e8f0', flexWrap: 'wrap' }}>
                 <Avatar src={profile.logo_url} name={profile.name} size={68} square />
-                <div style={{ flex: 1 }}>
+                <div style={{ flex: 1, minWidth: 200 }}>
                   <div style={{ fontWeight: 700, fontSize: 15, color: '#1e293b' }}>Agency Logo</div>
                   <div className="muted" style={{ fontSize: 13, marginBottom: 8 }}>Enter the public image URL for your brokerage logo. Transparent PNG or SVG recommended.</div>
                   <input
@@ -233,7 +233,7 @@ export default function AgencySettings() {
                         toast.error('Invalid URL: Multi-line text cannot be pasted as an image URL.');
                       }
                     }}
-                    style={{ maxWidth: 460 }}
+                    style={{ maxWidth: 460, width: '100%' }}
                   />
                 </div>
               </div>
@@ -591,7 +591,7 @@ export default function AgencySettings() {
             />
             <div
               style={{
-                padding: '24px 28px',
+                padding: '20px 22px',
                 borderRadius: 12,
                 background: isFeatured ? 'linear-gradient(135deg, #fef9c3 0%, #fef08a 100%)' : '#f8fafc',
                 border: isFeatured ? '1.5px solid #eab308' : '1px solid #e2e8f0',
@@ -599,7 +599,8 @@ export default function AgencySettings() {
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                gap: 20,
+                gap: 16,
+                flexWrap: 'wrap',
               }}
             >
               <div>
@@ -654,8 +655,8 @@ export default function AgencySettings() {
               </div>
             </div>
 
-            <div style={{ padding: 16, background: '#eff6ff', borderRadius: 10, border: '1px solid #bfdbfe', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
-              <div>
+            <div style={{ padding: 16, background: '#eff6ff', borderRadius: 10, border: '1px solid #bfdbfe', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap' }}>
+              <div style={{ flex: 1, minWidth: 200 }}>
                 <strong style={{ color: '#1e40af', fontSize: 14 }}>Need to extend or activate a Featured Placement?</strong>
                 <div style={{ color: '#1d4ed8', fontSize: 13, marginTop: 2 }}>
                   Featured placements are managed via platform billing packages. Contact platform administration or request an invoice.

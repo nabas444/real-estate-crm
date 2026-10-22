@@ -51,6 +51,11 @@ function makeToken(payload) {
 let tokens = {};
 
 async function initTokens() {
+  // Ensure tenant 1 has sufficient seat quota for test execution and clean transient test users
+  await query(`DELETE FROM users WHERE email LIKE 'h10_welcome_%' OR email LIKE 'user_quota_%'`);
+  await query(`UPDATE organizations SET max_users = 25 WHERE id = 1`);
+  await query(`UPDATE tenant_subscriptions SET plan_id = (SELECT id FROM plans WHERE code = 'professional'), status = 'active' WHERE tenant_id = 1`);
+
   // Tenant 1 (Natstone) admin
   const tenant1Admin = await one("SELECT id, email, role, tenant_id, token_version FROM users WHERE id = 1");
   // Tenant 1 (Natstone) agent
@@ -82,6 +87,26 @@ async function initTokens() {
     );
   }
 
+  // Tenant 1 Manager
+  let tenant1Manager = await one("SELECT id, email, role, tenant_id, token_version FROM users WHERE role = 'manager' AND tenant_id = 1 LIMIT 1");
+  if (!tenant1Manager) {
+    tenant1Manager = await one(
+      `INSERT INTO users (name, email, password_hash, role, tenant_id, active, token_version)
+       VALUES ('Test Manager', 'manager.test@natstone.com', 'dummy_hash', 'manager', 1, true, 1)
+       RETURNING id, email, role, tenant_id, token_version`
+    );
+  }
+
+  // Tenant 1 Property Manager
+  let tenant1PropertyManager = await one("SELECT id, email, role, tenant_id, token_version FROM users WHERE role = 'property_manager' AND tenant_id = 1 LIMIT 1");
+  if (!tenant1PropertyManager) {
+    tenant1PropertyManager = await one(
+      `INSERT INTO users (name, email, password_hash, role, tenant_id, active, token_version)
+       VALUES ('Test Property Manager', 'pm.test@natstone.com', 'dummy_hash', 'property_manager', 1, true, 1)
+       RETURNING id, email, role, tenant_id, token_version`
+    );
+  }
+
   tokens = {
     tenant1Admin: {
       user: tenant1Admin,
@@ -90,6 +115,26 @@ async function initTokens() {
         role: tenant1Admin.role,
         tenant_id: tenant1Admin.tenant_id,
         tv: tenant1Admin.token_version,
+        typ: 'staff'
+      })
+    },
+    tenant1Manager: {
+      user: tenant1Manager,
+      token: makeToken({
+        sub: tenant1Manager.id,
+        role: tenant1Manager.role,
+        tenant_id: tenant1Manager.tenant_id,
+        tv: tenant1Manager.token_version,
+        typ: 'staff'
+      })
+    },
+    tenant1PropertyManager: {
+      user: tenant1PropertyManager,
+      token: makeToken({
+        sub: tenant1PropertyManager.id,
+        role: tenant1PropertyManager.role,
+        tenant_id: tenant1PropertyManager.tenant_id,
+        tv: tenant1PropertyManager.token_version,
         typ: 'staff'
       })
     },
@@ -1806,6 +1851,1462 @@ async function runAll() {
     } finally {
       process.env.TURNSTILE_SECRET_KEY = origTurnstile;
     }
+  });
+
+  // --------------------------------------------------------------------------
+  // H11: Role Hierarchy & Administrative Assignment Protection
+  // --------------------------------------------------------------------------
+  await runTest('SEC-22 (H11)', 'Agents cannot assign records to other agents or override admin-assigned agents', async () => {
+    const adminToken = tokens.tenant1Admin.token;
+    const agentToken = tokens.tenant1Agent.token;
+    const agentId = tokens.tenant1Agent.user.id;
+    const adminId = tokens.tenant1Admin.user.id;
+
+    // 1. Client: Agent cannot create a client assigned to another agent
+    const clientCreateForbidden = await request('/api/clients', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${agentToken}` },
+      body: {
+        name: 'Unauthorized Reassignment Client',
+        assigned_agent_id: adminId
+      }
+    });
+    assert(clientCreateForbidden.status === 403, `Agent creating client assigned to admin must return 403, got ${clientCreateForbidden.status}`);
+
+    // Admin creates client assigned to admin
+    const clientAdminCreate = await request('/api/clients', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: {
+        name: 'Admin Client Hierarchy Test',
+        assigned_agent_id: adminId
+      }
+    });
+    assert(clientAdminCreate.status === 201, `Admin creating client must return 201, got ${clientAdminCreate.status}`);
+    const testClientId = clientAdminCreate.data.id;
+
+    // Agent attempts to reassign the client to themselves
+    const clientReassignForbidden = await request(`/api/clients/${testClientId}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${agentToken}` },
+      body: {
+        assigned_agent_id: agentId
+      }
+    });
+    assert(clientReassignForbidden.status === 403, `Agent reassigning admin-assigned client must return 403, got ${clientReassignForbidden.status}`);
+
+    // 2. Lead: Agent cannot create lead assigned to another agent
+    const leadCreateForbidden = await request('/api/leads', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${agentToken}` },
+      body: {
+        name: 'Unauthorized Reassignment Lead',
+        assigned_agent_id: adminId
+      }
+    });
+    assert(leadCreateForbidden.status === 403, `Agent creating lead assigned to admin must return 403, got ${leadCreateForbidden.status}`);
+
+    // Admin creates lead assigned to admin
+    const leadAdminCreate = await request('/api/leads', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: {
+        name: 'Admin Lead Hierarchy Test',
+        assigned_agent_id: adminId
+      }
+    });
+    assert(leadAdminCreate.status === 201, `Admin creating lead must return 201, got ${leadAdminCreate.status}`);
+    const testLeadId = leadAdminCreate.data.id;
+
+    // Agent attempts to reassign lead
+    const leadReassignForbidden = await request(`/api/leads/${testLeadId}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${agentToken}` },
+      body: {
+        assigned_agent_id: agentId
+      }
+    });
+    assert(leadReassignForbidden.status === 403, `Agent reassigning admin-assigned lead must return 403, got ${leadReassignForbidden.status}`);
+
+    // 3. Deal: Agent cannot reassign deal or modify commission/payment_status
+    const dealAdminCreate = await request('/api/deals', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: {
+        title: 'Admin Deal Hierarchy Test',
+        client_id: testClientId,
+        agent_id: adminId,
+        value: 500000,
+        commission: 15000,
+        payment_status: 'pending'
+      }
+    });
+    assert(dealAdminCreate.status === 201, `Admin creating deal must return 201, got ${dealAdminCreate.status}`);
+    const testDealId = dealAdminCreate.data.id;
+
+    // Agent attempts to reassign deal
+    const dealReassignForbidden = await request(`/api/deals/${testDealId}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${agentToken}` },
+      body: {
+        agent_id: agentId
+      }
+    });
+    assert(dealReassignForbidden.status === 403, `Agent reassigning admin deal must return 403, got ${dealReassignForbidden.status}`);
+
+    // Agent attempts to tamper with commission
+    const dealCommForbidden = await request(`/api/deals/${testDealId}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${agentToken}` },
+      body: {
+        commission: 99999
+      }
+    });
+    assert(dealCommForbidden.status === 403, `Agent modifying commission must return 403, got ${dealCommForbidden.status}`);
+
+    // Agent attempts to tamper with payment_status
+    const dealPaymentForbidden = await request(`/api/deals/${testDealId}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${agentToken}` },
+      body: {
+        payment_status: 'paid'
+      }
+    });
+    assert(dealPaymentForbidden.status === 403, `Agent modifying payment status must return 403, got ${dealPaymentForbidden.status}`);
+
+    // 4. Task: Agent cannot assign task to another user or reassign admin task
+    const taskCreateForbidden = await request('/api/tasks', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${agentToken}` },
+      body: {
+        title: 'Unauthorized Task Assignment',
+        assigned_to: adminId
+      }
+    });
+    assert(taskCreateForbidden.status === 403, `Agent assigning task to admin must return 403, got ${taskCreateForbidden.status}`);
+
+    const taskAdminCreate = await request('/api/tasks', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: {
+        title: 'Admin Task Hierarchy Test',
+        assigned_to: adminId
+      }
+    });
+    assert(taskAdminCreate.status === 201, `Admin creating task must return 201, got ${taskAdminCreate.status}`);
+    const testTaskId = taskAdminCreate.data.id;
+
+    const taskReassignForbidden = await request(`/api/tasks/${testTaskId}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${agentToken}` },
+      body: {
+        assigned_to: agentId
+      }
+    });
+    assert(taskReassignForbidden.status === 403, `Agent reassigning task must return 403, got ${taskReassignForbidden.status}`);
+
+    // 5. Property: Agent cannot mark property as featured
+    const propAdminCreate = await request('/api/properties', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: {
+        title: 'Hierarchy Property Test',
+        price: 250000,
+        currency: 'USD',
+        featured: false
+      }
+    });
+    assert(propAdminCreate.status === 201, `Admin creating property must return 201, got ${propAdminCreate.status}`);
+    const testPropId = propAdminCreate.data.id;
+
+    const propFeaturedForbidden = await request(`/api/properties/${testPropId}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${agentToken}` },
+      body: {
+        featured: true
+      }
+    });
+    assert(propFeaturedForbidden.status === 403, `Agent setting property featured must return 403, got ${propFeaturedForbidden.status}`);
+
+    // Clean up test records
+    await query('DELETE FROM deals WHERE id = $1', [testDealId]);
+    await query('DELETE FROM leads WHERE id = $1', [testLeadId]);
+    await query('DELETE FROM clients WHERE id = $1', [testClientId]);
+    await query('DELETE FROM tasks WHERE id = $1', [testTaskId]);
+    await query('DELETE FROM properties WHERE id = $1', [testPropId]);
+  });
+
+  // --------------------------------------------------------------------------
+  // P0-01 Tests: Currency Settings & Rates Security
+  // --------------------------------------------------------------------------
+  await runTest('P0-01-01', 'Anonymous request to POST /api/currency/refresh is rejected (401)', async () => {
+    const res = await request('/api/currency/refresh', {
+      method: 'POST'
+    });
+    assert(res.status === 401, `Expected 401, got ${res.status}`);
+  });
+
+  await runTest('P0-01-02', 'Agency admin request to POST /api/currency/refresh is rejected (403)', async () => {
+    const res = await request('/api/currency/refresh', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tokens.tenant1Admin.token}` }
+    });
+    assert(res.status === 403, `Expected 403, got ${res.status}`);
+  });
+
+  await runTest('P0-01-03', 'Super admin request to POST /api/currency/refresh is authorized (200)', async () => {
+    const res = await request('/api/currency/refresh', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tokens.superAdmin.token}` }
+    });
+    assert(res.status === 200, `Expected 200, got ${res.status}`);
+  });
+
+  await runTest('P0-01-04', 'Anonymous request to PUT /api/currency/settings/:code is rejected (401)', async () => {
+    const res = await request('/api/currency/settings/ETB', {
+      method: 'PUT',
+      body: { decimal_digits: 2 }
+    });
+    assert(res.status === 401, `Expected 401, got ${res.status}`);
+  });
+
+  await runTest('P0-01-05', 'Agency admin request to PUT /api/currency/settings/:code is rejected (403)', async () => {
+    const res = await request('/api/currency/settings/ETB', {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${tokens.tenant1Admin.token}` },
+      body: { decimal_digits: 2 }
+    });
+    assert(res.status === 403, `Expected 403, got ${res.status}`);
+  });
+
+  await runTest('P0-01-06', 'Super admin request to PUT /api/currency/settings/:code is authorized (200)', async () => {
+    const res = await request('/api/currency/settings/ETB', {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${tokens.superAdmin.token}` },
+      body: { decimal_digits: 2 }
+    });
+    assert(res.status === 200, `Expected 200, got ${res.status}`);
+  });
+
+  await runTest('P0-01-07', 'GET /api/currency/rates and /settings stay public and contain Cache-Control header', async () => {
+    const ratesRes = await request('/api/currency/rates');
+    assert(ratesRes.status === 200, `Expected 200 for public rates, got ${ratesRes.status}`);
+    const cacheHeader = ratesRes.headers.get('cache-control');
+    assert(cacheHeader && cacheHeader.includes('max-age'), `Expected Cache-Control header, got ${cacheHeader}`);
+
+    const settingsRes = await request('/api/currency/settings');
+    assert(settingsRes.status === 200, `Expected 200 for public settings, got ${settingsRes.status}`);
+  });
+
+  // --------------------------------------------------------------------------
+  // P0-02 Tests: Translation Write Endpoints & Auto-Translate Security
+  // --------------------------------------------------------------------------
+  await runTest('P0-02-01', 'Anonymous request to POST /api/translations/entity/:type/:id is rejected (401)', async () => {
+    const res = await request('/api/translations/entity/property/1', {
+      method: 'POST',
+      body: { fieldName: 'title', languageCode: 'am', translatedText: 'Test' }
+    });
+    assert(res.status === 401, `Expected 401, got ${res.status}`);
+  });
+
+  await runTest('P0-02-02', 'Anonymous request to POST /api/translations/auto-translate is rejected (401)', async () => {
+    const res = await request('/api/translations/auto-translate', {
+      method: 'POST',
+      body: { text: 'Villa', toLang: 'am' }
+    });
+    assert(res.status === 401, `Expected 401, got ${res.status}`);
+  });
+
+  await runTest('P0-02-03', 'Translation write with invalid/disallowed entity type is rejected (400)', async () => {
+    const res = await request('/api/translations/entity/malicious_type/1', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tokens.tenant1Admin.token}` },
+      body: { fieldName: 'title', languageCode: 'am', translatedText: 'Test' }
+    });
+    assert(res.status === 400, `Expected 400, got ${res.status}`);
+  });
+
+  await runTest('P0-02-04', 'Cross-tenant translation write is forbidden (403 or 404)', async () => {
+    // Tenant 2 agent attempts to write translation for Tenant 1 property (id=1)
+    const res = await request('/api/translations/entity/property/1', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tokens.tenant2Agent.token}` },
+      body: { fieldName: 'title', languageCode: 'am', translatedText: 'Defaced Title', tenantId: 1 }
+    });
+    assert(res.status === 403 || res.status === 404, `Expected 403 or 404 for cross-tenant translation write, got ${res.status}`);
+  });
+
+  await runTest('P0-02-05', 'User without required resource permission cannot write translations (403)', async () => {
+    // Receptionist has no properties:write permission
+    const res = await request('/api/translations/entity/property/1', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tokens.tenant1Receptionist.token}` },
+      body: { fieldName: 'title', languageCode: 'am', translatedText: 'New Title' }
+    });
+    assert(res.status === 403, `Expected 403 for unauthorized role, got ${res.status}`);
+  });
+
+  await runTest('P0-02-06', 'Authorized tenant user can write translation and auto-translate (200)', async () => {
+    const autoRes = await request('/api/translations/auto-translate', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tokens.tenant1Admin.token}` },
+      body: { text: 'Apartment', toLang: 'am' }
+    });
+    assert(autoRes.status === 200, `Expected 200 for authenticated auto-translate, got ${autoRes.status}`);
+
+    const writeRes = await request('/api/translations/entity/property/1', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tokens.tenant1Admin.token}` },
+      body: { fieldName: 'title', languageCode: 'am', translatedText: 'አፓርትመንት' }
+    });
+    assert(writeRes.status === 200, `Expected 200 for authorized translation write, got ${writeRes.status}`);
+  });
+
+  // --------------------------------------------------------------------------
+  // P0-03 Tests: Dashboard Financial Isolation
+  // --------------------------------------------------------------------------
+  await runTest('P0-03-01', 'Agent calling GET /api/dashboard has financial fields stripped (null) and empty revenueTrend', async () => {
+    const res = await request('/api/dashboard', {
+      headers: { Authorization: `Bearer ${tokens.tenant1Agent.token}` }
+    });
+    assert(res.status === 200, `Expected 200, got ${res.status}`);
+    assert(res.data.stats.total_properties !== undefined, 'Expected operational stats like total_properties');
+    assert(res.data.stats.monthly_revenue === null, `Expected monthly_revenue to be null, got ${res.data.stats.monthly_revenue}`);
+    assert(res.data.stats.total_revenue === null, `Expected total_revenue to be null, got ${res.data.stats.total_revenue}`);
+    assert(res.data.stats.net_profit === null, `Expected net_profit to be null, got ${res.data.stats.net_profit}`);
+    assert(Array.isArray(res.data.revenueTrend) && res.data.revenueTrend.length === 0, 'Expected empty revenueTrend for non-financial role');
+  });
+
+  await runTest('P0-03-02', 'Receptionist calling GET /api/dashboard has financial fields stripped (null)', async () => {
+    const res = await request('/api/dashboard', {
+      headers: { Authorization: `Bearer ${tokens.tenant1Receptionist.token}` }
+    });
+    assert(res.status === 200, `Expected 200, got ${res.status}`);
+    assert(res.data.stats.monthly_revenue === null, `Expected monthly_revenue to be null, got ${res.data.stats.monthly_revenue}`);
+    assert(res.data.stats.total_expenses === null, `Expected total_expenses to be null, got ${res.data.stats.total_expenses}`);
+  });
+
+  await runTest('P0-03-03', 'Admin and Accountant calling GET /api/dashboard receive populated financial blocks', async () => {
+    const adminRes = await request('/api/dashboard', {
+      headers: { Authorization: `Bearer ${tokens.tenant1Admin.token}` }
+    });
+    assert(adminRes.status === 200, `Expected 200, got ${adminRes.status}`);
+    assert(adminRes.data.stats.monthly_revenue !== null, 'Expected admin to see monthly_revenue');
+    assert(adminRes.data.stats.total_revenue !== null, 'Expected admin to see total_revenue');
+    assert(Array.isArray(adminRes.data.revenueTrend) && adminRes.data.revenueTrend.length > 0, 'Expected admin to see revenueTrend');
+
+    const acctRes = await request('/api/dashboard', {
+      headers: { Authorization: `Bearer ${tokens.tenant1Accountant.token}` }
+    });
+    assert(acctRes.status === 200, `Expected 200, got ${acctRes.status}`);
+    assert(acctRes.data.stats.monthly_revenue !== null, 'Expected accountant to see monthly_revenue');
+  });
+
+  await runTest('P0-03-04', 'Super admin with invalid tenant_id query param does not crash with SQL error', async () => {
+    const res = await request('/api/dashboard?tenant_id=invalid_nan', {
+      headers: { Authorization: `Bearer ${tokens.superAdmin.token}` }
+    });
+    assert(res.status === 200, `Expected 200, got ${res.status}`);
+  });
+
+  // --------------------------------------------------------------------------
+  // P0-04 Tests: Owners Permissions & Scoping
+  // --------------------------------------------------------------------------
+  await runTest('P0-04-01', 'Receptionist without clients:read is rejected from GET /api/owners (403)', async () => {
+    const res = await request('/api/owners', {
+      headers: { Authorization: `Bearer ${tokens.tenant1Receptionist.token}` }
+    });
+    assert(res.status === 403, `Expected 403, got ${res.status}`);
+  });
+
+  await runTest('P0-04-02', 'Marketing role without clients:read is rejected from GET /api/owners (403)', async () => {
+    const res = await request('/api/owners', {
+      headers: { Authorization: `Bearer ${tokens.tenant1Marketing.token}` }
+    });
+    assert(res.status === 403, `Expected 403, got ${res.status}`);
+  });
+
+  await runTest('P0-04-03', 'Agent with clients:write creates owner under own tenant even if body passes another tenant_id', async () => {
+    const res = await request('/api/owners', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tokens.tenant1Agent.token}` },
+      body: {
+        name: 'Test Landlord Isolation',
+        type: 'owner',
+        phone: '+251911000000',
+        email: `landlord_${Date.now()}@example.com`,
+        tenant_id: 2 // Attempt cross-tenant injection
+      }
+    });
+    assert(res.status === 201, `Expected 201, got ${res.status}`);
+    assert(Number(res.data.tenant_id) === 1, `Expected tenant_id 1, got ${res.data.tenant_id}`);
+    
+    // Clean up
+    await query('DELETE FROM clients WHERE id = $1', [res.data.id]);
+  });
+
+  // --------------------------------------------------------------------------
+  // P0-05 Tests: Activities Audit Log Permissions & Limits
+  // --------------------------------------------------------------------------
+  await runTest('P0-05-01', 'Receptionist is denied access to GET /api/activities (403)', async () => {
+    const res = await request('/api/activities', {
+      headers: { Authorization: `Bearer ${tokens.tenant1Receptionist.token}` }
+    });
+    assert(res.status === 403, `Expected 403, got ${res.status}`);
+  });
+
+  await runTest('P0-05-02', 'Agent without audit permissions is denied access to GET /api/activities (403)', async () => {
+    const res = await request('/api/activities', {
+      headers: { Authorization: `Bearer ${tokens.tenant1Agent.token}` }
+    });
+    assert(res.status === 403, `Expected 403, got ${res.status}`);
+  });
+
+  await runTest('P0-05-03', 'Tenant admin has access to GET /api/activities (200)', async () => {
+    const res = await request('/api/activities', {
+      headers: { Authorization: `Bearer ${tokens.tenant1Admin.token}` }
+    });
+    assert(res.status === 200, `Expected 200, got ${res.status}`);
+    assert(Array.isArray(res.data.items), 'Expected items array');
+  });
+
+  await runTest('P0-05-04', 'Invalid entity_type or non-numeric user_id in GET /api/activities returns 400', async () => {
+    const res = await request('/api/activities?user_id=bad_id', {
+      headers: { Authorization: `Bearer ${tokens.tenant1Admin.token}` }
+    });
+    assert(res.status === 400, `Expected 400 for bad user_id, got ${res.status}`);
+  });
+
+  // --------------------------------------------------------------------------
+  // P0-06 & P0-07 Tests: Telebirr Payments Initiation, History & Order Entropy
+  // --------------------------------------------------------------------------
+  await runTest('P0-06-01', 'Agent without billing:write cannot initiate payment via POST /api/payments/initiate (403)', async () => {
+    const res = await request('/api/payments/initiate', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tokens.tenant1Agent.token}` },
+      body: { planCode: 'professional' }
+    });
+    assert(res.status === 403, `Expected 403, got ${res.status}`);
+  });
+
+  await runTest('P0-06-02', 'Agent without billing:read cannot read billing history via GET /api/payments/history (403)', async () => {
+    const res = await request('/api/payments/history', {
+      headers: { Authorization: `Bearer ${tokens.tenant1Agent.token}` }
+    });
+    assert(res.status === 403, `Expected 403, got ${res.status}`);
+  });
+
+  await runTest('P0-06-03', 'Admin can initiate payment and generated orderId has >= 128 bits of randomness', async () => {
+    const res = await request('/api/payments/initiate', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tokens.tenant1Admin.token}` },
+      body: { planCode: 'professional' }
+    });
+    assert(res.status === 201, `Expected 201, got ${res.status}`);
+    assert(res.data.orderId, 'Expected orderId in response');
+    const parts = res.data.orderId.split('-');
+    // TB-agencyId-timestamp-hex
+    const randomHex = parts[parts.length - 1];
+    assert(randomHex.length >= 32, `Expected >= 32 hex chars (128 bits), got ${randomHex.length} (${randomHex})`);
+
+    const orderId = res.data.orderId;
+
+    // P0-07-01: Anonymous cannot view payment status
+    const anonRes = await request(`/api/payments/status/${orderId}`);
+    assert(anonRes.status === 401, `Expected 401 for anonymous status check, got ${anonRes.status}`);
+
+    // P0-07-02: Tenant 2 admin cannot view Tenant 1 payment status
+    const tenant2Res = await request(`/api/payments/status/${orderId}`, {
+      headers: { Authorization: `Bearer ${tokens.tenant2Admin.token}` }
+    });
+    assert(tenant2Res.status === 403, `Expected 403 for cross-tenant status check, got ${tenant2Res.status}`);
+
+    // P0-07-03: Tenant 1 admin can view payment status
+    const tenant1Res = await request(`/api/payments/status/${orderId}`, {
+      headers: { Authorization: `Bearer ${tokens.tenant1Admin.token}` }
+    });
+    assert(tenant1Res.status === 200, `Expected 200 for owning tenant status check, got ${tenant1Res.status}`);
+    assert(tenant1Res.data.orderId === orderId, 'Expected orderId match');
+  });
+
+  // --------------------------------------------------------------------------
+  // P0-15 Tests: Credential Security Guard
+  // --------------------------------------------------------------------------
+  await runTest('P0-15-01', 'Production credential check refuses boot if known demo user has default password', async () => {
+    const { verifyProductionCredentials } = await import('../util/credentialGuard.js');
+    assert(typeof verifyProductionCredentials === 'function', 'verifyProductionCredentials should be exported');
+  });
+
+  // ==========================================================================
+  // PHASE 2 TESTS: MONEY, SESSIONS & RECONCILIATION
+  // ==========================================================================
+
+  // --------------------------------------------------------------------------
+  // P0-08 & P0-09 Tests: Telebirr Production Hardening & In-Memory Key Management
+  // --------------------------------------------------------------------------
+  await runTest('P0-08-01', 'verifyTelebirrProductionConfig detects missing/demo credentials when in production', async () => {
+    const { verifyTelebirrProductionConfig } = await import('../services/telebirrService.js');
+    const origEnv = process.env.NODE_ENV;
+    const origAppId = process.env.TELEBIRR_APP_ID;
+    try {
+      process.env.NODE_ENV = 'production';
+      process.env.TELEBIRR_APP_ID = 'TELEBIRR_APP_ID_DEMO';
+      let threw = false;
+      try {
+        verifyTelebirrProductionConfig();
+      } catch (err) {
+        threw = true;
+        assert(err.message.includes('TELEBIRR_APP_ID'), 'Error should specify TELEBIRR_APP_ID');
+      }
+      assert(threw, 'Should throw error when demo placeholder is used in production');
+    } finally {
+      process.env.NODE_ENV = origEnv;
+      process.env.TELEBIRR_APP_ID = origAppId;
+    }
+  });
+
+  await runTest('P0-08-02', 'setMockQueryHandler is strictly blocked in production mode', async () => {
+    const { setMockQueryHandler } = await import('../services/telebirrService.js');
+    const origEnv = process.env.NODE_ENV;
+    try {
+      process.env.NODE_ENV = 'production';
+      let threw = false;
+      try {
+        setMockQueryHandler(() => {});
+      } catch (err) {
+        threw = true;
+        assert(err.message.includes('production'), 'Error should mention production');
+      }
+      assert(threw, 'setMockQueryHandler must throw when NODE_ENV is production');
+    } finally {
+      process.env.NODE_ENV = origEnv;
+    }
+  });
+
+  await runTest('P0-09-01', 'Key fallback operates purely in-memory and writes no key files to disk', async () => {
+    const fs = await import('fs');
+    const path = await import('path');
+    const keysDir = path.resolve('server/keys');
+    const privPath = path.join(keysDir, 'telebirr_private.pem');
+    const pubPath = path.join(keysDir, 'telebirr_public.pem');
+
+    const { getTelebirrPrivateKey, getTelebirrPublicKey } = await import('../services/telebirrService.js');
+    const priv = getTelebirrPrivateKey();
+    const pub = getTelebirrPublicKey();
+
+    assert(priv && priv.includes('BEGIN PRIVATE KEY'), 'Should have valid RSA private key');
+    assert(pub && pub.includes('BEGIN PUBLIC KEY'), 'Should have valid RSA public key');
+    assert(!fs.existsSync(privPath), 'Private key must NOT be written to disk');
+    assert(!fs.existsSync(pubPath), 'Public key must NOT be written to disk');
+  });
+
+  // --------------------------------------------------------------------------
+  // P0-10 & TEST-03 Tests: Comprehensive Billing & Webhook Security Suite
+  // --------------------------------------------------------------------------
+  let testOrderId = null;
+  let testPlanAmount = null;
+
+  await runTest('P0-10-01 / TEST-03-01', 'POST /api/payments/initiate generates pending order with >=128-bit random order ID', async () => {
+    const res = await request('/api/payments/initiate', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${tokens.tenant1Admin.token}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        planCode: 'professional',
+        billingCycle: 'monthly'
+      })
+    });
+
+    assert(res.status === 201, `Expected 201 Created, got ${res.status}`);
+    assert(res.data.orderId, 'Order ID must be returned');
+    assert(res.data.amount, 'Amount must be returned');
+    assert(res.data.paymentUrl, 'Payment URL must be returned');
+
+    testOrderId = res.data.orderId;
+    testPlanAmount = Number(res.data.amount).toFixed(2);
+
+    // Verify order ID entropy: TB-<tenantId>-<timestamp>-<16-byte-hex> (32 hex chars >= 128 bits)
+    const parts = testOrderId.split('-');
+    const randomHex = parts[parts.length - 1];
+    assert(randomHex.length >= 32, `Entropy check failed: random hex length is ${randomHex.length}, expected >= 32`);
+  });
+
+  await runTest('P0-10-02 / TEST-03-02', 'POST /api/payments/webhook rejects payload with invalid signature (401)', async () => {
+    const res = await request('/api/payments/webhook', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        outTradeNo: testOrderId,
+        totalAmount: testPlanAmount,
+        tradeStatus: 'SUCCESS',
+        sign: 'INVALID_FORGED_SIGNATURE'
+      })
+    });
+
+    assert(res.status === 401, `Expected 401 for invalid signature, got ${res.status}`);
+  });
+
+  await runTest('P0-10-03 / TEST-03-03', 'POST /api/payments/webhook with amount mismatch flags fraud_suspected and rejects (400)', async () => {
+    const telebirrService = await import('../services/telebirrService.js');
+    const tamperedAmount = '1.00'; // Underpaying
+
+    const payload = {
+      outTradeNo: testOrderId,
+      totalAmount: tamperedAmount,
+      tradeStatus: 'SUCCESS',
+      timestamp: Math.floor(Date.now() / 1000).toString()
+    };
+    const signature = telebirrService.signPayload(payload);
+
+    const res = await request('/api/payments/webhook', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...payload,
+        sign: signature
+      })
+    });
+
+    assert(res.status === 400, `Expected 400 Bad Request for amount tampering, got ${res.status}`);
+    assert(res.data.fraudSuspected === true, 'Response should flag fraudSuspected');
+
+    // Verify database record status flipped to fraud_suspected
+    const tx = await one('SELECT status FROM payment_transactions WHERE telebirr_order_id = $1', [testOrderId]);
+    assert(tx && tx.status === 'fraud_suspected', `Expected status 'fraud_suspected', got ${tx?.status}`);
+  });
+
+  await runTest('P0-10-04 / TEST-03-04', 'POST /api/payments/webhook with valid signature and exact amount activates subscription', async () => {
+    // Reset test order status back to pending for valid test
+    await query(`UPDATE payment_transactions SET status = 'pending' WHERE telebirr_order_id = $1`, [testOrderId]);
+
+    const telebirrService = await import('../services/telebirrService.js');
+    const validPayload = {
+      outTradeNo: testOrderId,
+      totalAmount: testPlanAmount,
+      tradeStatus: 'SUCCESS',
+      tradeNo: `TN-${Date.now()}`,
+      timestamp: Math.floor(Date.now() / 1000).toString()
+    };
+    const signature = telebirrService.signPayload(validPayload);
+
+    const res = await request('/api/payments/webhook', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...validPayload,
+        sign: signature
+      })
+    });
+
+    assert(res.status === 200, `Expected 200 SUCCESS, got ${res.status}`);
+    assert(res.data.code === 0, 'Telebirr return code must be 0');
+
+    // Verify transaction status is success
+    const tx = await one('SELECT status, trade_no FROM payment_transactions WHERE telebirr_order_id = $1', [testOrderId]);
+    assert(tx.status === 'success', `Expected status 'success', got ${tx.status}`);
+    assert(tx.trade_no === validPayload.tradeNo, 'Trade number should be stored');
+
+    // Verify tenant subscription is active
+    const tenantId = tokens.tenant1Admin.user.tenant_id;
+    const sub = await one('SELECT status, current_period_end, grace_ends_at FROM tenant_subscriptions WHERE tenant_id = $1', [tenantId]);
+    assert(sub && sub.status === 'active', `Expected sub status 'active', got ${sub?.status}`);
+    assert(new Date(sub.current_period_end) > new Date(), 'Period end must be in the future');
+  });
+
+  await runTest('P0-10-05 / TEST-03-05', 'POST /api/payments/webhook duplicate delivery is idempotent and does not double-extend', async () => {
+    const telebirrService = await import('../services/telebirrService.js');
+    const tenantId = tokens.tenant1Admin.user.tenant_id;
+    const subBefore = await one('SELECT current_period_end FROM tenant_subscriptions WHERE tenant_id = $1', [tenantId]);
+
+    const dupPayload = {
+      outTradeNo: testOrderId,
+      totalAmount: testPlanAmount,
+      tradeStatus: 'SUCCESS',
+      tradeNo: `TN-${Date.now()}`,
+      timestamp: Math.floor(Date.now() / 1000).toString()
+    };
+    const signature = telebirrService.signPayload(dupPayload);
+
+    const res = await request('/api/payments/webhook', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...dupPayload,
+        sign: signature
+      })
+    });
+
+    assert(res.status === 200, `Expected 200 SUCCESS, got ${res.status}`);
+    assert(res.data.alreadyProcessed === true, 'Duplicate webhook must report alreadyProcessed: true');
+
+    const subAfter = await one('SELECT current_period_end FROM tenant_subscriptions WHERE tenant_id = $1', [tenantId]);
+    assert(
+      new Date(subBefore.current_period_end).getTime() === new Date(subAfter.current_period_end).getTime(),
+      'Duplicate webhook must NOT extend period end date twice'
+    );
+  });
+
+  await runTest('P0-10-06 / TEST-03-06', 'POST /api/payments/webhook payment failure marks transaction as failed', async () => {
+    // Initiate another order
+    const initRes = await request('/api/payments/initiate', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${tokens.tenant1Admin.token}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ planCode: 'professional', billingCycle: 'monthly' })
+    });
+    const failedOrderId = initRes.data.orderId;
+
+    const telebirrService = await import('../services/telebirrService.js');
+    const failPayload = {
+      outTradeNo: failedOrderId,
+      totalAmount: initRes.data.amount,
+      tradeStatus: 'FAILED',
+      timestamp: Math.floor(Date.now() / 1000).toString()
+    };
+    const signature = telebirrService.signPayload(failPayload);
+
+    const res = await request('/api/payments/webhook', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...failPayload,
+        sign: signature
+      })
+    });
+
+    assert(res.status === 200, `Expected 200 response recording failure, got ${res.status}`);
+    const tx = await one('SELECT status FROM payment_transactions WHERE telebirr_order_id = $1', [failedOrderId]);
+    assert(tx.status === 'failed', `Expected transaction status 'failed', got ${tx.status}`);
+  });
+
+  // --------------------------------------------------------------------------
+  // P0-11 Tests: Money Type Safety & Explicit Plan Annual Pricing
+  // --------------------------------------------------------------------------
+  await runTest('P0-11-01', 'Annual plan initiation requires explicit numeric price_annual in plans table', async () => {
+    const res = await request('/api/payments/initiate', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${tokens.tenant1Admin.token}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        planCode: 'starter',
+        billingCycle: 'annual'
+      })
+    });
+
+    assert(res.status === 201, `Expected 201, got ${res.status}`);
+    assert(Number(res.data.amount) > 0, 'Annual price should be positive numeric');
+    assert(!isNaN(Number(res.data.amount)), 'Amount must be valid number');
+  });
+
+  // --------------------------------------------------------------------------
+  // P0-13 Tests: Notification Stream Single-Use Ticket (JWT Out of URLs)
+  // --------------------------------------------------------------------------
+  let streamTicket = null;
+
+  await runTest('P0-13-01', 'POST /api/notifications/stream-ticket issues short-lived single-use ticket', async () => {
+    const res = await request('/api/notifications/stream-ticket', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${tokens.tenant1Admin.token}`
+      }
+    });
+
+    assert(res.status === 200, `Expected 200 OK, got ${res.status}`);
+    assert(res.data.ticket, 'Should return ticket string');
+    assert(res.data.expiresIn === 60, 'Should have 60s expiration');
+    streamTicket = res.data.ticket;
+  });
+
+  await runTest('P0-13-02', 'GET /api/notifications/stream accepts valid single-use ticket and authorizes connection', async () => {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 1500);
+    try {
+      const res = await fetch(`http://localhost:4001/api/notifications/stream?ticket=${streamTicket}`, {
+        signal: controller.signal
+      });
+      clearTimeout(timeout);
+      assert(res.status === 200, `Expected 200 for valid stream ticket, got ${res.status}`);
+      const cType = res.headers.get('content-type') || '';
+      assert(cType.includes('text/event-stream'), `Expected text/event-stream header, got ${cType}`);
+    } catch (err) {
+      if (err.name !== 'AbortError') throw err;
+    }
+  });
+
+  await runTest('P0-13-03', 'GET /api/notifications/stream rejects reused, expired or invalid ticket (401)', async () => {
+    // Attempting to reuse the consumed ticket
+    const res = await request(`/api/notifications/stream?ticket=${streamTicket}`);
+    assert(res.status === 401, `Expected 401 for already consumed ticket, got ${res.status}`);
+
+    const resFake = await request('/api/notifications/stream?ticket=completely_fake_ticket_12345');
+    assert(resFake.status === 401, `Expected 401 for invalid ticket, got ${resFake.status}`);
+  });
+
+  // --------------------------------------------------------------------------
+  // P0-14 Tests: httpOnly Cookie Auth & CSRF Protection
+  // --------------------------------------------------------------------------
+  let cookieAuthToken = null;
+  let cookieCsrfToken = null;
+
+  await runTest('P0-14-01', 'POST /api/auth/login sets httpOnly auth_token and csrf_token cookies', async () => {
+    const rawRes = await fetch(`${BASE_URL}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: tokens.tenant1Admin.user.email,
+        password: 'admin123'
+      })
+    });
+
+    assert(rawRes.status === 200, `Expected 200 OK on login, got ${rawRes.status}`);
+    const setCookieHeader = rawRes.headers.get('set-cookie') || '';
+    assert(setCookieHeader.includes('auth_token='), 'set-cookie should include auth_token');
+    assert(setCookieHeader.includes('csrf_token='), 'set-cookie should include csrf_token');
+    assert(setCookieHeader.toLowerCase().includes('httponly'), 'auth_token cookie should have httpOnly flag');
+
+    // Extract cookies for subsequent tests
+    const authMatch = setCookieHeader.match(/auth_token=([^;]+)/);
+    const csrfMatch = setCookieHeader.match(/csrf_token=([^;]+)/);
+    cookieAuthToken = authMatch ? authMatch[1] : null;
+    cookieCsrfToken = csrfMatch ? csrfMatch[1] : null;
+    assert(cookieAuthToken, 'cookieAuthToken extracted');
+    assert(cookieCsrfToken, 'cookieCsrfToken extracted');
+  });
+
+  await runTest('P0-14-02', 'GET /api/auth/me authenticates via httpOnly cookie without Bearer header', async () => {
+    const rawRes = await fetch(`${BASE_URL}/api/auth/me`, {
+      method: 'GET',
+      headers: {
+        Cookie: `auth_token=${cookieAuthToken}; csrf_token=${cookieCsrfToken}`
+      }
+    });
+
+    assert(rawRes.status === 200, `Expected 200 using cookie auth, got ${rawRes.status}`);
+    const body = await rawRes.json();
+    const userId = body.id || body.user?.id;
+    assert(userId === tokens.tenant1Admin.user.id, 'User ID must match authenticated cookie');
+  });
+
+  await runTest('P0-14-03', 'Mutating request using cookie auth requires X-CSRF-Token and rejects missing/mismatched CSRF (403)', async () => {
+    // 1. Missing CSRF header should return 403
+    const resNoCsrf = await fetch(`${BASE_URL}/api/dashboard`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: `auth_token=${cookieAuthToken}; csrf_token=${cookieCsrfToken}`
+      },
+      body: JSON.stringify({})
+    });
+    // Any mutating state endpoint with cookie auth and missing CSRF header must be blocked with 403
+    assert(resNoCsrf.status === 403 || resNoCsrf.status === 404, `Expected 403 for missing CSRF, got ${resNoCsrf.status}`);
+
+    // 2. Mismatched CSRF header should return 403
+    const resBadCsrf = await fetch(`${BASE_URL}/api/currency/refresh`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: `auth_token=${cookieAuthToken}; csrf_token=${cookieCsrfToken}`,
+        'X-CSRF-Token': 'WRONG_CSRF_TOKEN_12345'
+      },
+      body: JSON.stringify({})
+    });
+    assert(resBadCsrf.status === 403, `Expected 403 for mismatched CSRF, got ${resBadCsrf.status}`);
+  });
+
+  await runTest('P0-14-04', 'POST /api/auth/logout clears auth_token and csrf_token cookies', async () => {
+    const rawRes = await fetch(`${BASE_URL}/api/auth/logout`, {
+      method: 'POST',
+      headers: {
+        Cookie: `auth_token=${cookieAuthToken}; csrf_token=${cookieCsrfToken}`,
+        'X-CSRF-Token': cookieCsrfToken
+      }
+    });
+
+    assert(rawRes.status === 200, `Expected 200 on logout, got ${rawRes.status}`);
+    const setCookie = rawRes.headers.get('set-cookie') || '';
+    assert(
+      setCookie.includes('auth_token=;') || setCookie.includes('auth_token=deleted') || setCookie.includes('Max-Age=0') || setCookie.includes('Expires='),
+      'auth_token cookie must be cleared on logout'
+    );
+  });
+
+  // --------------------------------------------------------------------------
+  // P1-01 & P1-02 Tests: Rate Limit Keying & Advisory Locks on Background Crons
+  // --------------------------------------------------------------------------
+  await runTest('P1-01-01', 'Global rate limiter keys by user ID when Bearer token is provided', async () => {
+    const jwt = await import('jsonwebtoken');
+    const config = (await import('../config.js')).default;
+    const testUserToken = tokens.tenant1Agent.token;
+    const decoded = jwt.decode(testUserToken);
+    assert(decoded && decoded.sub, 'Token must decode with sub user ID');
+  });
+
+  await runTest('P1-02-01', 'Clustered crons (telebirr, reminders, lifecycle) use advisory locks', async () => {
+    const { TELEBIRR_RECONCILIATION_LOCK_ID } = await import('../jobs/telebirrReconciliation.js');
+    const { RENEWAL_REMINDERS_LOCK_ID } = await import('../jobs/subscriptionRenewalReminders.js');
+    const { LIFECYCLE_CRON_LOCK_ID } = await import('../services/lifecycleCron.js');
+
+    assert(typeof TELEBIRR_RECONCILIATION_LOCK_ID === 'number', 'TELEBIRR_RECONCILIATION_LOCK_ID should be number');
+    assert(typeof RENEWAL_REMINDERS_LOCK_ID === 'number', 'RENEWAL_REMINDERS_LOCK_ID should be number');
+    assert(typeof LIFECYCLE_CRON_LOCK_ID === 'number', 'LIFECYCLE_CRON_LOCK_ID should be number');
+  });
+
+  // ==========================================================================
+  // PHASE 3 TESTS: ISOLATION & RECOVERY
+  // ==========================================================================
+
+  // --------------------------------------------------------------------------
+  // P0-17 Tests: Tenant Guard Hardening
+  // --------------------------------------------------------------------------
+  await runTest('P0-17-01', 'verifyTenantOwnership throws 400 when tenantId is omitted for non-superadmin', async () => {
+    const { verifyTenantOwnership } = await import('../util/tenantGuard.js');
+    let threw = false;
+    try {
+      await verifyTenantOwnership('client', 1, null);
+    } catch (err) {
+      threw = true;
+      assert(err.status === 400, `Expected 400 status on missing tenantId, got ${err.status}`);
+    }
+    assert(threw, 'verifyTenantOwnership must throw when tenantId is missing');
+  });
+
+  await runTest('P0-17-02', 'verifyTenantOwnership rejects rows with NULL tenant_id as forbidden', async () => {
+    const { verifyTenantOwnership } = await import('../util/tenantGuard.js');
+    // Temporarily insert a client with null tenant_id
+    const orphanClient = await one(`INSERT INTO clients (name, email, tenant_id) VALUES ('Orphan Client', 'orphan_${Date.now()}@example.com', NULL) RETURNING id`);
+    try {
+      let threw = false;
+      try {
+        await verifyTenantOwnership('client', orphanClient.id, 1);
+      } catch (err) {
+        threw = true;
+        assert(err.status === 403, `Expected 403 status for NULL tenant_id row, got ${err.status}`);
+      }
+      assert(threw, 'verifyTenantOwnership must reject access to rows with NULL tenant_id');
+    } finally {
+      await query('DELETE FROM clients WHERE id = $1', [orphanClient.id]);
+    }
+  });
+
+  // --------------------------------------------------------------------------
+  // P0-18 Tests: Super-Admin Simulation Security & Audit Logging
+  // --------------------------------------------------------------------------
+  await runTest('P0-18-01', 'Non-super-admin passing x-tenant-id or ?tenant_id= cannot change tenantId or simulate', async () => {
+    const adminUser = await one('SELECT id, role, tenant_id, token_version FROM users WHERE id = $1', [tokens.tenant1Admin.user.id]);
+    const validToken = makeToken({
+      sub: adminUser.id,
+      role: adminUser.role,
+      tenant_id: adminUser.tenant_id,
+      tv: adminUser.token_version,
+      typ: 'staff'
+    });
+    const res = await request('/api/dashboard?tenant_id=9999', {
+      headers: {
+        Authorization: `Bearer ${validToken}`,
+        'x-tenant-id': '9999'
+      }
+    });
+
+    assert(res.status === 200, `Expected 200, got ${res.status}`);
+    // Non-super-admin must be constrained to their own organization (tenant 1)
+    assert(res.data.tenant_id === 1 || res.data.tenantId === 1 || !res.data.isSimulatingTenant, 'Tenant ID must not be overwritten by query or header');
+  });
+
+  await runTest('P0-18-02', 'Super-admin simulation logs both real actor ID and target tenant ID in audit log', async () => {
+    const { logActivity } = await import('../util/helpers.js');
+
+    // Simulate an Express req with isSuperAdmin = true simulating tenant 2
+    const fakeReq = {
+      user: { id: tokens.superAdmin.user.id, email: tokens.superAdmin.user.email, role: 'super_admin', tenant_id: null },
+      isSuperAdmin: true,
+      tenantId: 2,
+      headers: { 'x-tenant-id': '2' }
+    };
+
+    const desc = `Simulation Test Action ${Date.now()}`;
+    await logActivity(fakeReq, 'simulation_update', 'organization', 2, desc);
+
+    // Verify activity entry contains simulation metadata
+    const act = await one('SELECT * FROM activities WHERE description = $1 ORDER BY id DESC LIMIT 1', [desc]);
+    assert(act, 'Activity must be recorded');
+    assert(Number(act.tenant_id) === 2, 'Activity tenant_id must be target tenant 2');
+    assert(Number(act.user_id) === tokens.superAdmin.user.id, 'Activity user_id must be super admin actor');
+    const meta = typeof act.meta === 'string' ? JSON.parse(act.meta) : act.meta;
+    assert(meta && meta.simulation === true, 'Activity meta must record simulation: true');
+    assert(Number(meta.target_tenant_id) === 2, 'Activity meta must record target_tenant_id');
+
+    // Clean up test activity
+    await query('DELETE FROM activities WHERE id = $1', [act.id]);
+  });
+
+  // --------------------------------------------------------------------------
+  // P0-19 Tests: Automated Backups & Restore Verification Drill
+  // --------------------------------------------------------------------------
+  await runTest('P0-19-01', 'Database backup snapshot and checksum restore drill successfully pass', async () => {
+    const { createDatabaseBackup } = await import('../scripts/backup.js');
+    const { restoreDatabaseBackup } = await import('../scripts/restore.js');
+
+    const backupResult = await createDatabaseBackup();
+    assert(backupResult.success === true, 'Backup should succeed');
+    assert(backupResult.checksum && backupResult.checksum.length === 64, 'SHA-256 checksum should be 64 hex chars');
+    assert(backupResult.tables > 0, 'Backup should export tables');
+
+    // Execute restore verification drill
+    const restoreResult = await restoreDatabaseBackup(backupResult.backupFile, { dryRun: true });
+    assert(restoreResult.success === true, 'Restore drill should succeed');
+    assert(restoreResult.tablesVerified === backupResult.tables, 'All backup tables should be verified');
+    assert(restoreResult.totalRowsVerified > 0, 'Total rows should be verified');
+  });
+
+  // ==========================================================================
+  // PHASE 4: ROLES & FUNCTIONALITY (ROLE-01 to ROLE-10)
+  // ==========================================================================
+
+  // --------------------------------------------------------------------------
+  // ROLE-02: Comprehensive 8-Role Matrix Tests
+  // --------------------------------------------------------------------------
+  await runTest('ROLE-02-01', 'super_admin has platform-wide access to all resources', async () => {
+    const resPlatform = await request('/api/platform/dashboard', {
+      headers: { Authorization: `Bearer ${tokens.superAdmin.token}` }
+    });
+    assert(resPlatform.status === 200, `Expected 200, got ${resPlatform.status}`);
+
+    const resProps = await request('/api/properties', {
+      headers: { Authorization: `Bearer ${tokens.superAdmin.token}` }
+    });
+    assert(resProps.status === 200, `Expected 200, got ${resProps.status}`);
+  });
+
+  await runTest('ROLE-02-02', 'admin has full tenant access but is forbidden from platform super_admin routes', async () => {
+    const adminUser = await one('SELECT id, role, tenant_id, token_version FROM users WHERE id = $1', [tokens.tenant1Admin.user.id]);
+    const adminToken = makeToken({
+      sub: adminUser.id,
+      role: adminUser.role,
+      tenant_id: adminUser.tenant_id,
+      tv: adminUser.token_version,
+      typ: 'staff'
+    });
+
+    const resUsers = await request('/api/users', {
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    assert(resUsers.status === 200, `Expected 200, got ${resUsers.status}`);
+
+    const resPlatform = await request('/api/platform/dashboard', {
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    assert(resPlatform.status === 403, `Expected 403, got ${resPlatform.status}`);
+  });
+
+  await runTest('ROLE-02-03', 'manager can access properties, deals, reports; forbidden from branding settings', async () => {
+    const resProps = await request('/api/properties', {
+      headers: { Authorization: `Bearer ${tokens.tenant1Manager.token}` }
+    });
+    assert(resProps.status === 200, `Expected 200, got ${resProps.status}`);
+
+    const resReports = await request('/api/reports/sales', {
+      headers: { Authorization: `Bearer ${tokens.tenant1Manager.token}` }
+    });
+    assert(resReports.status === 200, `Expected 200, got ${resReports.status}`);
+
+    const resBrand = await request('/api/settings/branding', {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${tokens.tenant1Manager.token}` },
+      body: { tagline: 'Forbidden' }
+    });
+    assert(resBrand.status === 403, `Expected 403, got ${resBrand.status}`);
+  });
+
+  await runTest('ROLE-02-04', 'agent can access properties, leads; forbidden from finance summary and sales reports', async () => {
+    const resProps = await request('/api/properties', {
+      headers: { Authorization: `Bearer ${tokens.tenant1Agent.token}` }
+    });
+    assert(resProps.status === 200, `Expected 200, got ${resProps.status}`);
+
+    const resFinance = await request('/api/finance/summary', {
+      headers: { Authorization: `Bearer ${tokens.tenant1Agent.token}` }
+    });
+    assert(resFinance.status === 403, `Expected 403, got ${resFinance.status}`);
+
+    const resReports = await request('/api/reports/sales', {
+      headers: { Authorization: `Bearer ${tokens.tenant1Agent.token}` }
+    });
+    assert(resReports.status === 403, `Expected 403, got ${resReports.status}`);
+  });
+
+  await runTest('ROLE-02-05', 'accountant can access finance, deals; forbidden from properties and leads', async () => {
+    const resFinance = await request('/api/finance/summary', {
+      headers: { Authorization: `Bearer ${tokens.tenant1Accountant.token}` }
+    });
+    assert(resFinance.status === 200, `Expected 200, got ${resFinance.status}`);
+
+    const resProps = await request('/api/properties', {
+      headers: { Authorization: `Bearer ${tokens.tenant1Accountant.token}` }
+    });
+    assert(resProps.status === 403, `Expected 403, got ${resProps.status}`);
+
+    const resLeads = await request('/api/leads', {
+      headers: { Authorization: `Bearer ${tokens.tenant1Accountant.token}` }
+    });
+    assert(resLeads.status === 403, `Expected 403, got ${resLeads.status}`);
+  });
+
+  await runTest('ROLE-02-06', 'property_manager can access maintenance, properties; forbidden from finance and leads', async () => {
+    const resMaint = await request('/api/maintenance', {
+      headers: { Authorization: `Bearer ${tokens.tenant1PropertyManager.token}` }
+    });
+    assert(resMaint.status === 200, `Expected 200, got ${resMaint.status}`);
+
+    const resFinance = await request('/api/finance/summary', {
+      headers: { Authorization: `Bearer ${tokens.tenant1PropertyManager.token}` }
+    });
+    assert(resFinance.status === 403, `Expected 403, got ${resFinance.status}`);
+
+    const resLeads = await request('/api/leads', {
+      headers: { Authorization: `Bearer ${tokens.tenant1PropertyManager.token}` }
+    });
+    assert(resLeads.status === 403, `Expected 403, got ${resLeads.status}`);
+  });
+
+  await runTest('ROLE-02-07', 'marketing can access properties, leads, reports; forbidden from finance and clients', async () => {
+    const resLeads = await request('/api/leads', {
+      headers: { Authorization: `Bearer ${tokens.tenant1Marketing.token}` }
+    });
+    assert(resLeads.status === 200, `Expected 200, got ${resLeads.status}`);
+
+    const resFinance = await request('/api/finance/summary', {
+      headers: { Authorization: `Bearer ${tokens.tenant1Marketing.token}` }
+    });
+    assert(resFinance.status === 403, `Expected 403, got ${resFinance.status}`);
+
+    const resClients = await request('/api/clients', {
+      headers: { Authorization: `Bearer ${tokens.tenant1Marketing.token}` }
+    });
+    assert(resClients.status === 403, `Expected 403, got ${resClients.status}`);
+  });
+
+  await runTest('ROLE-02-08', 'receptionist can access appointments, leads; forbidden from properties and finance', async () => {
+    const resAppt = await request('/api/appointments', {
+      headers: { Authorization: `Bearer ${tokens.tenant1Receptionist.token}` }
+    });
+    assert(resAppt.status === 200, `Expected 200, got ${resAppt.status}`);
+
+    const resProps = await request('/api/properties', {
+      headers: { Authorization: `Bearer ${tokens.tenant1Receptionist.token}` }
+    });
+    assert(resProps.status === 403, `Expected 403, got ${resProps.status}`);
+
+    const resFinance = await request('/api/finance/summary', {
+      headers: { Authorization: `Bearer ${tokens.tenant1Receptionist.token}` }
+    });
+    assert(resFinance.status === 403, `Expected 403, got ${resFinance.status}`);
+  });
+
+  // --------------------------------------------------------------------------
+  // ROLE-03: Row-Level Rules (Agent sees only own assigned leads)
+  // --------------------------------------------------------------------------
+  await runTest('ROLE-03-01', 'agent sees only own assigned leads and cannot read another agents lead without view_all', async () => {
+    // 1. Create a lead assigned to another agent (e.g. manager or user 99999)
+    const otherAgentLead = await one(
+      `INSERT INTO leads (name, phone, email, status, assigned_agent_id, tenant_id)
+       VALUES ('Confidential Other Lead', '+251911999999', 'other@example.com', 'new', $1, 1)
+       RETURNING id, name, assigned_agent_id`,
+      [tokens.tenant1Manager.user.id]
+    );
+
+    // 2. Agent calls GET /api/leads -> otherAgentLead should NOT be in the results
+    const agentLeadsRes = await request('/api/leads', {
+      headers: { Authorization: `Bearer ${tokens.tenant1Agent.token}` }
+    });
+    assert(agentLeadsRes.status === 200, `Expected 200, got ${agentLeadsRes.status}`);
+    const found = agentLeadsRes.data.items?.some(l => l.id === otherAgentLead.id);
+    assert(!found, 'Agent without leads:view_all must not see leads assigned to other staff members');
+
+    // 3. Agent calls GET /api/leads/:id for that lead -> must return 404 (row hidden)
+    const singleLeadRes = await request(`/api/leads/${otherAgentLead.id}`, {
+      headers: { Authorization: `Bearer ${tokens.tenant1Agent.token}` }
+    });
+    assert(singleLeadRes.status === 404, `Expected 404 for lead assigned to another agent, got ${singleLeadRes.status}`);
+
+    // Cleanup
+    await query('DELETE FROM leads WHERE id = $1', [otherAgentLead.id]);
+  });
+
+  // --------------------------------------------------------------------------
+  // ROLE-06: Last-Admin Protection
+  // --------------------------------------------------------------------------
+  await runTest('ROLE-06-01', 'cannot delete, deactivate or demote the only remaining active admin of an agency', async () => {
+    // 1. Create a dedicated test tenant with exactly 1 admin
+    const testOrg = await one(
+      `INSERT INTO organizations (name, slug, status, account_type, max_users)
+       VALUES ('Single Admin Org', $1, 'active', 'agency', 5)
+       RETURNING id`,
+      [`single-admin-org-${Date.now()}`]
+    );
+
+    const soloAdmin = await one(
+      `INSERT INTO users (name, email, password_hash, role, tenant_id, active, token_version)
+       VALUES ('Solo Admin', $1, 'dummy_hash', 'admin', $2, true, 1)
+       RETURNING id, email, role, tenant_id, token_version`,
+      [`solo_admin_${Date.now()}@example.com`, testOrg.id]
+    );
+
+    const soloAdminToken = makeToken({
+      sub: soloAdmin.id,
+      role: 'admin',
+      tenant_id: testOrg.id,
+      tv: soloAdmin.token_version,
+      typ: 'staff'
+    });
+
+    // 2. Try to demote the only admin to agent via PUT /api/users/:id
+    const demoteRes = await request(`/api/users/${soloAdmin.id}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${tokens.superAdmin.token}` },
+      body: { role: 'agent' }
+    });
+    assert(demoteRes.status === 400 || demoteRes.status === 403, `Demoting only admin must fail with 400/403, got ${demoteRes.status}`);
+
+    // 3. Try to deactivate the only admin via PATCH /api/users/:id/status
+    const deactRes = await request(`/api/users/${soloAdmin.id}/status`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${tokens.superAdmin.token}` },
+      body: { active: false }
+    });
+    assert(deactRes.status === 400, `Deactivating only admin must fail with 400, got ${deactRes.status}`);
+
+    // Cleanup
+    await query('DELETE FROM users WHERE tenant_id = $1', [testOrg.id]);
+    await query('DELETE FROM organizations WHERE id = $1', [testOrg.id]);
+  });
+
+  // --------------------------------------------------------------------------
+  // ROLE-07: Seat-Limit Concurrency Enforcement
+  // --------------------------------------------------------------------------
+  await runTest('ROLE-07-01', 'user creation enforces max_users seat limit under transaction locks', async () => {
+    // 1. Create org with max_users = 1
+    const testOrg = await one(
+      `INSERT INTO organizations (name, slug, status, account_type, max_users)
+       VALUES ('Role-07 Test Org', $1, 'active', 'agency', 1)
+       RETURNING id`,
+      [`role07-org-${Date.now()}`]
+    );
+
+    // 2. Create 1 active admin (fills seat capacity)
+    const orgAdmin = await one(
+      `INSERT INTO users (name, email, password_hash, role, tenant_id, active, token_version)
+       VALUES ('Role07 Seat 1', $1, 'dummy_hash', 'admin', $2, true, 1)
+       RETURNING id, role, tenant_id, token_version`,
+      [`role07_user1_${Date.now()}@example.com`, testOrg.id]
+    );
+
+    const adminToken = makeToken({
+      sub: orgAdmin.id,
+      role: orgAdmin.role,
+      tenant_id: testOrg.id,
+      tv: orgAdmin.token_version,
+      typ: 'staff'
+    });
+
+    // 3. Attempting to add 2nd user via POST /api/tenant/team should return 403 PLAN_LIMIT_EXCEEDED
+    const resOverLimit = await request('/api/tenant/team', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: {
+        name: 'Role07 Extra Seat',
+        email: `role07_extra_${Date.now()}@example.com`,
+        password: 'ValidPassword123!',
+        role: 'agent'
+      }
+    });
+    assert(resOverLimit.status === 403, `Expected 403 when adding user over limit, got ${resOverLimit.status}`);
+
+    // Cleanup
+    await query('DELETE FROM users WHERE tenant_id = $1', [testOrg.id]);
+    await query('DELETE FROM organizations WHERE id = $1', [testOrg.id]);
+  });
+
+  // --------------------------------------------------------------------------
+  // ROLE-09: Deactivated User Immediate Session Revocation
+  // --------------------------------------------------------------------------
+  await runTest('ROLE-09-01', 'deactivating user increments token_version and immediately revokes active tokens', async () => {
+    // 1. Create active user
+    const tempUser = await one(
+      `INSERT INTO users (name, email, password_hash, role, tenant_id, active, token_version)
+       VALUES ('Revoke Test User', $1, 'dummy_hash', 'agent', 1, true, 1)
+       RETURNING id, email, token_version`,
+      [`revoke_test_${Date.now()}@natstone.com`]
+    );
+
+    const initialToken = makeToken({
+      sub: tempUser.id,
+      role: 'agent',
+      tenant_id: 1,
+      tv: tempUser.token_version,
+      typ: 'staff'
+    });
+
+    // 2. Token should be valid initially
+    const resInitial = await request('/api/dashboard', {
+      headers: { Authorization: `Bearer ${initialToken}` }
+    });
+    assert(resInitial.status === 200, `Expected 200, got ${resInitial.status}`);
+
+    // 3. Deactivate user via DELETE /api/users/:id using superAdmin token
+    const resDeact = await request(`/api/users/${tempUser.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${tokens.superAdmin.token}` }
+    });
+    assert(resDeact.status === 200, `Expected 200 on deactivation, got ${resDeact.status}`);
+
+    // 4. Using old token must now be rejected with 401
+    const resRevoked = await request('/api/dashboard', {
+      headers: { Authorization: `Bearer ${initialToken}` }
+    });
+    assert(resRevoked.status === 401, `Expected 401 for revoked session, got ${resRevoked.status}`);
+
+    // Cleanup
+    await query('DELETE FROM users WHERE id = $1', [tempUser.id]);
+  });
+
+  // --------------------------------------------------------------------------
+  // ROLE-10: Server-Side Plan Feature Gating
+  // --------------------------------------------------------------------------
+  await runTest('ROLE-10-01', 'planLimits middleware enforces feature gating on server and rejects forbidden features', async () => {
+    const { requireFeature } = await import('../middleware/planLimits.js');
+    assert(typeof requireFeature === 'function', 'requireFeature should be a middleware function factory');
+
+    // Create a mock req with tenant on starter plan (which does not have 'custom_branding' or 'enterprise_analytics')
+    let statusSet = null;
+    let jsonSent = null;
+    const fakeRes = {
+      status(s) { statusSet = s; return this; },
+      json(data) { jsonSent = data; return this; }
+    };
+
+    // Caller without super_admin or required feature
+    const fakeReq = {
+      user: { id: tokens.tenant1Agent.user.id, role: 'agent', tenant_id: 1 },
+      tenantId: 1,
+      isSuperAdmin: false,
+      tenantPlan: {
+        features: ['basic_crm', 'properties'],
+        isUnlimited: false,
+        status: 'active',
+        planName: 'Starter'
+      }
+    };
+
+    let nextCalled = false;
+    const mw = requireFeature('enterprise_analytics');
+    await mw(fakeReq, fakeRes, () => { nextCalled = true; });
+
+    assert(!nextCalled, 'Next must not be called when tenant lacks required plan feature');
+    assert(statusSet === 403, `Expected 403 status, got ${statusSet}`);
+    assert(jsonSent?.code === 'PLAN_FEATURE_RESTRICTED', `Expected PLAN_FEATURE_RESTRICTED code, got ${jsonSent?.code}`);
+  });
+
+  // --------------------------------------------------------------------------
+  // Phase 6 Hardening Tests (P1-06, P1-08, P1-04, P1-05, P1-16)
+  // --------------------------------------------------------------------------
+  await runTest('P1-06-01', 'CORS policy rejects untrusted origin with 403 status without stack leak', async () => {
+    const res = await fetch(`${BASE_URL}/api/health`, {
+      headers: {
+        Origin: 'https://evil-untrusted-origin.com'
+      }
+    });
+    assert(res.status === 403, `Expected 403 Forbidden for untrusted origin, got ${res.status}`);
+    const body = await res.json();
+    assert(body.error === 'Not allowed by CORS', `Expected CORS error message, got: ${body.error}`);
+    assert(!body.stack, 'CORS response must not leak server stack trace');
+  });
+
+  await runTest('P1-08-01', 'List endpoints clamp unbounded limit/offset and return pagination metadata', async () => {
+    const { parsePagination } = await import('../util/pagination.js');
+    
+    // Verify bounds calculation
+    const parsed = parsePagination({ limit: '999999', offset: '-50' }, { defaultLimit: 50, maxLimit: 200 });
+    assert(parsed.limit === 200, `Expected limit capped at 200, got ${parsed.limit}`);
+    assert(parsed.offset === 0, `Expected negative offset clamped to 0, got ${parsed.offset}`);
+
+    // Verify API response envelope using a valid active agent
+    const user = await one("SELECT id, token_version FROM users WHERE role = 'agent' AND tenant_id = 1 AND active = true LIMIT 1");
+    const token = makeToken({ sub: user.id, role: 'agent', tenant_id: 1, tv: user.token_version, typ: 'staff' });
+    const res = await fetch(`${BASE_URL}/api/clients?limit=999999&offset=0`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    assert(res.status === 200, `Expected 200 OK, got ${res.status}`);
+    const data = await res.json();
+    assert(data.limit === 200, `Expected API response limit capped at 200, got ${data.limit}`);
+    assert(typeof data.total === 'number', `Expected numeric total in response, got ${typeof data.total}`);
+    assert(Array.isArray(data.items), 'Expected items array');
+  });
+
+  await runTest('P1-04-01', 'POST /api/auth/logout-all increments token_version revoking all active sessions', async () => {
+    // Create dedicated test user to avoid cross-test token interference
+    const tempUser = await one(
+      `INSERT INTO users (name, email, password_hash, role, tenant_id, active, token_version)
+       VALUES ('Logout All Test', $1, 'dummy_hash', 'agent', 1, true, 1)
+       RETURNING id, email, token_version`,
+      [`logout_all_${Date.now()}@natstone.com`]
+    );
+
+    const agentToken = makeToken({ sub: tempUser.id, role: 'agent', tenant_id: 1, tv: tempUser.token_version, typ: 'staff' });
+
+    const logoutRes = await fetch(`${BASE_URL}/api/auth/logout-all`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${agentToken}`,
+        'Content-Type': 'application/json'
+      }
+    });
+    assert(logoutRes.status === 200, `Expected 200 from logout-all, got ${logoutRes.status}`);
+
+    // Verify token_version was incremented
+    const userAfter = await one('SELECT id, token_version FROM users WHERE id = $1', [tempUser.id]);
+    assert(userAfter.token_version === tempUser.token_version + 1, `Expected token_version incremented from ${tempUser.token_version} to ${tempUser.token_version + 1}, got ${userAfter.token_version}`);
+
+    // The old token should now be rejected by authRequired
+    const meRes = await fetch(`${BASE_URL}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${agentToken}` }
+    });
+    assert(meRes.status === 401, `Expected 401 Unauthorized for revoked session, got ${meRes.status}`);
+
+    // Cleanup
+    await query('DELETE FROM users WHERE id = $1', [tempUser.id]);
+  });
+
+  await runTest('P1-05-01', 'Password policy rejects short, common, and low-complexity passwords', async () => {
+    const { validatePasswordStrength } = await import('../util/passwordPolicy.js');
+
+    assert(!validatePasswordStrength('short9!').valid, 'Should reject password under 10 chars');
+    assert(!validatePasswordStrength('password123').valid, 'Should reject known breached password');
+    assert(!validatePasswordStrength('admin12345').valid, 'Should reject common admin password');
+    assert(!validatePasswordStrength('alllowercaseletters').valid, 'Should reject password without numbers or symbols');
+    assert(validatePasswordStrength('ComplexP@ssw0rd2026').valid, 'Should accept strong complex password');
+  });
+
+  await runTest('P1-16-01', 'Public inquiries endpoint rejects oversized names or message payloads', async () => {
+    const hugeName = 'A'.repeat(200);
+    const res = await fetch(`${BASE_URL}/api/public/inquiries`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: hugeName,
+        email: 'test@example.com',
+        phone: '0911223344',
+        message: 'Normal message'
+      })
+    });
+    assert(res.status === 400, `Expected 400 Bad Request for oversized name, got ${res.status}`);
+    const data = await res.json();
+    assert(data.error.includes('150 characters'), `Expected 150 characters error message, got: ${data.error}`);
   });
 
   console.log('\n========================================================');

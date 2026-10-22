@@ -2,7 +2,7 @@ import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 import config from '../config.js';
-import { one, many, query } from '../db.js';
+import { one, many, query, withTransaction } from '../db.js';
 import { authRequired, requireRole } from '../middleware/auth.js';
 import { asyncHandler, logActivity, buildUpdate } from '../util/helpers.js';
 import notificationService from '../services/notificationService.js';
@@ -121,12 +121,27 @@ router.post(
 
     const setPasswordToken = crypto.randomBytes(32).toString('hex');
     const hash = await bcrypt.hash(password, 10);
-    const user = await one(
-      `INSERT INTO users (name, email, password_hash, phone, role, title, avatar_url, commission_rate, tenant_id, team_id, custom_role_id, permissions, password_reset_token, password_reset_expires_at)
-       VALUES ($1,$2,$3,$4,COALESCE($5,'agent'),$6,$7,COALESCE($8,2.5),$9,$10,$11,$12,$13, NOW() + INTERVAL '24 hours')
-       RETURNING id, name, email, phone, role, title, avatar_url, commission_rate, tenant_id, active, created_at`,
-      [name, email, hash, phone, role, title, avatar_url, commission_rate, tenantId, team_id || null, custom_role_id || null, permissions, setPasswordToken]
-    );
+    const user = await withTransaction(async (client) => {
+      // Row lock tenant organization to enforce seat limit under concurrency (ROLE-07)
+      if (tenantId) {
+        await client.query('SELECT id FROM organizations WHERE id = $1 FOR UPDATE', [tenantId]);
+        const quota = await getTenantPlanAndQuotas(tenantId);
+        if (quota && !quota.isUnlimited && quota.users.isLimitReached) {
+          const err = new Error(`User seat limit reached (${quota.users.limit} seats). Please upgrade your subscription plan.`);
+          err.status = 403;
+          err.code = 'PLAN_LIMIT_EXCEEDED';
+          throw err;
+        }
+      }
+
+      const resInsert = await client.query(
+        `INSERT INTO users (name, email, password_hash, phone, role, title, avatar_url, commission_rate, tenant_id, team_id, custom_role_id, permissions, password_reset_token, password_reset_expires_at)
+         VALUES ($1,$2,$3,$4,COALESCE($5,'agent'),$6,$7,COALESCE($8,2.5),$9,$10,$11,$12,$13, NOW() + INTERVAL '24 hours')
+         RETURNING id, name, email, phone, role, title, avatar_url, commission_rate, tenant_id, active, created_at`,
+        [name, email, hash, phone, role, title, avatar_url, commission_rate, tenantId, team_id || null, custom_role_id || null, permissions, setPasswordToken]
+      );
+      return resInsert.rows[0];
+    });
 
     await logActivity({
       userId: req.user.id,
@@ -352,14 +367,16 @@ router.delete(
     }
 
     let tenantScope = '';
+    const vals = [id];
     if (req.tenantId) {
-      tenantScope = `AND tenant_id = ${req.tenantId}`;
+      vals.push(req.tenantId);
+      tenantScope = `AND tenant_id = $${vals.length}`;
     }
     const deactivated = await one(
       `UPDATE users SET active = false, token_version = token_version + 1, updated_at = NOW()
        WHERE id = $1 ${tenantScope}
        RETURNING id, name, tenant_id`,
-      [id]
+      vals
     );
     if (!deactivated) return res.status(404).json({ error: 'User not found' });
     await logActivity(req.user.id, 'delete', 'user', id, `${req.user.name} deactivated user ${deactivated.name}`, null, deactivated.tenant_id);

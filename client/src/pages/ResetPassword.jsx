@@ -80,6 +80,13 @@ export default function ResetPassword() {
             </Link>
           </div>
 
+          <div className="login-mobile-brand">
+            <div className="login-mobile-logo">
+              <img src="/logo.webp" alt="NATSTONE HOMES" width="32" height="32" decoding="async" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+            </div>
+            <div className="login-mobile-title">NATSTONE HOMES</div>
+          </div>
+
           <h1>Create New Password</h1>
           <div className="lf-sub">
             {emailParam ? `Resetting credentials for ${emailParam}` : 'Please enter and confirm your new secure password.'}

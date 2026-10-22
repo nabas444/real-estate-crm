@@ -31,3 +31,9 @@ keys/
 server/keys/
 *.pem
 *.key
+
+# Backups
+backups/
+server/backups/
+*.dump
+*.dump.json

@@ -1,8 +1,10 @@
 import { Router } from 'express';
 import { one, many, query, withTransaction } from '../db.js';
-import { authRequired, requirePermission } from '../middleware/auth.js';
+import { authRequired, requirePermission, hasPermission } from '../middleware/auth.js';
 import { asyncHandler, logActivity, notify, buildUpdate } from '../util/helpers.js';
 import { validateTenantForeignKeys, verifyTenantOwnership } from '../util/tenantGuard.js';
+import { isPrivilegedRole, assertCanReassignAgent } from '../util/roleGuard.js';
+import { parsePagination } from '../util/pagination.js';
 
 const router = Router();
 router.use(authRequired);
@@ -20,7 +22,8 @@ router.get(
   '/',
   requirePermission('leads:read'),
   asyncHandler(async (req, res) => {
-    const { q, status, source, intent, agent_id, limit = 100, offset = 0 } = req.query;
+    const { q, status, source, intent, agent_id } = req.query;
+    const { limit, offset } = parsePagination(req.query, { defaultLimit: 50, maxLimit: 200 });
     const conds = [];
     const vals = [];
     const add = (tpl, v) => { vals.push(v); conds.push(tpl.replace('?', `$${vals.length}`)); };
@@ -35,10 +38,21 @@ router.get(
     if (status) add('l.status = ?', status);
     if (source) add('l.source = ?', source);
     if (intent) add('l.intent = ?', intent);
-    if (agent_id) add('l.assigned_agent_id = ?', agent_id);
+    if (!isPrivilegedRole(req.user) && !hasPermission(req.user, 'leads:view_all') && req.user.role === 'agent') {
+      add('l.assigned_agent_id = ?', req.user.id);
+    } else if (agent_id) {
+      add('l.assigned_agent_id = ?', agent_id);
+    }
 
     const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
-    vals.push(limit, offset);
+
+    const countRow = await one(
+      `SELECT COUNT(*)::int AS count FROM leads l ${where}`,
+      vals
+    );
+    const total = countRow ? countRow.count : 0;
+
+    const pageVals = [...vals, limit, offset];
     const items = await many(
       `SELECT l.*, u.name AS agent_name, p.title AS property_title
        FROM leads l
@@ -46,10 +60,10 @@ router.get(
        LEFT JOIN properties p ON p.id = l.interested_property_id
        ${where}
        ORDER BY l.created_at DESC
-       LIMIT $${vals.length - 1} OFFSET $${vals.length}`,
-      vals
+       LIMIT $${pageVals.length - 1} OFFSET $${pageVals.length}`,
+      pageVals
     );
-    res.json({ items });
+    res.json({ items, total, limit, offset });
   })
 );
 
@@ -98,6 +112,11 @@ router.get(
       vals
     );
     if (!lead) return res.status(404).json({ error: 'Lead not found' });
+    if (!isPrivilegedRole(req.user) && !hasPermission(req.user, 'leads:view_all') && req.user.role === 'agent') {
+      if (lead.assigned_agent_id && Number(lead.assigned_agent_id) !== Number(req.user.id)) {
+        return res.status(404).json({ error: 'Lead not found' });
+      }
+    }
     lead.communications = await many(
       `SELECT c.*, u.name AS user_name FROM communications c
        LEFT JOIN users u ON u.id = c.user_id
@@ -115,6 +134,11 @@ router.get(
   asyncHandler(async (req, res) => {
     const lead = await one('SELECT * FROM leads WHERE id = $1', [req.params.id]);
     if (!lead) return res.status(404).json({ error: 'Lead not found' });
+    if (!isPrivilegedRole(req.user) && !hasPermission(req.user, 'leads:view_all') && req.user.role === 'agent') {
+      if (lead.assigned_agent_id && Number(lead.assigned_agent_id) !== Number(req.user.id)) {
+        return res.status(404).json({ error: 'Lead not found' });
+      }
+    }
     if (req.tenantId && !req.isSuperAdmin && lead.tenant_id !== req.tenantId) {
       return res.status(404).json({ error: 'Lead not found' });
     }
@@ -188,12 +212,23 @@ router.post(
     const b = req.body;
     if (!b.name) return res.status(400).json({ error: 'Name is required' });
     const tenantId = req.tenantId || b.tenant_id;
+
+    // Operational roles (e.g. agents) cannot assign leads to other agents
+    let agentId = b.assigned_agent_id;
+    if (!isPrivilegedRole(req.user)) {
+      if (b.assigned_agent_id && Number(b.assigned_agent_id) !== Number(req.user.id)) {
+        return res.status(403).json({ error: 'Agents cannot assign leads to other agents' });
+      }
+      agentId = b.assigned_agent_id || (req.user.role === 'agent' ? req.user.id : null);
+    } else {
+      agentId = b.assigned_agent_id || null;
+    }
+
     await validateTenantForeignKeys({
       interested_property_id: ['property', b.interested_property_id],
-      assigned_agent_id: ['agent', b.assigned_agent_id]
+      assigned_agent_id: ['agent', agentId]
     }, tenantId);
 
-    const agentId = b.assigned_agent_id || (req.user.role === 'agent' ? req.user.id : null);
     const lead = await one(
       `INSERT INTO leads
         (name,phone,email,source,interested_property_id,property_type,budget_min,budget_max,
@@ -233,6 +268,20 @@ router.put(
   '/:id',
   requirePermission('leads:write'),
   asyncHandler(async (req, res) => {
+    const existing = await one('SELECT id, assigned_agent_id, tenant_id FROM leads WHERE id = $1', [req.params.id]);
+    if (!existing) return res.status(404).json({ error: 'Lead not found' });
+    if (req.tenantId && existing.tenant_id !== req.tenantId) {
+      return res.status(404).json({ error: 'Lead not found' });
+    }
+
+    // Role hierarchy: agents and subordinate roles cannot override admin-assigned agent
+    assertCanReassignAgent({
+      caller: req.user,
+      currentAgentId: existing.assigned_agent_id,
+      newAgentId: req.body.assigned_agent_id,
+      entityName: 'lead'
+    });
+
     if (req.body.interested_property_id !== undefined || req.body.assigned_agent_id !== undefined) {
       await validateTenantForeignKeys({
         interested_property_id: ['property', req.body.interested_property_id],
@@ -250,6 +299,11 @@ router.put(
     }
     const lead = await one(`UPDATE leads SET ${clause} WHERE id = $${nextIndex} ${tenantScope} RETURNING *`, values);
     if (!lead) return res.status(404).json({ error: 'Lead not found' });
+    if (!isPrivilegedRole(req.user) && !hasPermission(req.user, 'leads:view_all') && req.user.role === 'agent') {
+      if (lead.assigned_agent_id && Number(lead.assigned_agent_id) !== Number(req.user.id)) {
+        return res.status(404).json({ error: 'Lead not found' });
+      }
+    }
     await logActivity(req.user.id, 'update', 'lead', lead.id, `${req.user.name} updated lead ${lead.name}`, null, lead.tenant_id);
     res.json(lead);
   })
@@ -270,6 +324,11 @@ router.patch(
     }
     const lead = await one(`UPDATE leads SET status = $1 WHERE id = $2 ${tenantScope} RETURNING *`, vals);
     if (!lead) return res.status(404).json({ error: 'Lead not found' });
+    if (!isPrivilegedRole(req.user) && !hasPermission(req.user, 'leads:view_all') && req.user.role === 'agent') {
+      if (lead.assigned_agent_id && Number(lead.assigned_agent_id) !== Number(req.user.id)) {
+        return res.status(404).json({ error: 'Lead not found' });
+      }
+    }
     await logActivity(req.user.id, 'update', 'lead', lead.id, `${req.user.name} moved ${lead.name} to ${status}`, null, lead.tenant_id);
     res.json(lead);
   })
@@ -330,6 +389,11 @@ router.post(
   asyncHandler(async (req, res) => {
     const lead = await one('SELECT id, tenant_id FROM leads WHERE id = $1', [req.params.id]);
     if (!lead) return res.status(404).json({ error: 'Lead not found' });
+    if (!isPrivilegedRole(req.user) && !hasPermission(req.user, 'leads:view_all') && req.user.role === 'agent') {
+      if (lead.assigned_agent_id && Number(lead.assigned_agent_id) !== Number(req.user.id)) {
+        return res.status(404).json({ error: 'Lead not found' });
+      }
+    }
     if (req.tenantId && !req.isSuperAdmin && lead.tenant_id !== req.tenantId) {
       return res.status(404).json({ error: 'Lead not found' });
     }

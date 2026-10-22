@@ -21,6 +21,72 @@ function formatUptime(seconds) {
   return parts.join(' ');
 }
 
+function assessConfigReadiness() {
+  const issues = [];
+  const warnings = [];
+
+  const isProd = process.env.NODE_ENV === 'production';
+  if (!isProd) {
+    warnings.push('NODE_ENV is not set to "production"');
+  }
+
+  const s3Ok = config.storageProvider === 's3';
+  if (!s3Ok) {
+    if (isProd) issues.push('STORAGE_PROVIDER must be "s3" in production');
+    else warnings.push('STORAGE_PROVIDER is local (acceptable for dev/test only)');
+  }
+
+  const trustProxyOk = config.trustProxy !== false && config.trustProxy !== 0;
+  if (!trustProxyOk && isProd) {
+    warnings.push('TRUST_PROXY is disabled: rate limiting and client IP resolution behind reverse proxy may be inaccurate');
+  }
+
+  const clientUrlOk = typeof config.clientUrl === 'string' && !config.clientUrl.includes('*');
+  if (!clientUrlOk) {
+    issues.push('CLIENT_URL contains wildcard "*" or is invalid');
+  }
+
+  const dbSslOk = Boolean(config.db?.ssl);
+  if (!dbSslOk && isProd) {
+    issues.push('DB_SSL is not enabled in production');
+  }
+
+  const jwtSecretOk = typeof config.jwtSecret === 'string' && config.jwtSecret.length >= 32;
+  if (!jwtSecretOk) {
+    issues.push('JWT_SECRET is shorter than 32 characters');
+  }
+
+  const telebirrOk = Boolean(process.env.TELEBIRR_APP_ID && process.env.TELEBIRR_APP_KEY && process.env.TELEBIRR_PUBLIC_KEY);
+  if (!telebirrOk && isProd) {
+    issues.push('Telebirr payment gateway credentials are not fully configured');
+  }
+
+  const turnstileOk = Boolean(process.env.TURNSTILE_SECRET_KEY);
+  if (!turnstileOk && isProd) {
+    warnings.push('Cloudflare Turnstile secret key is not set; bot protection is in demo/bypass mode');
+  }
+
+  const emailOk = Boolean(config.resendApiKey || (config.smtp?.host && config.smtp?.user));
+  if (!emailOk) {
+    warnings.push('No email provider credentials configured (Resend or SMTP)');
+  }
+
+  return {
+    status: issues.length > 0 ? 'not_ready' : (warnings.length > 0 ? 'ready_with_warnings' : 'production_ready'),
+    isProduction: isProd,
+    storageProvider: config.storageProvider,
+    trustProxy: config.trustProxy,
+    clientUrl: config.clientUrl,
+    dbSsl: dbSslOk,
+    jwtSecretValid: jwtSecretOk,
+    telebirrConfigured: telebirrOk,
+    turnstileConfigured: turnstileOk,
+    emailConfigured: emailOk,
+    issues,
+    warnings
+  };
+}
+
 /**
  * GET /api/health
  * Public, lightweight probe suitable for uptime monitors (UptimeRobot, Better Stack, Kubernetes).
@@ -108,6 +174,7 @@ async function serveDiagnostics(req, res) {
       bucket: isUsingS3() ? config.s3?.bucket : null,
       maxUploadMb: config.maxUploadMb
     },
+    configReadiness: assessConfigReadiness(),
     realtime: {
       sseConnectedClients: sseMetrics.totalConnections,
       sseConnectedUsers: sseMetrics.connectedUsers

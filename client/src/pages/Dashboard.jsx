@@ -53,26 +53,29 @@ export default function Dashboard() {
   const { stats = {}, featured, recentProperties = [], topLeads = [], recentLeads = [], recentActivities = [], revenueTrend = [], leadsBySource = [] } = data;
   const today = new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
   const firstName = (user?.name || '').split(' ')[0];
+  const hasFinanceAccess = stats.monthly_revenue !== null && stats.monthly_revenue !== undefined;
 
   const trend = revenueTrend.map((r) => ({ label: r.label, value: Number(r.income) || 0 }));
   const donut = leadsBySource.map((s, i) => ({ label: fmtLabel(s.source || 'Other'), value: s.count, color: SRC_COLORS[i % SRC_COLORS.length] }));
 
   const right = (
     <>
-      <div className="balance-card">
-        <div className="bc-top">
-          <span>Total Revenue</span>
-          <Icon name="trendUp" size={16} style={{ color: '#fff' }} />
-        </div>
-        <div className="amount">{money(stats.total_revenue)}</div>
-        <div className="profit-row">
-          <div>
-            <div className="profit-label">Net profit</div>
-            <div className="profit-val">{money(stats.net_profit)}</div>
+      {hasFinanceAccess && (
+        <div className="balance-card">
+          <div className="bc-top">
+            <span>Total Revenue</span>
+            <Icon name="trendUp" size={16} style={{ color: '#fff' }} />
           </div>
-          <span className="pill-up">▲ {money(stats.weekly_commissions, { compact: true })} / wk</span>
+          <div className="amount">{money(stats.total_revenue)}</div>
+          <div className="profit-row">
+            <div>
+              <div className="profit-label">Net profit</div>
+              <div className="profit-val">{money(stats.net_profit)}</div>
+            </div>
+            <span className="pill-up">▲ {money(stats.weekly_commissions, { compact: true })} / wk</span>
+          </div>
         </div>
-      </div>
+      )}
 
       <Card>
         <CardHead title="Leads by Source" />
@@ -121,7 +124,11 @@ export default function Dashboard() {
         <StatCard icon="building" tone="purple" label="Total Properties" value={num(stats.total_properties)} delta={`${num(stats.available)} available`} deltaDir="up" />
         <StatCard icon="target" tone="orange" label="Active Leads" value={num(stats.total_leads)} delta={`${num(stats.new_leads)} new`} deltaDir="up" />
         <StatCard icon="briefcase" tone="teal" label="Deals in Progress" value={num(stats.active_deals)} delta={`${num(stats.upcoming_appointments)} appointments`} deltaDir="up" />
-        <StatCard icon="dollar" tone="pink" label="Monthly Revenue" value={money(stats.monthly_revenue, { compact: true })} delta={money(stats.monthly_net_profit, { compact: true })} deltaDir={Number(stats.monthly_net_profit) >= 0 ? 'up' : 'down'} />
+        {hasFinanceAccess ? (
+          <StatCard icon="dollar" tone="pink" label="Monthly Revenue" value={money(stats.monthly_revenue, { compact: true })} delta={money(stats.monthly_net_profit, { compact: true })} deltaDir={Number(stats.monthly_net_profit) >= 0 ? 'up' : 'down'} />
+        ) : (
+          <StatCard icon="users" tone="blue" label="Active Clients" value={num(stats.active_clients)} delta={`${num(stats.followups_today)} followups due`} deltaDir="up" />
+        )}
       </div>
 
       {/* Mini status pills row */}
@@ -170,7 +177,7 @@ export default function Dashboard() {
         >
           ⏰ {num(stats.followups_today)} Follow-ups Due
         </button>
-        {Number(stats.overdue_payments) > 0 && (
+        {hasFinanceAccess && Number(stats.overdue_payments) > 0 && (
           <button
             onClick={() => navigate('/finance')}
             style={{ border: 'none', background: '#fef2f2', color: '#b91c1c', padding: '4px 10px', borderRadius: 20, fontSize: 12, fontWeight: 700, cursor: 'pointer' }}
@@ -180,13 +187,15 @@ export default function Dashboard() {
         )}
       </div>
 
-      <div className="grid mb-20" style={{ gridTemplateColumns: '1.55fr 1fr' }}>
-        <Card>
-          <CardHead title="Revenue Overview">
-            <span className="muted" style={{ fontSize: 12.5, fontWeight: 700 }}>Last 7 days</span>
-          </CardHead>
-          <AreaChart data={trend} height={210} />
-        </Card>
+      <div className="grid mb-20" style={{ gridTemplateColumns: hasFinanceAccess ? '1.55fr 1fr' : '1fr' }}>
+        {hasFinanceAccess && (
+          <Card>
+            <CardHead title="Revenue Overview">
+              <span className="muted" style={{ fontSize: 12.5, fontWeight: 700 }}>Last 7 days</span>
+            </CardHead>
+            <AreaChart data={trend} height={210} />
+          </Card>
+        )}
 
         <Card style={{ display: 'flex', flexDirection: 'column' }}>
           <CardHead title="Featured Listing" />

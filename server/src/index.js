@@ -16,6 +16,8 @@ import multer from 'multer';
 import helmet from 'helmet';
 import compression from 'compression';
 import rateLimit from 'express-rate-limit';
+import cookieParser from 'cookie-parser';
+import jwt from 'jsonwebtoken';
 import config from './config.js';
 import { pool, one, many, withAdvisoryLock } from './db.js';
 import { UPLOAD_DIR, PRIVATE_UPLOAD_DIR } from './middleware/upload.js';
@@ -51,32 +53,17 @@ import healthRoutes from './routes/health.js';
 import portalRoutes from './routes/portal.js';
 import paymentRoutes from './routes/payments.js';
 import { requestIdMiddleware, httpLoggerMiddleware, logger } from './util/logger.js';
-import { runDataIntegrityMigration } from './scripts/migrate-data-integrity.js';
-import { runNotificationPreferencesMigration } from './scripts/migrate-notification-preferences.js';
-import { runStorageMigration } from './scripts/migrate-storage-provider.js';
-import { runAuthAndLifecycleMigration } from './scripts/migrate-auth-and-lifecycle.js';
-import { runObservabilityAndActorsMigration } from './scripts/migrate-observability-and-actors.js';
-import { runClientEngagementMigration } from './scripts/migrate-client-engagement.js';
-import { migrateTenantBranding } from './scripts/migrate-tenant-branding.js';
-import { runFileVariantsMigration } from './scripts/migrate-file-variants.js';
-import { runSubscriptionRemindersMigration } from './scripts/migrate-subscription-reminders.js';
-import { runRefCodeMigration } from './scripts/migrate-ref-code.js';
-import { runAppointmentRemindersMigration } from './scripts/migrate-appointment-reminders.js';
-import { runInvoicesSchemaMigration } from './scripts/migrate-invoices-schema.js';
-
-
-import { runAccountTypesMigration } from './scripts/migrate-account-types.js';
-import { runI18nCurrencyMigration } from './scripts/migrate-i18n-currency.js';
-import { runReviewsPartnersMigration } from './scripts/migrate-reviews-partners.js';
+import { runAllMigrations } from './scripts/migrate.js';
 import { runIsolationTests } from './scripts/test-multi-tenant-isolation.js';
 import { exchangeRateService } from './services/exchangeRateService.js';
 import { initSubscriptionLifecycleCron } from './services/lifecycleCron.js';
 import { initSubscriptionRemindersCron } from './jobs/subscriptionReminders.js';
 import { initAppointmentRemindersCron } from './jobs/appointmentReminders.js';
-import { migrateTelebirrAndLifecycle } from './scripts/migrate-telebirr-and-lifecycle.js';
-import { runPlanUpgradeRequestsMigration } from './scripts/migrate-plan-upgrade-requests.js';
 import { initTelebirrReconciliationCron } from './jobs/telebirrReconciliation.js';
 import { initSubscriptionRenewalRemindersCron } from './jobs/subscriptionRenewalReminders.js';
+import { verifyProductionCredentials } from './util/credentialGuard.js';
+import { verifyTelebirrProductionConfig } from './services/telebirrService.js';
+import { migratePaymentsHardening } from './scripts/migrate-payments-hardening.js';
 
 const app = express();
 
@@ -103,13 +90,26 @@ app.use(
   })
 );
 
-// Global Rate Limiting: 1000 requests per 15 minutes per IP
+// Global Rate Limiting: 1000 requests per 15 minutes. Keyed by authenticated user ID (or IP for guests) to avoid NAT IP collisions (P1-01)
 const globalLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 1000,
   standardHeaders: true,
   legacyHeaders: false,
-  message: { error: 'Too many requests from this IP, please try again after 15 minutes.' },
+  keyGenerator: (req) => {
+    const authHeader = req.headers?.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      try {
+        const decoded = jwt.decode(authHeader.slice(7));
+        if (decoded?.sub) {
+          return `user_${decoded.sub}`;
+        }
+      } catch (_) {}
+    }
+    return req.ip;
+  },
+  validate: { keyGeneratorIpFallback: false },
+  message: { error: 'Too many requests, please try again after 15 minutes.' },
 });
 app.use(globalLimiter);
 
@@ -198,12 +198,15 @@ app.use(
       if (!origin || isAllowedByConfig || isLocalhostDev) {
         callback(null, true);
       } else {
-        callback(new Error('Not allowed by CORS'));
+        const corsErr = new Error('Not allowed by CORS');
+        corsErr.status = 403;
+        callback(corsErr);
       }
     },
     credentials: true,
   })
 );
+app.use(cookieParser());
 app.use(express.json({ limit: '5mb' }));
 app.use(httpLoggerMiddleware);
 
@@ -285,8 +288,7 @@ app.use([
   '/api/reviews',
   '/api/partners',
   '/api/dashboard',
-  '/api/activities',
-  '/api/notifications'
+  '/api/activities'
 ], authRequired, requireActiveSubscription);
 
 // API routes
@@ -328,6 +330,18 @@ if (process.env.SENTRY_DSN_SERVER) {
 // Central error handler with structured trace logging
 app.use((err, req, res, next) => {
   const reqId = req.id || 'unknown';
+
+  if (err.message === 'Not allowed by CORS' || (err.status === 403 && String(err.message).includes('CORS'))) {
+    logger.warn('Blocked by CORS policy', {
+      reqId,
+      method: req.method,
+      url: req.originalUrl || req.url,
+      origin: req.headers.origin || null,
+      ip: req.ip || null
+    });
+    return res.status(403).json({ error: 'Not allowed by CORS', requestId: reqId });
+  }
+
   if (err instanceof multer.MulterError) {
     const msg = err.code === 'LIMIT_FILE_SIZE'
       ? `File too large (max ${config.maxUploadMb} MB)`
@@ -352,46 +366,19 @@ app.use((err, req, res, next) => {
   });
 });
 
-async function runPrivateFilesSegregation() {
-  try {
-    const rows = await many('SELECT stored_name FROM files WHERE is_private = true');
-    for (const r of rows) {
-      if (!r.stored_name) continue;
-      const oldPath = path.join(UPLOAD_DIR, r.stored_name);
-      const newPath = path.join(PRIVATE_UPLOAD_DIR, r.stored_name);
-      if (fs.existsSync(oldPath) && !fs.existsSync(newPath)) {
-        await fs.promises.rename(oldPath, newPath).catch(() => {});
-      }
-    }
-  } catch (_) {}
-}
-
 app.listen(config.port, async () => {
   console.log(`\n🏠 Real Estate CRM API running on http://localhost:${config.port}`);
   console.log(`   CORS origin: ${config.clientUrl}`);
   try {
-    // 849201948 is a fixed 64-bit advisory lock key for startup schema migrations
-    await withAdvisoryLock(849201948, async () => {
-      await runDataIntegrityMigration();
-      await runNotificationPreferencesMigration();
-      await runStorageMigration();
-      await runPrivateFilesSegregation();
-      await runAuthAndLifecycleMigration();
-      await runObservabilityAndActorsMigration();
-      await runClientEngagementMigration();
-      await migrateTenantBranding();
-      await runAccountTypesMigration();
-      await runI18nCurrencyMigration();
-      await runReviewsPartnersMigration();
-      await runFileVariantsMigration();
-      await runSubscriptionRemindersMigration();
-      await runAppointmentRemindersMigration();
-      await migrateTelebirrAndLifecycle();
-      await runPlanUpgradeRequestsMigration();
-      await runRefCodeMigration();
-      await runInvoicesSchemaMigration();
+    await verifyProductionCredentials();
+    verifyTelebirrProductionConfig();
+
+    if (process.env.RUN_MIGRATIONS_ON_BOOT !== 'false') {
+      await runAllMigrations();
       await exchangeRateService.getRates();
-    });
+    } else {
+      logger.info('[Startup] Skipping boot migrations (RUN_MIGRATIONS_ON_BOOT=false)');
+    }
 
     // Automated daily subscription lifecycle cron (runs at 02:00 AM off-peak)
     initSubscriptionLifecycleCron();
@@ -408,7 +395,11 @@ app.listen(config.port, async () => {
     // Automated daily renewal notifications with idempotency log (runs at 07:00 AM)
     initSubscriptionRenewalRemindersCron();
   } catch (err) {
-    console.error('Migration execution error on startup:', err);
+    logger.error('Startup initialization / migration error on startup:', { error: err.message, stack: err.stack });
+    if (process.env.NODE_ENV === 'production') {
+      logger.error('Fatal: Server stopping due to startup failure in production');
+      process.exit(1);
+    }
   }
 });
 

@@ -1,16 +1,19 @@
 import cron from 'node-cron';
-import { query, many, one } from '../db.js';
+import { query, many, one, withAdvisoryLock } from '../db.js';
 import { logger } from '../util/logger.js';
 import telebirrService from '../services/telebirrService.js';
+
+export const TELEBIRR_RECONCILIATION_LOCK_ID = 849201965;
 
 /**
  * Reconcile pending Telebirr transactions and recover past_due subscriptions
  */
 export async function runTelebirrReconciliation() {
-  logger.info('[Telebirr Reconciliation] 🔄 Running automated payment status reconciliation...');
+  return await withAdvisoryLock(TELEBIRR_RECONCILIATION_LOCK_ID, async () => {
+    logger.info('[Telebirr Reconciliation] 🔄 Running automated payment status reconciliation...');
 
-  try {
-    // 1. Find all transactions that have been pending for more than 5 minutes
+    try {
+      // 1. Find all transactions that have been pending for more than 5 minutes
     const pendingTransactions = await many(`
       SELECT pt.*, ts.status as sub_status
       FROM payment_transactions pt
@@ -57,6 +60,8 @@ export async function runTelebirrReconciliation() {
             await telebirrService.processPaymentSuccess({
               telebirrOrderId: tx.telebirr_order_id,
               tradeNo: orderResult.tradeNo || orderResult.data?.tradeNo || null,
+              totalAmount: orderResult.totalAmount || orderResult.data?.totalAmount || tx.amount,
+              appId: orderResult.appId || orderResult.data?.appId || null,
               rawData: orderResult
             });
             recovered++;
@@ -79,6 +84,7 @@ export async function runTelebirrReconciliation() {
     logger.error('[Telebirr Reconciliation] Fatal error during reconciliation run:', { error: err.message });
     throw err;
   }
+  });
 }
 
 /**

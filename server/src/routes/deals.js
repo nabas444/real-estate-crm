@@ -1,8 +1,9 @@
 import { Router } from 'express';
 import { one, many, query, withTransaction } from '../db.js';
-import { authRequired, requirePermission } from '../middleware/auth.js';
+import { authRequired, requirePermission, hasPermission } from '../middleware/auth.js';
 import { asyncHandler, logActivity, buildUpdate } from '../util/helpers.js';
 import { validateTenantForeignKeys } from '../util/tenantGuard.js';
+import { isPrivilegedRole, assertCanReassignAgent } from '../util/roleGuard.js';
 
 const router = Router();
 router.use(authRequired);
@@ -32,11 +33,18 @@ router.get(
       vals.push(req.query.tenant_id);
       conds.push(`d.tenant_id = $${vals.length}`);
     }
+    if (!isPrivilegedRole(req.user) && !hasPermission(req.user, 'deals:view_all') && req.user.role === 'agent') {
+      vals.push(req.user.id);
+      conds.push(`d.agent_id = $${vals.length}`);
+    }
     if (stage) {
       vals.push(stage);
       conds.push(`d.stage = $${vals.length}`);
     }
-    if (agent_id) {
+    if (!isPrivilegedRole(req.user) && !hasPermission(req.user, 'deals:view_all') && req.user.role === 'agent') {
+      vals.push(req.user.id);
+      conds.push(`d.agent_id = $${vals.length}`);
+    } else if (agent_id) {
       vals.push(agent_id);
       conds.push(`d.agent_id = $${vals.length}`);
     }
@@ -75,6 +83,10 @@ router.get(
       vals.push(req.query.tenant_id);
       conds.push(`d.tenant_id = $${vals.length}`);
     }
+    if (!isPrivilegedRole(req.user) && !hasPermission(req.user, 'deals:view_all') && req.user.role === 'agent') {
+      vals.push(req.user.id);
+      conds.push(`d.agent_id = $${vals.length}`);
+    }
     const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
     const allDeals = await many(`${DEAL_SELECT} ${where} ORDER BY d.created_at DESC`, vals);
 
@@ -106,6 +118,11 @@ router.get(
     }
     const deal = await one(`${DEAL_SELECT} WHERE ${conds.join(' AND ')}`, vals);
     if (!deal) return res.status(404).json({ error: 'Deal not found' });
+    if (!isPrivilegedRole(req.user) && !hasPermission(req.user, 'deals:view_all') && req.user.role === 'agent') {
+      if (deal.agent_id && Number(deal.agent_id) !== Number(req.user.id)) {
+        return res.status(404).json({ error: 'Deal not found' });
+      }
+    }
     deal.documents = await many(`SELECT * FROM files WHERE entity_type='deal' AND entity_id=$1 AND (tenant_id = $2 OR tenant_id IS NULL) ORDER BY created_at DESC`, [req.params.id, deal.tenant_id]);
     deal.payments = await many('SELECT * FROM payments WHERE deal_id = $1 ORDER BY created_at DESC', [req.params.id]);
     res.json(deal);
@@ -122,10 +139,21 @@ router.post(
     const tenantId = req.tenantId || b.tenant_id;
     const stage = b.stage || 'new';
 
+    // Operational roles (e.g. agents) cannot assign deals to other agents
+    let agentId = b.agent_id;
+    if (!isPrivilegedRole(req.user)) {
+      if (b.agent_id && Number(b.agent_id) !== Number(req.user.id)) {
+        return res.status(403).json({ error: 'Agents cannot create deals assigned to another agent' });
+      }
+      agentId = req.user.role === 'agent' ? req.user.id : (b.agent_id || null);
+    } else {
+      agentId = b.agent_id || null;
+    }
+
     await validateTenantForeignKeys({
       client_id: ['client', b.client_id],
       property_id: ['property', b.property_id],
-      agent_id: ['agent', b.agent_id]
+      agent_id: ['agent', agentId]
     }, tenantId);
 
     const deal = await withTransaction(async (client) => {
@@ -133,7 +161,7 @@ router.post(
         `INSERT INTO deals (title,client_id,property_id,agent_id,stage,value,commission,expected_close,payment_status,notes,tenant_id)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
         [
-          b.title, b.client_id || null, b.property_id || null, b.agent_id || (req.user.role === 'agent' ? req.user.id : null),
+          b.title, b.client_id || null, b.property_id || null, agentId,
           stage, b.value || 0, b.commission || 0, b.expected_close || null, b.payment_status || 'pending', b.notes,
           tenantId
         ]
@@ -185,7 +213,30 @@ router.put(
         tenantScope = 'AND tenant_id = $2';
       }
       const existingRes = await client.query(`SELECT * FROM deals WHERE id = $1 ${tenantScope} FOR UPDATE`, lockVals);
-      if (!existingRes.rows[0]) return null;
+      const existing = existingRes.rows[0];
+      if (!existing) return null;
+
+      // Role hierarchy: agents cannot reassign deals to other agents
+      assertCanReassignAgent({
+        caller: req.user,
+        currentAgentId: existing.agent_id,
+        newAgentId: req.body.agent_id,
+        entityName: 'deal'
+      });
+
+      // Role hierarchy: commission and payment_status cannot be overridden by unauthorized roles
+      if (!isPrivilegedRole(req.user) && req.user.role !== 'accountant') {
+        if (req.body.commission !== undefined && Number(req.body.commission) !== Number(existing.commission)) {
+          const err = new Error('Only administrators, managers, or accountants can modify deal commission');
+          err.status = 403;
+          throw err;
+        }
+        if (req.body.payment_status !== undefined && req.body.payment_status !== existing.payment_status) {
+          const err = new Error('Only administrators or accountants can update deal payment status');
+          err.status = 403;
+          throw err;
+        }
+      }
 
       const updateVals = [...values, req.params.id];
       let updateScope = '';
@@ -211,6 +262,11 @@ router.put(
     });
 
     if (!deal) return res.status(404).json({ error: 'Deal not found' });
+    if (!isPrivilegedRole(req.user) && !hasPermission(req.user, 'deals:view_all') && req.user.role === 'agent') {
+      if (deal.agent_id && Number(deal.agent_id) !== Number(req.user.id)) {
+        return res.status(404).json({ error: 'Deal not found' });
+      }
+    }
     await logActivity({
       userId: req.user.id,
       action: 'update',
@@ -267,6 +323,11 @@ router.patch(
     });
 
     if (!deal) return res.status(404).json({ error: 'Deal not found' });
+    if (!isPrivilegedRole(req.user) && !hasPermission(req.user, 'deals:view_all') && req.user.role === 'agent') {
+      if (deal.agent_id && Number(deal.agent_id) !== Number(req.user.id)) {
+        return res.status(404).json({ error: 'Deal not found' });
+      }
+    }
     await logActivity({
       userId: req.user.id,
       action: 'update',

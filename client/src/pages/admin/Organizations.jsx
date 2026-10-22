@@ -327,10 +327,11 @@ export default function Organizations() {
             alignItems: 'center',
             justifyContent: 'space-between',
             gap: 12,
+            flexWrap: 'wrap',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <Icon name="checkCircle" size={20} style={{ color: '#059669' }} />
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 200, flex: 1 }}>
+            <Icon name="checkCircle" size={20} style={{ color: '#059669', flexShrink: 0 }} />
             <div>
               <strong style={{ color: '#065f46', fontSize: 14 }}>
                 {prospectCount} Agency Application{prospectCount > 1 ? 's' : ''} Pending Review
@@ -342,7 +343,7 @@ export default function Organizations() {
           </div>
           <button
             className="btn btn-sm"
-            style={{ background: '#059669', color: '#fff', border: 'none', fontWeight: 700 }}
+            style={{ background: '#059669', color: '#fff', border: 'none', fontWeight: 700, whiteSpace: 'nowrap' }}
             onClick={() => setFilterStatus('prospect')}
           >
             Review Applications
@@ -352,7 +353,7 @@ export default function Organizations() {
 
       {/* ── Search & Filter Controls ── */}
       <div className="filters" style={{ flexWrap: 'wrap', gap: 12 }}>
-        <div className="search" style={{ minWidth: 280, flex: 1 }}>
+        <div className="search" style={{ minWidth: 200, flex: 1 }}>
           <Icon name="search" />
           <input
             placeholder="Search agencies by name, slug, city, or email…"
@@ -690,7 +691,7 @@ export default function Organizations() {
                   onChange={(e) => setNewOrgForm({ ...newOrgForm, city: e.target.value })}
                 />
               </div>
-              <div className="field">
+              <div className="field full">
                 <label>Office Address</label>
                 <input
                   placeholder="100 Ocean Blvd, Suite 400"
@@ -986,7 +987,7 @@ export default function Organizations() {
           </div>
 
           {/* Quick Metrics */}
-          <div className="stat-grid mb-16" style={{ gridTemplateColumns: 'repeat(4, 1fr)' }}>
+          <div className="admin-modal-stats-grid">
             <div className="stat" style={{ padding: '12px 14px' }}>
               <div className="label">Listings</div>
               <div className="value" style={{ fontSize: 22, marginTop: 4 }}>

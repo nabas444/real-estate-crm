@@ -69,6 +69,8 @@ export default function PropertyForm() {
     setFeatureInput('');
   };
 
+  const isPrivileged = can(user, 'admin', 'manager');
+
   const payload = () => ({
     ...form,
     price: form.price === '' ? 0 : Number(form.price),
@@ -81,7 +83,10 @@ export default function PropertyForm() {
     year_built: form.year_built === '' ? null : Number(form.year_built),
     latitude: form.latitude === '' ? null : Number(form.latitude),
     longitude: form.longitude === '' ? null : Number(form.longitude),
-    agent_id: form.agent_id === '' ? null : Number(form.agent_id),
+    agent_id: isPrivileged
+      ? (form.agent_id === '' ? null : Number(form.agent_id))
+      : (editing ? (form.agent_id ? Number(form.agent_id) : null) : (user?.id ? Number(user.id) : null)),
+    featured: isPrivileged ? Boolean(form.featured) : (editing ? Boolean(form.featured) : false),
     listing_expiry: form.listing_expiry || null,
   });
 
@@ -208,15 +213,20 @@ export default function PropertyForm() {
               <div className="field"><label>Year built</label><input type="number" value={form.year_built} onChange={(e) => set('year_built', e.target.value)} /></div>
               <div className="field"><label>Lead source</label><input value={form.lead_source || ''} onChange={(e) => set('lead_source', e.target.value)} placeholder="Website, Referral…" /></div>
               <div className="field"><label>Listing expiry</label><input type="date" value={form.listing_expiry || ''} onChange={(e) => set('listing_expiry', e.target.value)} /></div>
-              {can(user, 'admin', 'manager') && (
-                <div className="field">
-                  <label>Assigned agent</label>
-                  <select value={form.agent_id} onChange={(e) => set('agent_id', e.target.value)}>
-                    <option value="">Unassigned</option>
-                    {agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-                  </select>
-                </div>
-              )}
+              <div className="field">
+                <label>
+                  Assigned agent {!isPrivileged && <span style={{ fontSize: 11, color: 'var(--text-sub)' }}>({editing ? 'Admin managed' : 'Auto-assigned to you'})</span>}
+                </label>
+                <select
+                  value={isPrivileged ? form.agent_id : (editing ? (form.agent_id || '') : (user?.id || ''))}
+                  onChange={(e) => set('agent_id', e.target.value)}
+                  disabled={!isPrivileged}
+                  title={!isPrivileged ? "Only admins and managers can reassign property agents" : undefined}
+                >
+                  <option value="">Unassigned</option>
+                  {agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                </select>
+              </div>
               <div className="field full">
                 <label>Features &amp; amenities</label>
                 <div style={{ display: 'flex', gap: 8 }}>
@@ -237,7 +247,15 @@ export default function PropertyForm() {
                 </div>
               </div>
               <label className="checkbox"><input type="checkbox" checked={!!form.furnished} onChange={(e) => set('furnished', e.target.checked)} /> Furnished</label>
-              <label className="checkbox"><input type="checkbox" checked={!!form.featured} onChange={(e) => set('featured', e.target.checked)} /> Featured listing</label>
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  checked={!!form.featured}
+                  onChange={(e) => set('featured', e.target.checked)}
+                  disabled={!isPrivileged}
+                />
+                Featured listing {!isPrivileged && <span style={{ fontSize: 11, color: 'var(--text-sub)' }}>(Admin only)</span>}
+              </label>
               <label className="checkbox"><input type="checkbox" checked={!!form.published} onChange={(e) => set('published', e.target.checked)} /> Published</label>
             </div>
           </Card>

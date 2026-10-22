@@ -1,8 +1,10 @@
 import { Router } from 'express';
 import { one, many, query } from '../db.js';
-import { authRequired, requirePermission } from '../middleware/auth.js';
+import { authRequired, requirePermission, hasPermission } from '../middleware/auth.js';
 import { asyncHandler, logActivity, buildUpdate } from '../util/helpers.js';
 import { validateTenantForeignKeys, verifyTenantOwnership } from '../util/tenantGuard.js';
+import { isPrivilegedRole, assertCanReassignAgent } from '../util/roleGuard.js';
+import { parsePagination } from '../util/pagination.js';
 
 const router = Router();
 router.use(authRequired);
@@ -14,7 +16,8 @@ router.get(
   '/',
   requirePermission('clients:read'),
   asyncHandler(async (req, res) => {
-    const { q, type, agent_id, limit = 100, offset = 0 } = req.query;
+    const { q, type, agent_id } = req.query;
+    const { limit, offset } = parsePagination(req.query, { defaultLimit: 50, maxLimit: 200 });
     const conds = [];
     const vals = [];
     if (req.tenantId) {
@@ -26,18 +29,31 @@ router.get(
     }
     if (q) { vals.push(`%${q}%`); conds.push(`(c.name ILIKE $${vals.length} OR c.phone ILIKE $${vals.length} OR c.email ILIKE $${vals.length})`); }
     if (type) { vals.push(type); conds.push(`c.type = $${vals.length}`); }
-    if (agent_id) { vals.push(agent_id); conds.push(`c.assigned_agent_id = $${vals.length}`); }
+    if (!isPrivilegedRole(req.user) && !hasPermission(req.user, 'clients:view_all') && req.user.role === 'agent') {
+      vals.push(req.user.id);
+      conds.push(`c.assigned_agent_id = $${vals.length}`);
+    } else if (agent_id) {
+      vals.push(agent_id);
+      conds.push(`c.assigned_agent_id = $${vals.length}`);
+    }
     const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
-    vals.push(limit, offset);
+
+    const countRow = await one(
+      `SELECT COUNT(*)::int AS count FROM clients c ${where}`,
+      vals
+    );
+    const total = countRow ? countRow.count : 0;
+
+    const pageVals = [...vals, limit, offset];
     const items = await many(
       `SELECT c.*, u.name AS agent_name,
               (SELECT COUNT(*) FROM deals d WHERE d.client_id = c.id)::int AS deal_count
        FROM clients c LEFT JOIN users u ON u.id = c.assigned_agent_id
        ${where} ORDER BY c.created_at DESC
-       LIMIT $${vals.length - 1} OFFSET $${vals.length}`,
-      vals
+       LIMIT $${pageVals.length - 1} OFFSET $${pageVals.length}`,
+      pageVals
     );
-    res.json({ items });
+    res.json({ items, total, limit, offset });
   })
 );
 
@@ -59,6 +75,11 @@ router.get(
       vals
     );
     if (!client) return res.status(404).json({ error: 'Client not found' });
+    if (!isPrivilegedRole(req.user) && !hasPermission(req.user, 'clients:view_all') && req.user.role === 'agent') {
+      if (client.assigned_agent_id && Number(client.assigned_agent_id) !== Number(req.user.id)) {
+        return res.status(404).json({ error: 'Client not found' });
+      }
+    }
 
     client.deals = await many(
       `SELECT d.*, p.title AS property_title FROM deals d
@@ -97,14 +118,26 @@ router.post(
     const b = req.body;
     if (!b.name) return res.status(400).json({ error: 'Name is required' });
     const tenantId = req.tenantId || b.tenant_id;
+
+    // Operational roles (e.g. agents) cannot assign clients to other agents
+    let assignedAgentId = b.assigned_agent_id || null;
+    if (!isPrivilegedRole(req.user)) {
+      if (b.assigned_agent_id && Number(b.assigned_agent_id) !== Number(req.user.id)) {
+        return res.status(403).json({ error: 'Agents cannot assign clients to other agents' });
+      }
+      if (!assignedAgentId && req.user.role === 'agent') {
+        assignedAgentId = req.user.id;
+      }
+    }
+
     await validateTenantForeignKeys({
-      assigned_agent_id: ['agent', b.assigned_agent_id]
+      assigned_agent_id: ['agent', assignedAgentId]
     }, tenantId);
 
     const client = await one(
       `INSERT INTO clients (name,type,phone,email,address,company,notes,assigned_agent_id,tenant_id)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
-      [b.name, b.type || 'buyer', b.phone, b.email, b.address, b.company, b.notes, b.assigned_agent_id || null, tenantId]
+      [b.name, b.type || 'buyer', b.phone, b.email, b.address, b.company, b.notes, assignedAgentId, tenantId]
     );
     await logActivity(req.user.id, 'create', 'client', client.id, `${req.user.name} added client ${client.name}`, null, tenantId);
     res.status(201).json(client);
@@ -116,7 +149,21 @@ router.put(
   '/:id',
   requirePermission('clients:write'),
   asyncHandler(async (req, res) => {
-    if (req.body.assigned_agent_id !== undefined) {
+    const existing = await one('SELECT id, assigned_agent_id, tenant_id FROM clients WHERE id = $1', [req.params.id]);
+    if (!existing) return res.status(404).json({ error: 'Client not found' });
+    if (req.tenantId && existing.tenant_id !== req.tenantId) {
+      return res.status(404).json({ error: 'Client not found' });
+    }
+
+    // Role hierarchy: agents and subordinate roles cannot override admin-assigned agent
+    assertCanReassignAgent({
+      caller: req.user,
+      currentAgentId: existing.assigned_agent_id,
+      newAgentId: req.body.assigned_agent_id,
+      entityName: 'client'
+    });
+
+    if (req.body.assigned_agent_id !== undefined && req.body.assigned_agent_id !== null) {
       await validateTenantForeignKeys({
         assigned_agent_id: ['agent', req.body.assigned_agent_id]
       }, req.tenantId);
@@ -132,6 +179,11 @@ router.put(
     }
     const client = await one(`UPDATE clients SET ${clause} WHERE id = $${nextIndex} ${tenantScope} RETURNING *`, values);
     if (!client) return res.status(404).json({ error: 'Client not found' });
+    if (!isPrivilegedRole(req.user) && !hasPermission(req.user, 'clients:view_all') && req.user.role === 'agent') {
+      if (client.assigned_agent_id && Number(client.assigned_agent_id) !== Number(req.user.id)) {
+        return res.status(404).json({ error: 'Client not found' });
+      }
+    }
     await logActivity(req.user.id, 'update', 'client', client.id, `${req.user.name} updated client ${client.name}`, null, client.tenant_id);
     res.json(client);
   })
@@ -240,6 +292,11 @@ router.post(
 
     const client = await one('SELECT id, name, email, tenant_id FROM clients WHERE id = $1', [clientId]);
     if (!client) return res.status(404).json({ error: 'Client not found' });
+    if (!isPrivilegedRole(req.user) && !hasPermission(req.user, 'clients:view_all') && req.user.role === 'agent') {
+      if (client.assigned_agent_id && Number(client.assigned_agent_id) !== Number(req.user.id)) {
+        return res.status(404).json({ error: 'Client not found' });
+      }
+    }
     if (req.tenantId && !req.isSuperAdmin && client.tenant_id !== req.tenantId) {
       return res.status(404).json({ error: 'Client not found' });
     }

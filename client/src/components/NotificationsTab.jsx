@@ -77,14 +77,14 @@ export default function NotificationsTab() {
   if (loading) return <PageLoading />;
 
   return (
-    <Card style={{ maxWidth: 840 }}>
+    <Card style={{ maxWidth: 840, width: '100%' }}>
       <CardHead
         title="Notification & Channel Preferences"
         sub="Choose how and where you receive alerts for real estate activities and client interactions."
       />
 
-      <div style={{ overflowX: 'auto', marginTop: 12 }}>
-        <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
+      <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch', marginTop: 12, maxWidth: '100%' }}>
+        <table style={{ width: '100%', minWidth: 460, borderCollapse: 'collapse', textAlign: 'left' }}>
           <thead>
             <tr style={{ borderBottom: '1px solid var(--border)', color: 'var(--muted)', fontSize: 13, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
               <th style={{ padding: '12px 16px', fontWeight: 600 }}>Activity / Event</th>
@@ -155,9 +155,9 @@ export default function NotificationsTab() {
         </table>
       </div>
 
-      <div style={{ marginTop: 24, padding: '14px 18px', background: 'var(--surface-subtle, #f8fafc)', borderRadius: 8, border: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 12 }}>
-        <Icon name="mail" size={20} style={{ color: 'var(--primary)' }} />
-        <div style={{ fontSize: 13, color: 'var(--muted)' }}>
+      <div style={{ marginTop: 24, padding: '14px 18px', background: 'var(--surface-subtle, #f8fafc)', borderRadius: 8, border: '1px solid var(--border)', display: 'flex', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
+        <Icon name="mail" size={20} style={{ color: 'var(--primary)', flexShrink: 0, marginTop: 2 }} />
+        <div style={{ fontSize: 13, color: 'var(--muted)', flex: 1, minWidth: 200 }}>
           Outbound transactional emails are delivered via <strong>Resend</strong>. Urgent appointment and lead assignment SMS alerts are dispatched to verified mobile numbers.
         </div>
       </div>

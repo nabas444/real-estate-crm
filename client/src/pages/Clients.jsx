@@ -4,6 +4,7 @@ import Layout from '../components/Layout.jsx';
 import { Card, Button, Badge, Avatar, Modal, PageLoading, EmptyState } from '../components/ui.jsx';
 import Icon from '../components/Icon.jsx';
 import { api } from '../api.js';
+import { useAuth } from '../auth.jsx';
 import { useToast } from '../components/Toast.jsx';
 import { num, dateShort, label as fmtLabel } from '../format.js';
 
@@ -91,23 +92,41 @@ export default function Clients() {
 
 function ClientModal({ data, agents, onClose, onSaved }) {
   const toast = useToast();
-  const [form, setForm] = useState({ ...data, assigned_agent_id: data.assigned_agent_id ?? '' });
+  const { user } = useAuth();
+  const isPrivileged = user?.role === 'admin' || user?.role === 'manager' || user?.role === 'super_admin';
+  const editing = Boolean(data.id);
+  const defaultAgentId = editing
+    ? (data.assigned_agent_id ?? '')
+    : (isPrivileged ? (data.assigned_agent_id ?? '') : (user?.id || ''));
+
+  const [form, setForm] = useState({ ...data, assigned_agent_id: defaultAgentId });
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
 
   const save = async () => {
     if (!form.name.trim()) return toast.error('Name is required');
     try {
-      await api.post('/clients', { ...form, assigned_agent_id: form.assigned_agent_id === '' ? null : Number(form.assigned_agent_id) });
-      toast.success('Client added');
+      const payload = {
+        ...form,
+        assigned_agent_id: isPrivileged
+          ? (form.assigned_agent_id === '' ? null : Number(form.assigned_agent_id))
+          : (editing ? (data.assigned_agent_id ?? null) : (user?.id || null))
+      };
+      if (editing) {
+        await api.put(`/clients/${data.id}`, payload);
+        toast.success('Client updated');
+      } else {
+        await api.post('/clients', payload);
+        toast.success('Client added');
+      }
       onSaved();
     } catch (e) { toast.error(e.message); }
   };
 
   return (
     <Modal
-      title="New Client"
+      title={editing ? 'Edit Client' : 'New Client'}
       onClose={onClose}
-      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button variant="primary" icon="check" onClick={save}>Create</Button></>}
+      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button variant="primary" icon="check" onClick={save}>{editing ? 'Save' : 'Create'}</Button></>}
     >
       <div className="form-grid">
         <div className="field"><label>Name *</label><input value={form.name} onChange={(e) => set('name', e.target.value)} /></div>
@@ -115,7 +134,20 @@ function ClientModal({ data, agents, onClose, onSaved }) {
         <div className="field"><label>Phone</label><input value={form.phone || ''} onChange={(e) => set('phone', e.target.value)} /></div>
         <div className="field"><label>Email</label><input value={form.email || ''} onChange={(e) => set('email', e.target.value)} /></div>
         <div className="field"><label>Company</label><input value={form.company || ''} onChange={(e) => set('company', e.target.value)} /></div>
-        <div className="field"><label>Assigned agent</label><select value={form.assigned_agent_id} onChange={(e) => set('assigned_agent_id', e.target.value)}><option value="">Unassigned</option>{agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></div>
+        <div className="field">
+          <label>
+            Assigned agent {!isPrivileged && <span style={{ fontSize: 11, color: 'var(--text-sub)' }}>({editing ? 'Admin managed' : 'Auto-assigned to you'})</span>}
+          </label>
+          <select
+            value={form.assigned_agent_id}
+            onChange={(e) => set('assigned_agent_id', e.target.value)}
+            disabled={!isPrivileged}
+            title={!isPrivileged ? "Only admins and managers can reassign clients" : undefined}
+          >
+            <option value="">Unassigned</option>
+            {agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+          </select>
+        </div>
         <div className="field full"><label>Address</label><input value={form.address || ''} onChange={(e) => set('address', e.target.value)} /></div>
         <div className="field full"><label>Notes</label><textarea value={form.notes || ''} onChange={(e) => set('notes', e.target.value)} /></div>
       </div>

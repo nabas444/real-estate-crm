@@ -82,37 +82,37 @@ export default function ReviewModerationTab() {
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 24, maxWidth: 960 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 24, maxWidth: 960, width: '100%' }}>
       {/* Moderation Metrics Bar */}
       {stats && (
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
-            gap: 16,
+            gridTemplateColumns: 'repeat(auto-fit, minmax(135px, 1fr))',
+            gap: 14,
           }}
         >
-          <div style={{ background: '#ffffff', padding: 20, borderRadius: 16, border: '1px solid #e2e8f0' }}>
-            <div style={{ fontSize: 12, color: '#64748b', fontWeight: 700 }}>PENDING REVIEWS</div>
-            <div style={{ fontSize: 26, fontWeight: 800, color: '#d97706', marginTop: 4 }}>
+          <div style={{ background: '#ffffff', padding: '16px 18px', borderRadius: 16, border: '1px solid #e2e8f0' }}>
+            <div style={{ fontSize: 11.5, color: '#64748b', fontWeight: 700 }}>PENDING REVIEWS</div>
+            <div style={{ fontSize: 24, fontWeight: 800, color: '#d97706', marginTop: 4 }}>
               {stats.pending}
             </div>
           </div>
-          <div style={{ background: '#ffffff', padding: 20, borderRadius: 16, border: '1px solid #e2e8f0' }}>
-            <div style={{ fontSize: 12, color: '#64748b', fontWeight: 700 }}>APPROVED PUBLIC</div>
-            <div style={{ fontSize: 26, fontWeight: 800, color: '#059669', marginTop: 4 }}>
+          <div style={{ background: '#ffffff', padding: '16px 18px', borderRadius: 16, border: '1px solid #e2e8f0' }}>
+            <div style={{ fontSize: 11.5, color: '#64748b', fontWeight: 700 }}>APPROVED PUBLIC</div>
+            <div style={{ fontSize: 24, fontWeight: 800, color: '#059669', marginTop: 4 }}>
               {stats.approved}
             </div>
           </div>
-          <div style={{ background: '#ffffff', padding: 20, borderRadius: 16, border: '1px solid #e2e8f0' }}>
-            <div style={{ fontSize: 12, color: '#64748b', fontWeight: 700 }}>AVERAGE RATING</div>
-            <div style={{ fontSize: 26, fontWeight: 800, color: '#1e3a8a', marginTop: 4 }}>
+          <div style={{ background: '#ffffff', padding: '16px 18px', borderRadius: 16, border: '1px solid #e2e8f0' }}>
+            <div style={{ fontSize: 11.5, color: '#64748b', fontWeight: 700 }}>AVERAGE RATING</div>
+            <div style={{ fontSize: 24, fontWeight: 800, color: '#1e3a8a', marginTop: 4 }}>
               {stats.average_rating} ★
             </div>
           </div>
-          <div style={{ background: '#ffffff', padding: 20, borderRadius: 16, border: '1px solid #e2e8f0' }}>
-            <div style={{ fontSize: 12, color: '#64748b', fontWeight: 700 }}>TOTAL SUBMITTED</div>
-            <div style={{ fontSize: 26, fontWeight: 800, color: '#334155', marginTop: 4 }}>
+          <div style={{ background: '#ffffff', padding: '16px 18px', borderRadius: 16, border: '1px solid #e2e8f0' }}>
+            <div style={{ fontSize: 11.5, color: '#64748b', fontWeight: 700 }}>TOTAL SUBMITTED</div>
+            <div style={{ fontSize: 24, fontWeight: 800, color: '#334155', marginTop: 4 }}>
               {stats.total}
             </div>
           </div>
@@ -127,16 +127,7 @@ export default function ReviewModerationTab() {
         />
 
         {/* Filter controls */}
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            marginBottom: 20,
-            gap: 16,
-            flexWrap: 'wrap',
-          }}
-        >
+        <div className="review-filter-bar">
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             {['all', 'pending', 'approved', 'rejected', 'hidden'].map((st) => (
               <button
@@ -161,7 +152,7 @@ export default function ReviewModerationTab() {
             ))}
           </div>
 
-          <form onSubmit={handleSearchSubmit} style={{ display: 'flex', gap: 8 }}>
+          <form onSubmit={handleSearchSubmit} className="review-search-form">
             <input
               placeholder="Search reviewer or comment…"
               value={search}
@@ -197,11 +188,13 @@ export default function ReviewModerationTab() {
                 <div
                   key={rev.id}
                   style={{
-                    padding: '20px 24px',
+                    padding: '16px 18px',
                     borderRadius: 14,
                     background: rev.status === 'pending' ? '#fffdfa' : '#ffffff',
                     border: rev.status === 'pending' ? '1.5px solid #fde68a' : '1px solid #e2e8f0',
                     boxShadow: '0 2px 6px rgba(15, 23, 42, 0.03)',
+                    boxSizing: 'border-box',
+                    maxWidth: '100%',
                   }}
                 >
                   <div
@@ -215,7 +208,7 @@ export default function ReviewModerationTab() {
                     }}
                   >
                     <div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                         <span style={{ fontWeight: 800, fontSize: 15, color: '#0f172a' }}>
                           {rev.reviewer_name}
                         </span>
@@ -293,7 +286,7 @@ export default function ReviewModerationTab() {
                   </div>
 
                   {/* Moderation actions */}
-                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <div className="review-actions-wrap">
                     {rev.status !== 'approved' && (
                       <Button
                         variant="primary"

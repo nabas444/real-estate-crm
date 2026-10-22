@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { exchangeRateService, SUPPORTED_CURRENCIES } from '../services/exchangeRateService.js';
 import { query } from '../db.js';
+import { authRequired, requireSuperAdmin } from '../middleware/auth.js';
 
 const router = Router();
 
@@ -8,6 +9,7 @@ const router = Router();
 router.get('/rates', async (req, res) => {
   try {
     const data = await exchangeRateService.getRates();
+    res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
     res.json({
       success: true,
       base: data.base,
@@ -25,6 +27,7 @@ router.get('/rates', async (req, res) => {
 router.get('/convert', (req, res) => {
   const { amount = 0, from = 'ETB', to = 'USD' } = req.query;
   const result = exchangeRateService.convert(amount, from, to);
+  res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
   res.json({
     success: true,
     input: { amount: parseFloat(amount), from, to },
@@ -32,8 +35,8 @@ router.get('/convert', (req, res) => {
   });
 });
 
-// POST /api/currency/refresh — trigger fresh rates sync
-router.post('/refresh', async (req, res) => {
+// POST /api/currency/refresh — trigger fresh rates sync (Super Admin only)
+router.post('/refresh', authRequired, requireSuperAdmin, async (req, res) => {
   try {
     await exchangeRateService.refreshFromApi();
     const data = await exchangeRateService.getRates();
@@ -51,14 +54,15 @@ router.get('/settings', async (req, res) => {
       FROM currency_settings
       ORDER BY is_base DESC, code ASC
     `);
+    res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
     res.json(rows);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-// PUT /api/currency/settings/:code — update currency configuration
-router.put('/settings/:code', async (req, res) => {
+// PUT /api/currency/settings/:code — update currency configuration (Super Admin only)
+router.put('/settings/:code', authRequired, requireSuperAdmin, async (req, res) => {
   const { code } = req.params;
   const { is_enabled, format_template, decimal_digits } = req.body;
 

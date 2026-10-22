@@ -6,6 +6,7 @@ import Icon from '../components/Icon.jsx';
 import Kanban from '../components/Kanban.jsx';
 import SmartMatchModal from '../components/SmartMatchModal.jsx';
 import { api } from '../api.js';
+import { useAuth, can } from '../auth.jsx';
 import { useToast } from '../components/Toast.jsx';
 import { money, num, dateShort, fromNow, label as fmtLabel, toInputDate } from '../format.js';
 
@@ -322,8 +323,21 @@ export default function Leads() {
 
 function LeadModal({ data, agents, onClose, onMatch, onSaved }) {
   const toast = useToast();
+  const { user } = useAuth();
+  const isPrivileged = user?.role === 'admin' || user?.role === 'manager' || user?.role === 'super_admin';
   const editing = data.mode === 'edit';
-  const [form, setForm] = useState({ ...EMPTY, ...data.lead, next_followup: toInputDate(data.lead.next_followup), budget_min: data.lead.budget_min ?? '', budget_max: data.lead.budget_max ?? '', assigned_agent_id: data.lead.assigned_agent_id ?? '' });
+  const defaultAgentId = editing
+    ? (data.lead.assigned_agent_id ?? '')
+    : (isPrivileged ? (data.lead.assigned_agent_id ?? '') : (user?.id || ''));
+
+  const [form, setForm] = useState({
+    ...EMPTY,
+    ...data.lead,
+    next_followup: toInputDate(data.lead.next_followup),
+    budget_min: data.lead.budget_min ?? '',
+    budget_max: data.lead.budget_max ?? '',
+    assigned_agent_id: defaultAgentId
+  });
   const [comm, setComm] = useState({ type: 'call', subject: '', body: '' });
   const [tab, setTab] = useState('details');
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
@@ -333,7 +347,9 @@ function LeadModal({ data, agents, onClose, onMatch, onSaved }) {
     budget_min: form.budget_min === '' ? null : Number(form.budget_min),
     budget_max: form.budget_max === '' ? null : Number(form.budget_max),
     score: form.score === '' ? 0 : Number(form.score),
-    assigned_agent_id: form.assigned_agent_id === '' ? null : Number(form.assigned_agent_id),
+    assigned_agent_id: isPrivileged
+      ? (form.assigned_agent_id === '' ? null : Number(form.assigned_agent_id))
+      : (editing ? (data.lead.assigned_agent_id ?? null) : (user?.id || null)),
     next_followup: form.next_followup || null,
   });
 
@@ -374,7 +390,7 @@ function LeadModal({ data, agents, onClose, onMatch, onSaved }) {
       onClose={onClose}
       size="lg"
       footer={<>
-        {editing && <Button variant="danger" icon="trash" onClick={del}>Delete</Button>}
+        {editing && can(user, 'admin', 'manager', 'leads:delete') && <Button variant="danger" icon="trash" onClick={del}>Delete</Button>}
         {editing && (
           <Button
             variant="ghost"
@@ -435,8 +451,20 @@ function LeadModal({ data, agents, onClose, onMatch, onSaved }) {
           <div className="field"><label>Budget max</label><input type="number" value={form.budget_max} onChange={(e) => set('budget_max', e.target.value)} /></div>
           <div className="field"><label>Preferred location</label><input value={form.preferred_location || ''} onChange={(e) => set('preferred_location', e.target.value)} /></div>
           <div className="field"><label>Status</label><select value={form.status} onChange={(e) => set('status', e.target.value)}>{STAGES.map((s) => <option key={s.key} value={s.key}>{s.title}</option>)}</select></div>
-          <div className="field"><label>Score (0–100)</label><input type="number" min="0" max="100" value={form.score} onChange={(e) => set('score', e.target.value)} /></div>
-          <div className="field"><label>Assigned agent</label><select value={form.assigned_agent_id} onChange={(e) => set('assigned_agent_id', e.target.value)}><option value="">Unassigned</option>{agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></div>
+          <div className="field">
+            <label>
+              Assigned agent {!isPrivileged && <span style={{ fontSize: 11, color: 'var(--text-sub)' }}>({editing ? 'Admin managed' : 'Auto-assigned to you'})</span>}
+            </label>
+            <select
+              value={form.assigned_agent_id}
+              onChange={(e) => set('assigned_agent_id', e.target.value)}
+              disabled={!isPrivileged}
+              title={!isPrivileged ? "Only admins and managers can reassign leads" : undefined}
+            >
+              <option value="">Unassigned</option>
+              {agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+            </select>
+          </div>
           <div className="field"><label>Next follow-up</label><input type="date" value={form.next_followup || ''} onChange={(e) => set('next_followup', e.target.value)} /></div>
           <div className="field full"><label>Notes</label><textarea value={form.notes || ''} onChange={(e) => set('notes', e.target.value)} /></div>
         </div>

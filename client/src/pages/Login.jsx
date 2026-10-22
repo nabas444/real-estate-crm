@@ -68,6 +68,14 @@ export default function Login() {
               ← Visit Public Property Portal
             </a>
           </div>
+
+          <div className="login-mobile-brand">
+            <div className="login-mobile-logo">
+              <img src="/logo.webp" alt="NATSTONE HOMES" width="32" height="32" decoding="async" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+            </div>
+            <div className="login-mobile-title">NATSTONE HOMES</div>
+          </div>
+
           <h1>Welcome back</h1>
           <div className="lf-sub">Sign in to your NATSTONE HOMES account</div>
 
@@ -101,39 +109,47 @@ export default function Login() {
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 8 }}>
               <button
                 type="button"
-                className="btn ghost"
-                style={{ textAlign: 'left', padding: '6px 10px', fontSize: 12.5, display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 6, cursor: 'pointer' }}
+                className="login-demo-btn"
                 onClick={() => { setEmail('superadmin@natstonehomes.com'); setPassword('admin123'); setError(''); }}
               >
-                <span>👑 <strong>Super Admin:</strong> superadmin@natstonehomes.com</span>
-                <span style={{ color: '#64748b' }}>admin123</span>
+                <span className="login-demo-info">
+                  <span>👑</span>
+                  <span><strong>Super Admin:</strong> superadmin@natstonehomes.com</span>
+                </span>
+                <span className="login-demo-pwd">admin123</span>
               </button>
               <button
                 type="button"
-                className="btn ghost"
-                style={{ textAlign: 'left', padding: '6px 10px', fontSize: 12.5, display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 6, cursor: 'pointer' }}
+                className="login-demo-btn"
                 onClick={() => { setEmail('admin@crm.test'); setPassword('admin123'); setError(''); }}
               >
-                <span>🏢 <strong>Agency Admin:</strong> admin@crm.test</span>
-                <span style={{ color: '#64748b' }}>admin123</span>
+                <span className="login-demo-info">
+                  <span>🏢</span>
+                  <span><strong>Agency Admin:</strong> admin@crm.test</span>
+                </span>
+                <span className="login-demo-pwd">admin123</span>
               </button>
               <button
                 type="button"
-                className="btn ghost"
-                style={{ textAlign: 'left', padding: '6px 10px', fontSize: 12.5, display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 6, cursor: 'pointer' }}
+                className="login-demo-btn"
                 onClick={() => { setEmail('elena@crm.test'); setPassword('password123'); setError(''); }}
               >
-                <span>👤 <strong>Agent:</strong> elena@crm.test</span>
-                <span style={{ color: '#64748b' }}>password123</span>
+                <span className="login-demo-info">
+                  <span>👤</span>
+                  <span><strong>Agent:</strong> elena@crm.test</span>
+                </span>
+                <span className="login-demo-pwd">password123</span>
               </button>
               <button
                 type="button"
-                className="btn ghost"
-                style={{ textAlign: 'left', padding: '6px 10px', fontSize: 12.5, display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 6, cursor: 'pointer' }}
+                className="login-demo-btn"
                 onClick={() => { setEmail('priya@crm.test'); setPassword('password123'); setError(''); }}
               >
-                <span>📊 <strong>Accountant:</strong> priya@crm.test</span>
-                <span style={{ color: '#64748b' }}>password123</span>
+                <span className="login-demo-info">
+                  <span>📊</span>
+                  <span><strong>Accountant:</strong> priya@crm.test</span>
+                </span>
+                <span className="login-demo-pwd">password123</span>
               </button>
             </div>
           </div>

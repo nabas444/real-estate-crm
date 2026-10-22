@@ -3,7 +3,7 @@ import Layout from '../components/Layout.jsx';
 import { Card, CardHead, Button, Badge, Modal, Tabs, PageLoading, EmptyState } from '../components/ui.jsx';
 import Icon from '../components/Icon.jsx';
 import { api } from '../api.js';
-import { useAuth } from '../auth.jsx';
+import { useAuth, can } from '../auth.jsx';
 import { useToast } from '../components/Toast.jsx';
 import { timeOnly, dateShort, label as fmtLabel, toInputDateTime } from '../format.js';
 
@@ -306,8 +306,14 @@ export default function Calendar() {
 
 function ApptModal({ data, refs, onClose, onSaved }) {
   const toast = useToast();
+  const { user } = useAuth();
+  const isPrivileged = user?.role === 'admin' || user?.role === 'manager' || user?.role === 'super_admin';
   const editing = Boolean(data.id);
-  const [form, setForm] = useState(data);
+  const defaultAgentId = editing
+    ? (data.agent_id ?? '')
+    : (isPrivileged ? (data.agent_id ?? '') : (user?.id || ''));
+
+  const [form, setForm] = useState({ ...data, agent_id: defaultAgentId });
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
 
   const save = async () => {
@@ -316,7 +322,9 @@ function ApptModal({ data, refs, onClose, onSaved }) {
       ...form,
       client_id: form.client_id === '' ? null : Number(form.client_id),
       property_id: form.property_id === '' ? null : Number(form.property_id),
-      agent_id: form.agent_id === '' ? null : Number(form.agent_id),
+      agent_id: isPrivileged
+        ? (form.agent_id === '' ? null : Number(form.agent_id))
+        : (editing ? (data.agent_id ? Number(data.agent_id) : null) : (user?.id || null)),
       starts_at: new Date(form.starts_at).toISOString(),
       ends_at: form.ends_at ? new Date(form.ends_at).toISOString() : null,
     };
@@ -335,7 +343,7 @@ function ApptModal({ data, refs, onClose, onSaved }) {
       title={editing ? 'Edit Appointment' : 'New Appointment'}
       onClose={onClose}
       footer={<>
-        {editing && <Button variant="danger" icon="trash" onClick={del}>Delete</Button>}
+        {editing && can(user, 'admin', 'manager', 'appointments:delete') && <Button variant="danger" icon="trash" onClick={del}>Delete</Button>}
         <div className="spacer" />
         <Button variant="ghost" onClick={onClose}>Cancel</Button>
         <Button variant="primary" icon="check" onClick={save}>{editing ? 'Save' : 'Schedule'}</Button>
@@ -349,7 +357,20 @@ function ApptModal({ data, refs, onClose, onSaved }) {
         <div className="field"><label>Ends</label><input type="datetime-local" value={form.ends_at || ''} onChange={(e) => set('ends_at', e.target.value)} /></div>
         <div className="field"><label>Client</label><select value={form.client_id} onChange={(e) => set('client_id', e.target.value)}><option value="">—</option>{refs.clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
         <div className="field"><label>Property</label><select value={form.property_id} onChange={(e) => set('property_id', e.target.value)}><option value="">—</option>{refs.properties.map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}</select></div>
-        <div className="field"><label>Agent</label><select value={form.agent_id} onChange={(e) => set('agent_id', e.target.value)}><option value="">—</option>{refs.agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></div>
+        <div className="field">
+          <label>
+            Agent {!isPrivileged && <span style={{ fontSize: 11, color: 'var(--text-sub)' }}>({editing ? 'Admin managed' : 'Auto-assigned to you'})</span>}
+          </label>
+          <select
+            value={form.agent_id}
+            onChange={(e) => set('agent_id', e.target.value)}
+            disabled={!isPrivileged}
+            title={!isPrivileged ? "Only admins and managers can reassign appointments" : undefined}
+          >
+            <option value="">—</option>
+            {refs.agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+          </select>
+        </div>
         <div className="field"><label>Location</label><input value={form.location || ''} onChange={(e) => set('location', e.target.value)} /></div>
         <div className="field full"><label>Notes</label><textarea value={form.notes || ''} onChange={(e) => set('notes', e.target.value)} /></div>
       </div>

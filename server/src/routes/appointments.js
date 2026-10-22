@@ -3,6 +3,7 @@ import { one, many, query } from '../db.js';
 import { authRequired, requirePermission } from '../middleware/auth.js';
 import { asyncHandler, logActivity, buildUpdate } from '../util/helpers.js';
 import { validateTenantForeignKeys } from '../util/tenantGuard.js';
+import { isPrivilegedRole, assertCanReassignAgent } from '../util/roleGuard.js';
 
 const router = Router();
 router.use(authRequired);
@@ -52,17 +53,28 @@ router.post(
     if (!b.title || !b.starts_at) return res.status(400).json({ error: 'Title and start time are required' });
     const tenantId = req.tenantId || b.tenant_id;
 
+    // Operational roles cannot schedule appointments on behalf of other agents
+    let agentId = b.agent_id;
+    if (!isPrivilegedRole(req.user)) {
+      if (b.agent_id && Number(b.agent_id) !== Number(req.user.id)) {
+        return res.status(403).json({ error: 'Agents cannot schedule appointments for another agent' });
+      }
+      agentId = req.user.id;
+    } else {
+      agentId = b.agent_id || req.user.id;
+    }
+
     await validateTenantForeignKeys({
       client_id: ['client', b.client_id],
       property_id: ['property', b.property_id],
-      agent_id: ['agent', b.agent_id]
+      agent_id: ['agent', agentId]
     }, tenantId);
 
     const appt = await one(
       `INSERT INTO appointments (title,client_id,property_id,agent_id,starts_at,ends_at,location,type,status,notes,tenant_id)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
       [
-        b.title, b.client_id || null, b.property_id || null, b.agent_id || req.user.id, b.starts_at,
+        b.title, b.client_id || null, b.property_id || null, agentId, b.starts_at,
         b.ends_at || null, b.location, b.type || 'viewing', b.status || 'scheduled', b.notes,
         tenantId
       ]
@@ -77,6 +89,20 @@ router.put(
   '/:id',
   requirePermission('appointments:write'),
   asyncHandler(async (req, res) => {
+    const existing = await one('SELECT id, agent_id, tenant_id FROM appointments WHERE id = $1', [req.params.id]);
+    if (!existing) return res.status(404).json({ error: 'Appointment not found' });
+    if (req.tenantId && existing.tenant_id !== req.tenantId) {
+      return res.status(404).json({ error: 'Appointment not found' });
+    }
+
+    // Role hierarchy: agents cannot reassign appointments to other agents
+    assertCanReassignAgent({
+      caller: req.user,
+      currentAgentId: existing.agent_id,
+      newAgentId: req.body.agent_id,
+      entityName: 'appointment'
+    });
+
     if (req.body.client_id !== undefined || req.body.property_id !== undefined || req.body.agent_id !== undefined) {
       await validateTenantForeignKeys({
         client_id: ['client', req.body.client_id],

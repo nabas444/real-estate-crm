@@ -2,7 +2,7 @@ import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 import config from '../config.js';
-import { one, many, query } from '../db.js';
+import { one, many, query, withTransaction } from '../db.js';
 import { authRequired, requireTenant, requireRole, requirePermission, requireAgencyAccount, ROLE_DEFAULT_PERMISSIONS } from '../middleware/auth.js';
 import { asyncHandler, logActivity, buildUpdate } from '../util/helpers.js';
 import notificationService from '../services/notificationService.js';
@@ -165,28 +165,6 @@ router.post(
       });
     }
 
-    // Check user seat limit
-    const org = await one(`
-      SELECT o.max_users, p.max_users AS plan_max_users,
-             (SELECT COUNT(*)::int FROM users WHERE tenant_id = o.id AND active = true) AS current_users
-      FROM organizations o
-      LEFT JOIN tenant_subscriptions ts ON ts.tenant_id = o.id AND ts.status IN ('active', 'trial')
-      LEFT JOIN plans p ON p.id = ts.plan_id
-      WHERE o.id = $1
-    `, [req.tenantId]);
-
-    const maxLimit = org?.max_users || org?.plan_max_users || 5;
-    if (org && org.current_users >= maxLimit) {
-      return res.status(403).json({
-        error: `User seat limit reached (${maxLimit} seats). Please upgrade your subscription plan to add more team members.`
-      });
-    }
-
-    const existing = await one('SELECT id FROM users WHERE lower(email) = lower($1)', [email]);
-    if (existing) {
-      return res.status(409).json({ error: 'A user with that email already exists' });
-    }
-
     if (password && password.length < 10) {
       return res.status(400).json({ error: 'Password must be at least 10 characters' });
     }
@@ -195,19 +173,41 @@ router.post(
     const initialPassword = password || crypto.randomBytes(16).toString('hex');
     const hash = await bcrypt.hash(initialPassword, 10);
 
-    const user = await one(`
-      INSERT INTO users (
-        name, email, password_hash, phone, role, title, avatar_url,
-        commission_rate, tenant_id, team_id, custom_role_id, permissions, active,
-        password_reset_token, password_reset_expires_at
-      )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8, 2.5), $9, $10, $11, $12, true, $13, NOW() + INTERVAL '24 hours')
-      RETURNING id, name, email, phone, role, title, avatar_url, commission_rate, team_id, custom_role_id, permissions, active, created_at
-    `, [
-      name, email, hash, phone || null, role, title || null, avatar_url || null,
-      commission_rate, req.tenantId, team_id || null, custom_role_id || null, permissions,
-      setPasswordToken
-    ]);
+    const user = await withTransaction(async (client) => {
+      // Row lock the tenant organization to enforce seat limits under concurrency (ROLE-07)
+      await client.query('SELECT id FROM organizations WHERE id = $1 FOR UPDATE', [req.tenantId]);
+      const orgRes = await client.query(`
+        SELECT o.max_users, p.max_users AS plan_max_users,
+               (SELECT COUNT(*)::int FROM users WHERE tenant_id = o.id AND active = true) AS current_users
+        FROM organizations o
+        LEFT JOIN tenant_subscriptions ts ON ts.tenant_id = o.id AND ts.status IN ('active', 'trial')
+        LEFT JOIN plans p ON p.id = ts.plan_id
+        WHERE o.id = $1
+      `, [req.tenantId]);
+      const org = orgRes.rows[0];
+      const maxLimit = org?.max_users || org?.plan_max_users || 5;
+      if (org && org.current_users >= maxLimit) {
+        const err = new Error(`User seat limit reached (${maxLimit} seats). Please upgrade your subscription plan to add more team members.`);
+        err.status = 403;
+        err.code = 'PLAN_LIMIT_EXCEEDED';
+        throw err;
+      }
+
+      const resInsert = await client.query(`
+        INSERT INTO users (
+          name, email, password_hash, phone, role, title, avatar_url,
+          commission_rate, tenant_id, team_id, custom_role_id, permissions, active,
+          password_reset_token, password_reset_expires_at
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8, 2.5), $9, $10, $11, $12, true, $13, NOW() + INTERVAL '24 hours')
+        RETURNING id, name, email, phone, role, title, avatar_url, commission_rate, team_id, custom_role_id, permissions, active, created_at
+      `, [
+        name, email, hash, phone || null, role, title || null, avatar_url || null,
+        commission_rate, req.tenantId, team_id || null, custom_role_id || null, permissions,
+        setPasswordToken
+      ]);
+      return resInsert.rows[0];
+    });
 
     await logActivity({
       userId: req.user.id,

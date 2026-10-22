@@ -3,6 +3,7 @@ import { one, many, query } from '../db.js';
 import { authRequired, requirePermission } from '../middleware/auth.js';
 import { asyncHandler, logActivity, buildUpdate } from '../util/helpers.js';
 import { verifyTenantOwnership } from '../util/tenantGuard.js';
+import { isPrivilegedRole, assertCanReassignAgent } from '../util/roleGuard.js';
 
 const router = Router();
 router.use(authRequired);
@@ -54,8 +55,19 @@ router.post(
     if (!b.title) return res.status(400).json({ error: 'Title is required' });
     const tenantId = req.tenantId || b.tenant_id;
 
-    if (b.assigned_to) {
-      await verifyTenantOwnership('agent', b.assigned_to, tenantId, { fieldName: 'assigned_to' });
+    // Operational roles (e.g. agents) cannot assign tasks to other team members
+    let assignedTo = b.assigned_to;
+    if (!isPrivilegedRole(req.user)) {
+      if (b.assigned_to && Number(b.assigned_to) !== Number(req.user.id)) {
+        return res.status(403).json({ error: 'Agents cannot assign tasks to other team members' });
+      }
+      assignedTo = b.assigned_to || req.user.id;
+    } else {
+      assignedTo = b.assigned_to || req.user.id;
+    }
+
+    if (assignedTo) {
+      await verifyTenantOwnership('agent', assignedTo, tenantId, { fieldName: 'assigned_to' });
     }
     if (b.related_id && b.related_type) {
       const type = b.related_type === 'deal' ? 'deal' : b.related_type === 'lead' ? 'lead' : b.related_type === 'client' ? 'client' : b.related_type === 'property' ? 'property' : null;
@@ -69,7 +81,7 @@ router.post(
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
       [
         b.title, b.description, b.type || 'follow_up', b.related_type || null, b.related_id || null,
-        b.assigned_to || req.user.id, b.priority || 'medium', b.due_date || null, b.reminder_at || null,
+        assignedTo, b.priority || 'medium', b.due_date || null, b.reminder_at || null,
         tenantId
       ]
     );
@@ -83,14 +95,27 @@ router.put(
   '/:id',
   requirePermission('tasks:write'),
   asyncHandler(async (req, res) => {
+    const existing = await one('SELECT id, assigned_to, tenant_id FROM tasks WHERE id = $1', [req.params.id]);
+    if (!existing) return res.status(404).json({ error: 'Task not found' });
+    if (req.tenantId && existing.tenant_id !== req.tenantId) {
+      return res.status(404).json({ error: 'Task not found' });
+    }
+
+    // Role hierarchy: agents and subordinate roles cannot override admin-assigned task assignee
+    assertCanReassignAgent({
+      caller: req.user,
+      currentAgentId: existing.assigned_to,
+      newAgentId: req.body.assigned_to,
+      entityName: 'task'
+    });
+
     if (req.body.assigned_to !== undefined && req.body.assigned_to !== null) {
       await verifyTenantOwnership('agent', req.body.assigned_to, req.tenantId, { fieldName: 'assigned_to' });
     }
     if (req.body.related_id !== undefined && req.body.related_id !== null) {
       let rType = req.body.related_type;
       if (!rType) {
-        const cur = await one('SELECT related_type FROM tasks WHERE id = $1', [req.params.id]);
-        rType = cur?.related_type;
+        rType = existing.related_type;
       }
       const type = rType === 'deal' ? 'deal' : rType === 'lead' ? 'lead' : rType === 'client' ? 'client' : rType === 'property' ? 'property' : null;
       if (type) {

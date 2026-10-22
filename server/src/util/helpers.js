@@ -24,8 +24,20 @@ export async function logActivity(userIdOrObj, action, entityType, entityId, des
     if (userIdOrObj && typeof userIdOrObj === 'object') {
       if (userIdOrObj.user || userIdOrObj.headers) {
         // Express req object
-        uId = userIdOrObj.user?.id || null;
-        tid = tid || userIdOrObj.tenantId || userIdOrObj.user?.tenant_id || null;
+        const req = userIdOrObj;
+        uId = req.user?.id || null;
+        tid = tid || req.tenantId || req.user?.tenant_id || null;
+
+        // If action was executed under super-admin tenant simulation, log both actor and target tenant (P0-18)
+        if (req.isSuperAdmin && req.tenantId && Number(req.tenantId) !== Number(req.user?.tenant_id)) {
+          m = {
+            ...(typeof m === 'object' && m !== null ? m : {}),
+            simulation: true,
+            actor_user_id: req.user.id,
+            actor_email: req.user.email,
+            target_tenant_id: req.tenantId
+          };
+        }
       } else {
         // Options object
         uId = userIdOrObj.userId !== undefined ? userIdOrObj.userId : (userIdOrObj.user_id !== undefined ? userIdOrObj.user_id : null);
@@ -35,6 +47,15 @@ export async function logActivity(userIdOrObj, action, entityType, entityId, des
         desc = userIdOrObj.description || null;
         m = userIdOrObj.meta !== undefined ? userIdOrObj.meta : null;
         tid = userIdOrObj.tenantId || userIdOrObj.tenant_id || null;
+
+        if (userIdOrObj.simulatedBy) {
+          m = {
+            ...(typeof m === 'object' && m !== null ? m : {}),
+            simulation: true,
+            actor_user_id: userIdOrObj.simulatedBy,
+            target_tenant_id: tid
+          };
+        }
       }
     }
 

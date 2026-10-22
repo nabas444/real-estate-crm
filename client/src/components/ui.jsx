@@ -1,4 +1,4 @@
-import { useState, useEffect, isValidElement } from 'react';
+import { useState, useEffect, useRef, isValidElement } from 'react';
 import Icon from './Icon.jsx';
 import { assetUrl, isValidUrl } from '../api.js';
 import { initials, label as fmtLabel } from '../format.js';
@@ -222,6 +222,12 @@ export function EmptyState({ icon = 'folder', title = 'Nothing here yet', sub, m
 }
 
 export function Modal({ title, onClose, children, footer, size = '' }) {
+  const titleIdRef = useRef(null);
+  if (!titleIdRef.current) {
+    titleIdRef.current = `modal-title-${Math.random().toString(36).substring(2, 9)}`;
+  }
+  const titleId = titleIdRef.current;
+
   useEffect(() => {
     const onKey = (e) => e.key === 'Escape' && onClose?.();
     window.addEventListener('keydown', onKey);
@@ -229,11 +235,11 @@ export function Modal({ title, onClose, children, footer, size = '' }) {
   }, [onClose]);
 
   return (
-    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose?.()}>
-      <div className={`modal ${size}`}>
+    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose?.()} role="presentation">
+      <div className={`modal ${size}`} role="dialog" aria-modal="true" aria-labelledby={title ? titleId : undefined}>
         <div className="modal-head">
-          <h2>{title}</h2>
-          <button className="icon-btn" onClick={onClose} aria-label="Close">
+          <h2 id={titleId}>{title}</h2>
+          <button className="icon-btn" onClick={onClose} aria-label="Close dialog">
             <Icon name="x" size={18} />
           </button>
         </div>

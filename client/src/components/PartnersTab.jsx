@@ -111,9 +111,9 @@ export default function PartnersTab() {
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 24, maxWidth: 960 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 24, maxWidth: 960, width: '100%' }}>
       <Card>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
+        <div className="settings-section-head">
           <CardHead
             title="Trusted Real Estate Partners & Agencies"
             sub="Manage partner organizations displayed on the infinite auto-scrolling marquee"
@@ -141,56 +141,37 @@ export default function PartnersTab() {
             {partners.map((p) => (
               <div
                 key={p.id}
+                className="partner-item-row"
                 style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  padding: '16px 20px',
-                  borderRadius: 14,
                   background: p.visible ? '#ffffff' : '#f8fafc',
-                  border: '1px solid #e2e8f0',
                   opacity: p.visible ? 1 : 0.6,
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-                  <div
-                    style={{
-                      width: 40,
-                      height: 40,
-                      borderRadius: 10,
-                      background: '#eff6ff',
-                      color: '#2563eb',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                    }}
-                  >
+                <div className="partner-item-info">
+                  <div className="partner-item-icon">
                     <Icon name="briefcase" size={18} />
                   </div>
-                  <div>
-                    <div style={{ fontWeight: 800, fontSize: 14, color: '#0f172a' }}>
+                  <div className="partner-item-details">
+                    <div className="partner-item-name">
                       {p.name}
                     </div>
-                    <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
-                      {p.category} {p.website_url && `• ${p.website_url}`} • Order: #{p.display_order}
+                    <div className="partner-item-meta">
+                      <span>{p.category}</span>
+                      {p.website_url && (
+                        <span className="partner-item-url">
+                          • {p.website_url}
+                        </span>
+                      )}
+                      <span>• Order: #{p.display_order}</span>
                     </div>
                   </div>
                 </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <div className="partner-item-actions">
                   <button
                     type="button"
                     onClick={() => toggleVisibility(p)}
-                    style={{
-                      padding: '6px 12px',
-                      borderRadius: 8,
-                      border: 'none',
-                      fontSize: 12,
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                      background: p.visible ? '#ecfdf5' : '#f1f5f9',
-                      color: p.visible ? '#059669' : '#64748b',
-                    }}
+                    className={`partner-btn-status ${p.visible ? 'visible' : 'hidden'}`}
                   >
                     {p.visible ? 'Visible' : 'Hidden'}
                   </button>
@@ -254,7 +235,7 @@ export default function PartnersTab() {
               />
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+            <div className="partner-modal-grid">
               <div>
                 <label style={{ display: 'block', fontSize: 12.5, fontWeight: 700, marginBottom: 6 }}>
                   Display Order
@@ -267,7 +248,7 @@ export default function PartnersTab() {
                 />
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, paddingTop: 26 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, paddingTop: 16 }}>
                 <input
                   type="checkbox"
                   id="p_visible"
@@ -281,7 +262,7 @@ export default function PartnersTab() {
               </div>
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 12, marginTop: 10 }}>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 12, marginTop: 10, flexWrap: 'wrap' }}>
               <Button type="button" variant="ghost" onClick={() => setModalOpen(false)}>
                 Cancel
               </Button>

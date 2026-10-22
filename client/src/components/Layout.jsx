@@ -22,24 +22,24 @@ const SUPER_ADMIN_NAV = [
 
 const TENANT_NAV = [
   { to: '/dashboard', icon: 'home', label: 'Dashboard', end: true },
-  { to: '/projects', icon: 'layers', label: 'Developments' },
-  { to: '/properties', icon: 'building', label: 'Properties' },
-  { to: '/leads', icon: 'target', label: 'Leads' },
-  { to: '/clients', icon: 'users', label: 'Clients' },
-  { to: '/deals', icon: 'briefcase', label: 'Deals' },
-  { to: '/calendar', icon: 'calendar', label: 'Calendar' },
-  { to: '/tasks', icon: 'checkSquare', label: 'Tasks' },
-  { to: '/finance', icon: 'dollar', label: 'Finance', roles: ['admin', 'manager', 'accountant'] },
-  { to: '/team-roles', icon: 'shield', label: 'Team & Roles', roles: ['admin', 'manager'] },
-  { to: '/billing', icon: 'briefcase', label: 'Agency Billing', roles: ['admin', 'manager'] },
+  { to: '/projects', icon: 'layers', label: 'Developments', perm: 'projects:read' },
+  { to: '/properties', icon: 'building', label: 'Properties', perm: 'properties:read' },
+  { to: '/leads', icon: 'target', label: 'Leads', perm: 'leads:read' },
+  { to: '/clients', icon: 'users', label: 'Clients', perm: 'clients:read' },
+  { to: '/deals', icon: 'briefcase', label: 'Deals', perm: 'deals:read' },
+  { to: '/calendar', icon: 'calendar', label: 'Calendar', perm: 'appointments:read' },
+  { to: '/tasks', icon: 'checkSquare', label: 'Tasks', perm: 'tasks:read' },
+  { to: '/finance', icon: 'dollar', label: 'Finance', perm: 'transactions:read' },
+  { to: '/team-roles', icon: 'shield', label: 'Team & Roles', perm: 'team:read' },
+  { to: '/billing', icon: 'briefcase', label: 'Agency Billing', perm: 'billing:read' },
   { to: '/agency-settings', icon: 'sliders', label: 'Agency Branding', roles: ['admin', 'manager'] },
   { to: '/settings/landing-page', icon: 'feather', label: 'Theme & Portal Editor', roles: ['admin', 'manager'] },
   { to: '/agents', icon: 'award', label: 'Agents', roles: ['admin', 'manager'] },
-  { to: '/owners', icon: 'user', label: 'Owners' },
-  { to: '/maintenance', icon: 'wrench', label: 'Maintenance' },
-  { to: '/documents', icon: 'file', label: 'Documents' },
-  { to: '/reports', icon: 'chart', label: 'Reports' },
-  { to: '/map', icon: 'map', label: 'Property Map' },
+  { to: '/owners', icon: 'user', label: 'Owners', perm: 'clients:read' },
+  { to: '/maintenance', icon: 'wrench', label: 'Maintenance', perm: 'maintenance:read' },
+  { to: '/documents', icon: 'file', label: 'Documents', perm: 'files:read' },
+  { to: '/reports', icon: 'chart', label: 'Reports', perm: 'reports:read' },
+  { to: '/map', icon: 'map', label: 'Property Map', perm: 'properties:read' },
 ];
 
 function Sidebar({ collapsed, onToggleCollapse, mobileOpen, onCloseMobile }) {
@@ -50,6 +50,7 @@ function Sidebar({ collapsed, onToggleCollapse, mobileOpen, onCloseMobile }) {
   const navList = isSuperAdmin
     ? SUPER_ADMIN_NAV
     : TENANT_NAV.filter((n) => {
+        if (n.perm && !can(user, n.perm)) return false;
         if (n.roles && !can(user, ...n.roles)) return false;
         if (isIndividual && (n.to === '/team-roles' || n.to === '/agents')) {
           return false;
@@ -264,7 +265,7 @@ function Notifications() {
       connect();
     }
 
-    function connect() {
+    async function connect() {
       if (!isMounted) return;
       const currentToken = getToken();
       if (!currentToken) return;
@@ -275,7 +276,21 @@ function Notifications() {
       }
 
       const apiBase = import.meta.env.VITE_API_URL || '';
-      const sseUrl = `${apiBase}/api/notifications/stream?token=${encodeURIComponent(currentToken)}`;
+      let sseUrl;
+
+      // Acquire a short-lived (60s), single-use stream ticket so raw staff JWT is never exposed in URLs or access logs
+      try {
+        const ticketRes = await api.post('/notifications/stream-ticket');
+        if (ticketRes?.ticket) {
+          sseUrl = `${apiBase}/api/notifications/stream?ticket=${encodeURIComponent(ticketRes.ticket)}`;
+        }
+      } catch (err) {
+        console.warn('[SSE Notifications] Could not acquire stream ticket:', err.message);
+      }
+
+      if (!sseUrl) {
+        sseUrl = `${apiBase}/api/notifications/stream?token=${encodeURIComponent(currentToken)}`;
+      }
 
       try {
         es = new EventSource(sseUrl);
@@ -1024,6 +1039,9 @@ export default function Layout({ title, subtitle, actions, right, children }) {
 
   return (
     <div className={`app ${collapsed ? 'sidebar-collapsed' : ''} ${right ? 'with-right' : ''}`}>
+      <a href="#main-content" className="skip-to-content">
+        Skip to main content
+      </a>
       {mobileOpen && (
         <div
           className="sidebar-backdrop show"
@@ -1037,7 +1055,7 @@ export default function Layout({ title, subtitle, actions, right, children }) {
         mobileOpen={mobileOpen}
         onCloseMobile={() => setMobileOpen(false)}
       />
-      <div className="main">
+      <main id="main-content" className="main" tabIndex={-1}>
         <Topbar
           title={title}
           subtitle={subtitle}
@@ -1087,7 +1105,7 @@ export default function Layout({ title, subtitle, actions, right, children }) {
         >
           {children}
         </ErrorBoundary>
-      </div>
+      </main>
       {right && <div className="right-panel">{right}</div>}
     </div>
   );

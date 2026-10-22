@@ -3,6 +3,8 @@ import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from './auth.jsx';
 import { PageLoading } from './components/ui.jsx';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
+import RequirePermission from './components/RequirePermission.jsx';
+import ReLoginModal from './components/ReLoginModal.jsx';
 
 // Core Public Pages (Lazy Loaded)
 const Portal = lazy(() => import('./pages/Portal.jsx'));
@@ -55,6 +57,7 @@ const Organizations = lazy(() => import('./pages/admin/Organizations.jsx'));
 const SubscriptionsPlans = lazy(() => import('./pages/admin/SubscriptionsPlans.jsx'));
 const PlatformInvoices = lazy(() => import('./pages/admin/PlatformInvoices.jsx'));
 const GlobalAuditLogs = lazy(() => import('./pages/admin/GlobalAuditLogs.jsx'));
+const NotFoundPage = lazy(() => import('./pages/NotFoundPage.jsx'));
 
 function Protected({ children }) {
   const { user, loading } = useAuth();
@@ -78,6 +81,7 @@ export default function App() {
 
   return (
     <ErrorBoundary>
+      <ReLoginModal />
       <Suspense fallback={<PageLoading />}>
       <Routes>
         {/* Public Landing & Marketing Portal — default entry point */}
@@ -124,10 +128,10 @@ export default function App() {
         <Route path="/overview" element={<Protected>{user?.role === 'super_admin' ? <Navigate to="/admin" replace /> : <Dashboard />}</Protected>} />
 
         {/* Tenant Agency Self-Service Routes */}
-        <Route path="/billing" element={<Protected><AgencyBilling /></Protected>} />
-        <Route path="/team-roles" element={<Protected><TeamRoles /></Protected>} />
-        <Route path="/agency-settings" element={<Protected><AgencySettings /></Protected>} />
-        <Route path="/settings/landing-page" element={<Protected><AgencyLandingPageEditor /></Protected>} />
+        <Route path="/billing" element={<RequirePermission permission="billing:read" resourceName="Agency Billing"><AgencyBilling /></RequirePermission>} />
+        <Route path="/team-roles" element={<RequirePermission permission="team:read" resourceName="Team & Roles"><TeamRoles /></RequirePermission>} />
+        <Route path="/agency-settings" element={<RequirePermission role={['admin', 'manager']} resourceName="Agency Branding"><AgencySettings /></RequirePermission>} />
+        <Route path="/settings/landing-page" element={<RequirePermission role={['admin', 'manager']} resourceName="Theme & Portal Editor"><AgencyLandingPageEditor /></RequirePermission>} />
 
         {/* Core CRM Dashboard Route */}
         <Route
@@ -138,33 +142,33 @@ export default function App() {
             </Protected>
           }
         />
-        <Route path="/properties" element={<Protected><Properties /></Protected>} />
-        <Route path="/properties/new" element={<Protected><PropertyForm /></Protected>} />
-        <Route path="/properties/:id" element={<Protected><PropertyDetail /></Protected>} />
-        <Route path="/properties/:id/edit" element={<Protected><PropertyForm /></Protected>} />
-        <Route path="/projects" element={<Protected><Projects /></Protected>} />
-        <Route path="/projects/new" element={<Protected><ProjectForm /></Protected>} />
-        <Route path="/projects/:id" element={<Protected><ProjectDetail /></Protected>} />
-        <Route path="/projects/:id/edit" element={<Protected><ProjectForm /></Protected>} />
+        <Route path="/properties" element={<RequirePermission permission="properties:read" resourceName="Properties"><Properties /></RequirePermission>} />
+        <Route path="/properties/new" element={<RequirePermission permission="properties:write" resourceName="Create Property"><PropertyForm /></RequirePermission>} />
+        <Route path="/properties/:id" element={<RequirePermission permission="properties:read" resourceName="Property Detail"><PropertyDetail /></RequirePermission>} />
+        <Route path="/properties/:id/edit" element={<RequirePermission permission="properties:write" resourceName="Edit Property"><PropertyForm /></RequirePermission>} />
+        <Route path="/projects" element={<RequirePermission permission="projects:read" resourceName="Developments"><Projects /></RequirePermission>} />
+        <Route path="/projects/new" element={<RequirePermission permission="projects:write" resourceName="Create Development"><ProjectForm /></RequirePermission>} />
+        <Route path="/projects/:id" element={<RequirePermission permission="projects:read" resourceName="Development Detail"><ProjectDetail /></RequirePermission>} />
+        <Route path="/projects/:id/edit" element={<RequirePermission permission="projects:write" resourceName="Edit Development"><ProjectForm /></RequirePermission>} />
         <Route path="/compare" element={<Protected><Compare /></Protected>} />
-        <Route path="/leads" element={<Protected><Leads /></Protected>} />
-        <Route path="/clients" element={<Protected><Clients /></Protected>} />
-        <Route path="/clients/:id" element={<Protected><ClientDetail /></Protected>} />
-        <Route path="/owners" element={<Protected><Owners /></Protected>} />
-        <Route path="/owners/:id" element={<Protected><OwnerDetail /></Protected>} />
-        <Route path="/deals" element={<Protected><Deals /></Protected>} />
-        <Route path="/tasks" element={<Protected><Tasks /></Protected>} />
-        <Route path="/calendar" element={<Protected><Calendar /></Protected>} />
-        <Route path="/finance" element={<Protected><Finance /></Protected>} />
-        <Route path="/documents" element={<Protected><Documents /></Protected>} />
-        <Route path="/reports" element={<Protected><Reports /></Protected>} />
-        <Route path="/activities" element={<Protected><Activities /></Protected>} />
-        <Route path="/agents" element={<Protected><Agents /></Protected>} />
-        <Route path="/agents/:id" element={<Protected><AgentDetail /></Protected>} />
-        <Route path="/maintenance" element={<Protected><Maintenance /></Protected>} />
-        <Route path="/map" element={<Protected><MapView /></Protected>} />
+        <Route path="/leads" element={<RequirePermission permission="leads:read" resourceName="Leads"><Leads /></RequirePermission>} />
+        <Route path="/clients" element={<RequirePermission permission="clients:read" resourceName="Clients"><Clients /></RequirePermission>} />
+        <Route path="/clients/:id" element={<RequirePermission permission="clients:read" resourceName="Client Detail"><ClientDetail /></RequirePermission>} />
+        <Route path="/owners" element={<RequirePermission permission="clients:read" resourceName="Owners"><Owners /></RequirePermission>} />
+        <Route path="/owners/:id" element={<RequirePermission permission="clients:read" resourceName="Owner Detail"><OwnerDetail /></RequirePermission>} />
+        <Route path="/deals" element={<RequirePermission permission="deals:read" resourceName="Deals"><Deals /></RequirePermission>} />
+        <Route path="/tasks" element={<RequirePermission permission="tasks:read" resourceName="Tasks"><Tasks /></RequirePermission>} />
+        <Route path="/calendar" element={<RequirePermission permission="appointments:read" resourceName="Calendar"><Calendar /></RequirePermission>} />
+        <Route path="/finance" element={<RequirePermission permission="transactions:read" resourceName="Finance"><Finance /></RequirePermission>} />
+        <Route path="/documents" element={<RequirePermission permission="files:read" resourceName="Documents"><Documents /></RequirePermission>} />
+        <Route path="/reports" element={<RequirePermission permission="reports:read" resourceName="Reports"><Reports /></RequirePermission>} />
+        <Route path="/activities" element={<RequirePermission role={['admin', 'manager', 'super_admin']} resourceName="Activity Logs"><Activities /></RequirePermission>} />
+        <Route path="/agents" element={<RequirePermission role={['admin', 'manager']} resourceName="Agents"><Agents /></RequirePermission>} />
+        <Route path="/agents/:id" element={<RequirePermission role={['admin', 'manager']} resourceName="Agent Detail"><AgentDetail /></RequirePermission>} />
+        <Route path="/maintenance" element={<RequirePermission permission="maintenance:read" resourceName="Maintenance"><Maintenance /></RequirePermission>} />
+        <Route path="/map" element={<RequirePermission permission="properties:read" resourceName="Property Map"><MapView /></RequirePermission>} />
         <Route path="/settings" element={<Protected><Settings /></Protected>} />
-        <Route path="*" element={<Navigate to="/" replace />} />
+        <Route path="*" element={<NotFoundPage />} />
       </Routes>
     </Suspense>
     </ErrorBoundary>

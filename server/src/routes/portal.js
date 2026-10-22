@@ -16,7 +16,7 @@ const router = Router();
 export async function portalAuthRequired(req, res, next) {
   try {
     const authHeader = req.headers.authorization || '';
-    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : (req.cookies?.portal_token || null);
 
     if (!token) {
       return res.status(401).json({ error: 'Client portal authentication required' });
@@ -214,6 +214,14 @@ router.post(
       config.jwtSecret,
       { expiresIn: '30d' }
     );
+
+    res.cookie('portal_token', sessionToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+      maxAge: 30 * 24 * 60 * 60 * 1000,
+      path: '/'
+    });
 
     res.json({
       ok: true,

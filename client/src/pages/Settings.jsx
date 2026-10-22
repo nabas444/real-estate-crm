@@ -12,7 +12,7 @@ import NotificationsTab from '../components/NotificationsTab.jsx';
 
 export default function Settings() {
   const toast = useToast();
-  const { user, setUser } = useAuth();
+  const { user, setUser, logout } = useAuth();
   const isManager = can(user, 'admin', 'manager');
   const [tab, setTab] = useState('profile');
 
@@ -57,6 +57,17 @@ export default function Settings() {
     } catch (e) { toast.error(e.message); }
   };
 
+  const handleLogoutAllDevices = async () => {
+    if (!window.confirm('Are you sure you want to log out of all active sessions across all devices?')) return;
+    try {
+      await api.post('/auth/logout-all');
+      toast.success('All sessions revoked. Redirecting to login...');
+      setTimeout(() => logout(), 800);
+    } catch (e) {
+      toast.error(e.message || 'Failed to revoke sessions');
+    }
+  };
+
   const tabs = [
     { value: 'profile', label: 'Profile' },
     { value: 'security', label: 'Security' },
@@ -78,7 +89,7 @@ export default function Settings() {
       {tab === 'profile' && (
         <Card style={{ maxWidth: 720 }}>
           <CardHead title="Your Profile" />
-          <div style={{ display: 'flex', alignItems: 'center', gap: 16, marginBottom: 20 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 16, marginBottom: 20, flexWrap: 'wrap' }}>
             <Avatar src={user?.avatar_url} name={user?.name} size={72} />
             <div>
               <label className="btn ghost sm" style={{ cursor: 'pointer' }}>
@@ -100,15 +111,32 @@ export default function Settings() {
       )}
 
       {tab === 'security' && (
-        <Card style={{ maxWidth: 560 }}>
-          <CardHead title="Change Password" />
-          <div className="form-grid">
-            <div className="field full"><label>Current password</label><input type="password" value={pw.current_password} onChange={(e) => setPw((p) => ({ ...p, current_password: e.target.value }))} /></div>
-            <div className="field"><label>New password</label><input type="password" value={pw.new_password} onChange={(e) => setPw((p) => ({ ...p, new_password: e.target.value }))} /></div>
-            <div className="field"><label>Confirm new password</label><input type="password" value={pw.confirm} onChange={(e) => setPw((p) => ({ ...p, confirm: e.target.value }))} /></div>
-          </div>
-          <div style={{ marginTop: 18 }}><Button variant="primary" icon="key" onClick={savePassword}>Update password</Button></div>
-        </Card>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 24, maxWidth: 560 }}>
+          <Card>
+            <CardHead title="Change Password" />
+            <div className="form-grid">
+              <div className="field full"><label>Current password</label><input type="password" value={pw.current_password} onChange={(e) => setPw((p) => ({ ...p, current_password: e.target.value }))} /></div>
+              <div className="field"><label>New password</label><input type="password" value={pw.new_password} onChange={(e) => setPw((p) => ({ ...p, new_password: e.target.value }))} /></div>
+              <div className="field"><label>Confirm new password</label><input type="password" value={pw.confirm} onChange={(e) => setPw((p) => ({ ...p, confirm: e.target.value }))} /></div>
+            </div>
+            <div style={{ marginTop: 18 }}><Button variant="primary" icon="key" onClick={savePassword}>Update password</Button></div>
+          </Card>
+
+          <Card>
+            <CardHead title="Active Sessions & Devices" />
+            <p style={{ fontSize: 13.5, color: 'var(--muted, #64748b)', margin: '0 0 16px', lineHeight: 1.5 }}>
+              If you suspect unapproved access or lost a device, you can instantly revoke all active logins across all browsers and phones.
+            </p>
+            <Button
+              variant="outline"
+              icon="logout"
+              onClick={handleLogoutAllDevices}
+              style={{ color: '#dc2626', borderColor: '#fca5a5' }}
+            >
+              Log Out All Devices
+            </Button>
+          </Card>
+        </div>
       )}
 
       {tab === 'notifications' && <NotificationsTab />}
@@ -338,27 +366,10 @@ function LandingPageConfigForm({ settings, onSaved }) {
   const { hero, stats, analytics, social, agencyLocation, multiTenant, partnersSection, testimonialsSection } = form;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 24, maxWidth: 880 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 24, maxWidth: 880, width: '100%' }}>
       {/* Sticky Top Action Bar for Undo / Redo / Save */}
-      <div
-        style={{
-          position: 'sticky',
-          top: 12,
-          zIndex: 25,
-          background: 'rgba(255, 255, 255, 0.95)',
-          backdropFilter: 'blur(10px)',
-          padding: '12px 18px',
-          borderRadius: 14,
-          border: '1px solid #e2e8f0',
-          boxShadow: '0 4px 20px rgba(0, 0, 0, 0.05)',
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          gap: 12,
-          flexWrap: 'wrap',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+      <div className="settings-sticky-top-bar">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <span style={{ fontWeight: 800, fontSize: 14, color: '#1e293b' }}>
             Portal Configuration
           </span>
@@ -378,7 +389,7 @@ function LandingPageConfigForm({ settings, onSaved }) {
           )}
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <Button
             variant="outline"
             size="sm"
@@ -458,16 +469,7 @@ function LandingPageConfigForm({ settings, onSaved }) {
           {stats.map((s, idx) => (
             <div
               key={s.id || idx}
-              style={{
-                background: '#faf9fd',
-                border: '1px solid #eeebf8',
-                borderRadius: 14,
-                padding: 16,
-                display: 'grid',
-                gridTemplateColumns: '1.4fr 1.4fr 0.6fr 0.6fr 1fr auto',
-                gap: 10,
-                alignItems: 'center',
-              }}
+              className="settings-stat-row"
             >
               <div>
                 <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>
@@ -537,7 +539,7 @@ function LandingPageConfigForm({ settings, onSaved }) {
                 />
               </div>
 
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingTop: 16 }}>
+              <div className="stat-checks" style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingTop: 16 }}>
                 <label className="checkbox" style={{ fontSize: 11.5 }}>
                   <input
                     type="checkbox"
@@ -633,7 +635,7 @@ function LandingPageConfigForm({ settings, onSaved }) {
       {/* Social Media Links */}
       <Card>
         <CardHead title="Social Media Footer Icons" sub="Configurable channels displayed with official brand micro-interactions" />
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 14 }}>
+        <div className="settings-social-grid">
           {social.map((item, idx) => (
             <div
               key={item.platform}
@@ -873,7 +875,7 @@ function LandingPageConfigForm({ settings, onSaved }) {
 
 
       {/* Save Button */}
-      <div style={{ position: 'sticky', bottom: 20, zIndex: 50, background: 'rgba(246, 245, 251, 0.95)', padding: '12px 0', backdropFilter: 'blur(6px)' }}>
+      <div className="settings-sticky-bottom-bar">
         <Button variant="primary" icon="check" onClick={save} disabled={saving} style={{ padding: '12px 32px', fontSize: 14 }}>
           {saving ? 'Saving Landing Page Settings…' : 'Save Landing Page Settings'}
         </Button>
