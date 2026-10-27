@@ -210,13 +210,34 @@ app.use(cookieParser());
 app.use(express.json({ limit: '5mb' }));
 app.use(httpLoggerMiddleware);
 
+// Fast in-memory cache for private file lookup avoiding DB hit on every static asset request (P1-11)
+const filePrivacyCache = new Map();
+const FILE_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes TTL
+const FILE_CACHE_MAX_SIZE = 5000;
+
 // Defense-in-depth: Deny direct unauthenticated access to private documents via /uploads
 app.use('/uploads', async (req, res, next) => {
   const filename = path.basename(req.path);
   if (filename) {
+    const cached = filePrivacyCache.get(filename);
+    const now = Date.now();
+    if (cached && now - cached.timestamp < FILE_CACHE_TTL_MS) {
+      if (cached.isPrivate) {
+        return res.status(403).json({ error: 'Direct access to private files is forbidden. Please access via authenticated routes.' });
+      }
+      return next();
+    }
+
     try {
       const fileRecord = await one('SELECT id, is_private FROM files WHERE stored_name = $1 LIMIT 1', [filename]);
-      if (fileRecord && fileRecord.is_private) {
+      const isPrivate = Boolean(fileRecord && fileRecord.is_private);
+      if (filePrivacyCache.size >= FILE_CACHE_MAX_SIZE) {
+        const keysToDelete = Array.from(filePrivacyCache.keys()).slice(0, 1000);
+        for (const k of keysToDelete) filePrivacyCache.delete(k);
+      }
+      filePrivacyCache.set(filename, { isPrivate, timestamp: now });
+
+      if (isPrivate) {
         return res.status(403).json({ error: 'Direct access to private files is forbidden. Please access via authenticated routes.' });
       }
     } catch (_) {}

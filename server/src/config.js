@@ -52,15 +52,16 @@ const config = {
   maxUploadMb: parseInt(process.env.MAX_UPLOAD_MB || '25', 10),
   exchangeRateApiUrl: process.env.EXCHANGE_RATE_API_URL || null,
   exchangeRateApiKey: process.env.EXCHANGE_RATE_API_KEY || null,
+  platformName: process.env.PLATFORM_NAME || 'Real Estate CRM',
   resendApiKey: process.env.RESEND_API_KEY || null,
-  emailFrom: process.env.EMAIL_FROM_ADDRESS || 'NATSTONE HOMES <notifications@natstone.com>',
+  emailFrom: process.env.EMAIL_FROM_ADDRESS || (process.env.NODE_ENV === 'production' ? null : 'CRM Notifications <notifications@crm.test>'),
   smtp: {
     host: process.env.SMTP_HOST || null,
     port: parseInt(process.env.SMTP_PORT || '587', 10),
     user: process.env.SMTP_USER || null,
     pass: process.env.SMTP_PASS || null,
     secure: process.env.SMTP_SECURE === 'true' || process.env.SMTP_PORT === '465',
-    from: process.env.EMAIL_FROM_ADDRESS || process.env.SMTP_USER || 'NATSTONE HOMES <notifications@natstone.com>',
+    from: process.env.EMAIL_FROM_ADDRESS || process.env.SMTP_USER || (process.env.NODE_ENV === 'production' ? null : 'CRM Notifications <notifications@crm.test>'),
   },
   smsApiKey: process.env.SMS_PROVIDER_API_KEY || null,
   smsFrom: process.env.SMS_FROM_NUMBER || null,
@@ -78,7 +79,7 @@ const config = {
   db: useDatabaseUrl
     ? {
         connectionString: process.env.DATABASE_URL,
-        ssl: process.env.DB_SSL === 'false' ? false : { rejectUnauthorized: false },
+        ssl: process.env.DB_SSL === 'false' ? false : (process.env.DB_CA_CERT ? { ca: process.env.DB_CA_CERT, rejectUnauthorized: true } : { rejectUnauthorized: process.env.DB_SSL_REJECT_UNAUTHORIZED === 'true' }),
       }
     : {
         host: process.env.PGHOST || 'localhost',
@@ -86,7 +87,7 @@ const config = {
         user: process.env.PGUSER || 'postgres',
         password: process.env.PGPASSWORD || 'postgres',
         database: process.env.PGDATABASE || 'real_estate_crm',
-        ssl: process.env.DB_SSL === 'true' ? { rejectUnauthorized: false } : false,
+        ssl: process.env.DB_SSL === 'true' ? (process.env.DB_CA_CERT ? { ca: process.env.DB_CA_CERT, rejectUnauthorized: true } : { rejectUnauthorized: process.env.DB_SSL_REJECT_UNAUTHORIZED === 'true' }) : false,
       },
 };
 

@@ -18,6 +18,11 @@ export async function migratePaymentsHardening() {
       UPDATE plans SET price_annual = price_monthly * 10 WHERE price_annual IS NULL AND price_monthly IS NOT NULL;
     `);
 
+    // 3. Ensure payment_transactions tracks explicit billing_cycle (NEW-04)
+    await query(`
+      ALTER TABLE payment_transactions ADD COLUMN IF NOT EXISTS billing_cycle VARCHAR(20) DEFAULT 'monthly';
+    `);
+
     logger.info('✓ Migration completed successfully: Payment status check and plan pricing hardened.');
   } catch (err) {
     logger.error('Failed to run migratePaymentsHardening migration:', err);

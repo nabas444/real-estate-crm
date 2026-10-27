@@ -51,6 +51,60 @@ export function isVideo(mimetype, originalname = '') {
   return m.startsWith('video/') || validExts.includes(ext);
 }
 
+const SHARP_SAFETY_OPTS = {
+  failOnError: false,
+  limitInputPixels: 40_000_000 // 40 MP threshold defends against decompression bombs (P1-10)
+};
+
+/**
+ * Server-side MIME & Magic-byte sniffing to prevent extension spoofing and executable uploads (P1-10)
+ */
+export function validateMagicBytes(buffer, filename = '') {
+  if (!buffer || buffer.length < 4) return true;
+  const ext = path.extname(filename).toLowerCase();
+
+  // Block binary executables (PE, ELF, Mach-O)
+  const isPE = buffer[0] === 0x4d && buffer[1] === 0x5a; // 'MZ'
+  const isELF = buffer[0] === 0x7f && buffer[1] === 0x45 && buffer[2] === 0x4c && buffer[3] === 0x46; // '\x7fELF'
+  if (isPE || isELF) {
+    const err = new Error('Security rejection: Binary executable payloads are strictly prohibited.');
+    err.status = 400;
+    throw err;
+  }
+
+  if (['.jpg', '.jpeg'].includes(ext)) {
+    const isJpeg = buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+    if (!isJpeg) {
+      const err = new Error('Security validation failed: File signature does not match JPEG format.');
+      err.status = 400;
+      throw err;
+    }
+  } else if (ext === '.png') {
+    const isPng = buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47;
+    if (!isPng) {
+      const err = new Error('Security validation failed: File signature does not match PNG format.');
+      err.status = 400;
+      throw err;
+    }
+  } else if (ext === '.gif') {
+    const isGif = buffer[0] === 0x47 && buffer[1] === 0x49 && buffer[2] === 0x46 && buffer[3] === 0x38;
+    if (!isGif) {
+      const err = new Error('Security validation failed: File signature does not match GIF format.');
+      err.status = 400;
+      throw err;
+    }
+  } else if (ext === '.pdf') {
+    const isPdf = buffer.slice(0, 5).toString('ascii') === '%PDF-';
+    if (!isPdf) {
+      const err = new Error('Security validation failed: File signature does not match PDF format.');
+      err.status = 400;
+      throw err;
+    }
+  }
+
+  return true;
+}
+
 /**
  * Process uploaded image using sharp:
  * Generates:
@@ -60,14 +114,14 @@ export function isVideo(mimetype, originalname = '') {
  */
 export async function processImageVariants(buffer, originalname) {
   try {
-    const pipeline = sharp(buffer, { failOnError: false });
+    const pipeline = sharp(buffer, SHARP_SAFETY_OPTS);
     const metadata = await pipeline.metadata();
 
     const originalWidth = metadata.width || 1920;
     const originalHeight = metadata.height || 1080;
 
     // 1. Optimized WebP (Max 1920px, preserving aspect ratio)
-    const optimizedWebpBuffer = await sharp(buffer)
+    const optimizedWebpBuffer = await sharp(buffer, SHARP_SAFETY_OPTS)
       .rotate() // auto-orient from EXIF
       .resize({
         width: 1920,
@@ -78,10 +132,10 @@ export async function processImageVariants(buffer, originalname) {
       .webp({ quality: 82, effort: 4 })
       .toBuffer();
 
-    const optimizedMeta = await sharp(optimizedWebpBuffer).metadata();
+    const optimizedMeta = await sharp(optimizedWebpBuffer, SHARP_SAFETY_OPTS).metadata();
 
     // 2. Thumbnail WebP (400px wide, ideal for cards and list views)
-    const thumbnailWebpBuffer = await sharp(buffer)
+    const thumbnailWebpBuffer = await sharp(buffer, SHARP_SAFETY_OPTS)
       .rotate()
       .resize({
         width: 400,
@@ -92,19 +146,19 @@ export async function processImageVariants(buffer, originalname) {
       .webp({ quality: 80, effort: 3 })
       .toBuffer();
 
-    const thumbnailMeta = await sharp(thumbnailWebpBuffer).metadata();
+    const thumbnailMeta = await sharp(thumbnailWebpBuffer, SHARP_SAFETY_OPTS).metadata();
 
     // 3. Optimized AVIF (Next-gen modern format with superior compression)
     let optimizedAvifBuffer = null;
     let thumbnailAvifBuffer = null;
     try {
-      optimizedAvifBuffer = await sharp(buffer)
+      optimizedAvifBuffer = await sharp(buffer, SHARP_SAFETY_OPTS)
         .rotate()
         .resize({ width: 1920, height: 1080, fit: 'inside', withoutEnlargement: true })
         .avif({ quality: 75, effort: 3 })
         .toBuffer();
 
-      thumbnailAvifBuffer = await sharp(buffer)
+      thumbnailAvifBuffer = await sharp(buffer, SHARP_SAFETY_OPTS)
         .rotate()
         .resize({ width: 400, height: 300, fit: 'inside', withoutEnlargement: true })
         .avif({ quality: 75, effort: 2 })
@@ -172,9 +226,10 @@ export async function transcodeVideo(inputBuffer, originalname) {
     // Write buffer to temp file for ffmpeg processing
     await fs.promises.writeFile(inputPath, inputBuffer);
 
-    // 1. Transcode video with fluent-ffmpeg
+    // 1. Transcode video with fluent-ffmpeg (with 60s processing timeout, P1-10)
     await new Promise((resolve, reject) => {
       ffmpeg(inputPath)
+        .timeout(60)
         .videoCodec('libx264')
         .audioCodec('aac')
         .audioBitrate('128k')

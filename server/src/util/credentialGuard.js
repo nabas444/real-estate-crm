@@ -11,17 +11,28 @@ const KNOWN_DEMO_EMAILS = [
   'manager@crm.test'
 ];
 
-const KNOWN_DEFAULT_PASSWORDS = [
+export const KNOWN_DEFAULT_PASSWORDS = [
   'admin123',
   'password123',
   '1234567890',
   'password',
-  'superadmin'
+  'superadmin',
+  'changeme',
+  'secret123'
 ];
 
 /**
+ * Check if a raw password matches any known default / weak seed passwords.
+ */
+export function isDefaultPassword(password) {
+  if (!password) return false;
+  return KNOWN_DEFAULT_PASSWORDS.includes(String(password).toLowerCase().trim());
+}
+
+/**
  * Startup integrity check: In production, verify that no account (especially super_admin
- * or admin) is active with known default or demo passwords.
+ * or admin) is active with known default or demo passwords. Checks all privileged staff
+ * and known demo accounts across the entire database (NEW-05).
  */
 export async function verifyProductionCredentials() {
   if (process.env.NODE_ENV !== 'production') return;
@@ -30,7 +41,7 @@ export async function verifyProductionCredentials() {
     const rows = await many(
       `SELECT id, email, password_hash, role
        FROM users
-       WHERE lower(email) = ANY($1) AND active = true`,
+       WHERE (role IN ('super_admin', 'admin') OR lower(email) = ANY($1)) AND active = true`,
       [KNOWN_DEMO_EMAILS]
     );
 

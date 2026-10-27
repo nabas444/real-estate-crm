@@ -3453,6 +3453,278 @@ async function runAll() {
     assert(data.error.includes('150 characters'), `Expected 150 characters error message, got: ${data.error}`);
   });
 
+  // --------------------------------------------------------------------------
+  // NEW-04 Tests: Webhook mandatory amount check & explicit billing cycle
+  // --------------------------------------------------------------------------
+  await runTest('NEW-04-01', 'Telebirr webhook callback without mandatory totalAmount is rejected', async () => {
+    const telebirrService = (await import('../services/telebirrService.js')).default;
+    // Insert a pending test transaction to test totalAmount validation
+    const testOrderId = `TB-TEST-AMOUNT-CHECK-${Date.now()}`;
+    await query(
+      `INSERT INTO payment_transactions (agency_id, plan_code, amount, currency, telebirr_order_id, status)
+       VALUES (1, 'starter', 49.00, 'ETB', $1, 'pending')`,
+      [testOrderId]
+    );
+
+    // Call processPaymentSuccess directly without totalAmount
+    const result = await telebirrService.processPaymentSuccess({
+      telebirrOrderId: testOrderId,
+      tradeNo: 'TRADE-TEST-123',
+      totalAmount: undefined,
+      currency: 'ETB',
+      rawData: {}
+    });
+    assert(!result.ok, 'processPaymentSuccess without totalAmount must be rejected');
+    assert(result.error.includes('totalAmount missing or invalid'), `Expected totalAmount error, got: ${result.error}`);
+  });
+
+  await runTest('NEW-04-02', 'Payment initiation and transaction records track explicit billing_cycle', async () => {
+    // Obtain fresh admin token with latest token_version
+    const currentAdmin = await one('SELECT id, email, role, tenant_id, token_version FROM users WHERE id = 1');
+    const adminToken = makeToken({
+      sub: currentAdmin.id,
+      role: currentAdmin.role,
+      tenant_id: currentAdmin.tenant_id,
+      tv: currentAdmin.token_version,
+      typ: 'staff'
+    });
+
+    const initiateRes = await fetch(`${BASE_URL}/api/payments/initiate`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`
+      },
+      body: JSON.stringify({
+        planCode: 'professional',
+        billingCycle: 'annual'
+      })
+    });
+    assert(initiateRes.status === 201, `Expected 201, got ${initiateRes.status}`);
+    const initData = await initiateRes.json();
+    assert(initData.plan.billingCycle === 'annual', 'Billing cycle must be annual');
+
+    const txRow = await one('SELECT billing_cycle FROM payment_transactions WHERE telebirr_order_id = $1', [initData.orderId]);
+    assert(txRow && txRow.billing_cycle === 'annual', `Database must store billing_cycle = annual, got: ${txRow?.billing_cycle}`);
+  });
+
+  // --------------------------------------------------------------------------
+  // NEW-07 Tests: Field minimisation on GET /api/users for agents
+  // --------------------------------------------------------------------------
+  await runTest('NEW-07-01', 'GET /api/users as agent returns minimized fields and hides phone/email/last_login', async () => {
+    const currentAdmin = await one('SELECT id, email, role, tenant_id, token_version FROM users WHERE id = 1');
+    const adminToken = makeToken({
+      sub: currentAdmin.id,
+      role: currentAdmin.role,
+      tenant_id: currentAdmin.tenant_id,
+      tv: currentAdmin.token_version,
+      typ: 'staff'
+    });
+
+    const currentAgent = await one("SELECT id, email, role, tenant_id, token_version FROM users WHERE role = 'agent' AND tenant_id = 1 LIMIT 1");
+    const agentToken = makeToken({
+      sub: currentAgent.id,
+      role: currentAgent.role,
+      tenant_id: currentAgent.tenant_id,
+      tv: currentAgent.token_version,
+      typ: 'staff'
+    });
+
+    const res = await fetch(`${BASE_URL}/api/users`, {
+      headers: { Authorization: `Bearer ${agentToken}` }
+    });
+    assert(res.status === 200, `Expected 200, got ${res.status}`);
+    const users = await res.json();
+    assert(Array.isArray(users) && users.length > 0, 'Must return array of users');
+
+    for (const u of users) {
+      assert(u.id !== undefined, 'User must have id');
+      assert(u.name !== undefined, 'User must have name');
+      assert(u.role !== undefined, 'User must have role');
+      assert(u.email === undefined, `NEW-07 violation: agent saw user email "${u.email}"`);
+      assert(u.phone === undefined, `NEW-07 violation: agent saw user phone "${u.phone}"`);
+      assert(u.last_login_at === undefined, `NEW-07 violation: agent saw user last_login_at "${u.last_login_at}"`);
+      assert(u.commission_rate === undefined, `NEW-07 violation: agent saw user commission_rate`);
+    }
+
+    // Admin should still see full fields
+    const adminRes = await fetch(`${BASE_URL}/api/users`, {
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    assert(adminRes.status === 200);
+    const adminUsers = await adminRes.json();
+    assert(adminUsers[0].email !== undefined, 'Admin must see user email');
+  });
+
+  // --------------------------------------------------------------------------
+  // P1-03 Tests: TOTP Two-Factor Authentication for Admins & Super Admins
+  // --------------------------------------------------------------------------
+  await runTest('P1-03-01', 'TOTP MFA workflow: setup, enable, login challenge with tempToken, verify, backup codes, disable', async () => {
+    const { verifyTotpCode, base32Decode } = await import('../util/totp.js');
+
+    const currentAdmin = await one('SELECT id, email, role, tenant_id, token_version FROM users WHERE id = 1');
+    const adminToken = makeToken({
+      sub: currentAdmin.id,
+      role: currentAdmin.role,
+      tenant_id: currentAdmin.tenant_id,
+      tv: currentAdmin.token_version,
+      typ: 'staff'
+    });
+
+    // 1. Setup MFA as admin
+    const setupRes = await fetch(`${BASE_URL}/api/auth/mfa/setup`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`
+      }
+    });
+    assert(setupRes.status === 200, `Expected 200 from mfa/setup, got ${setupRes.status}`);
+    const setupData = await setupRes.json();
+    assert(setupData.secret && setupData.secret.length >= 16, 'Setup must return Base32 secret');
+    assert(setupData.otpauthUrl && setupData.otpauthUrl.startsWith('otpauth://totp/'), 'Setup must return otpauth URL');
+    assert(Array.isArray(setupData.backupCodes) && setupData.backupCodes.length === 10, 'Setup must return 10 backup codes');
+
+    // 2. Generate valid TOTP code for the secret using HMAC
+    const crypto = await import('crypto');
+    const secretBuf = base32Decode(setupData.secret);
+    const currentStep = Math.floor(Date.now() / 1000 / 30);
+    const counterBuf = Buffer.alloc(8);
+    counterBuf.writeBigInt64BE(BigInt(currentStep), 0);
+    const hmac = crypto.createHmac('sha1', secretBuf).update(counterBuf).digest();
+    const offset = hmac[hmac.length - 1] & 0xf;
+    const codeNum = (
+      ((hmac[offset] & 0x7f) << 24) |
+      ((hmac[offset + 1] & 0xff) << 16) |
+      ((hmac[offset + 2] & 0xff) << 8) |
+      (hmac[offset + 3] & 0xff)
+    ) % 1000000;
+    const validCode = codeNum.toString().padStart(6, '0');
+
+    // Invalid code fails enable
+    const invalidEnableRes = await fetch(`${BASE_URL}/api/auth/mfa/enable`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`
+      },
+      body: JSON.stringify({ code: '000000' })
+    });
+    assert(invalidEnableRes.status === 400, 'Invalid TOTP code must fail enable');
+
+    // Valid code succeeds enable
+    const validEnableRes = await fetch(`${BASE_URL}/api/auth/mfa/enable`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`
+      },
+      body: JSON.stringify({ code: validCode })
+    });
+    assert(validEnableRes.status === 200, `Expected 200 on valid enable, got ${validEnableRes.status}`);
+
+    // 3. Login challenge: logging in with password only now returns mfaRequired + tempToken
+    const loginRes = await fetch(`${BASE_URL}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: tokens.tenant1Admin.user.email,
+        password: 'admin123'
+      })
+    });
+    assert(loginRes.status === 200);
+    const loginData = await loginRes.json();
+    assert(loginData.mfaRequired === true, 'Login must challenge for MFA when mfa_enabled is true');
+    assert(loginData.tempToken && loginData.tempToken.length > 20, 'Login must return temporary single-purpose token');
+
+    // 4. Verify login via /api/auth/mfa/verify using backup code
+    const firstBackupCode = setupData.backupCodes[0];
+    const verifyRes = await fetch(`${BASE_URL}/api/auth/mfa/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        tempToken: loginData.tempToken,
+        code: firstBackupCode
+      })
+    });
+    assert(verifyRes.status === 200, `Expected 200 on backup code verify, got ${verifyRes.status}`);
+    const verifyCookies = verifyRes.headers.get('set-cookie') || '';
+    assert(verifyCookies.includes('auth_token='), 'Must set auth_token cookie after MFA verification');
+
+    // Used backup code cannot be reused
+    const reusedVerifyRes = await fetch(`${BASE_URL}/api/auth/mfa/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        tempToken: loginData.tempToken,
+        code: firstBackupCode
+      })
+    });
+    assert(reusedVerifyRes.status === 401, 'Reused backup code must be rejected');
+
+    // 5. Disable MFA
+    const disableRes = await fetch(`${BASE_URL}/api/auth/mfa/disable`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`
+      },
+      body: JSON.stringify({
+        password: 'admin123'
+      })
+    });
+    assert(disableRes.status === 200, `Expected 200 on mfa/disable, got ${disableRes.status}`);
+    const userRow = await one('SELECT mfa_enabled, mfa_secret FROM users WHERE id = $1', [tokens.tenant1Admin.user.id]);
+    assert(userRow.mfa_enabled === false, 'mfa_enabled must be false after disable');
+    assert(userRow.mfa_secret === null, 'mfa_secret must be cleared after disable');
+  });
+
+  // --------------------------------------------------------------------------
+  // P1-10 Tests: MIME / Magic Bytes Sniffing & Binary Executable Rejection
+  // --------------------------------------------------------------------------
+  await runTest('P1-10-01', 'validateMagicBytes rejects executable binaries (PE/MZ, ELF) disguised as images or documents', async () => {
+    const { validateMagicBytes } = await import('../services/mediaService.js');
+
+    // Fake Windows PE/MZ binary disguised as JPG
+    const fakeExe = Buffer.from([0x4d, 0x5a, 0x90, 0x00, 0x03, 0x00]);
+    let caughtExe = false;
+    try {
+      validateMagicBytes(fakeExe, 'malware.jpg');
+    } catch (err) {
+      caughtExe = true;
+      assert(err.message.includes('Binary executable payloads are strictly prohibited'), `Unexpected message: ${err.message}`);
+    }
+    assert(caughtExe, 'Must reject PE executable binary');
+
+    // Fake ELF Linux binary disguised as PDF
+    const fakeElf = Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0x02, 0x01]);
+    let caughtElf = false;
+    try {
+      validateMagicBytes(fakeElf, 'document.pdf');
+    } catch (err) {
+      caughtElf = true;
+      assert(err.message.includes('Binary executable payloads are strictly prohibited'));
+    }
+    assert(caughtElf, 'Must reject ELF binary');
+
+    // Valid JPEG header
+    const validJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+    assert(validateMagicBytes(validJpeg, 'photo.jpg') === true, 'Must allow valid JPEG');
+  });
+
+  // --------------------------------------------------------------------------
+  // P1-11 Tests: Uploads private file caching
+  // --------------------------------------------------------------------------
+  await runTest('P1-11-01', '/uploads fast in-memory cache blocks private file access without redundant database hits', async () => {
+    // Attempt to access private document via /uploads
+    const res1 = await fetch(`${BASE_URL}/uploads/private-test-file-999.pdf`);
+    // Should be rejected or 404/403
+    assert([403, 404].includes(res1.status), `Expected 403 or 404, got ${res1.status}`);
+
+    const res2 = await fetch(`${BASE_URL}/uploads/private-test-file-999.pdf`);
+    assert([403, 404].includes(res2.status), `Cached response should return 403 or 404, got ${res2.status}`);
+  });
+
   console.log('\n========================================================');
   console.log(`Results: ${passedCount} passed, ${failedCount} failed`);
   console.log('========================================================\n');

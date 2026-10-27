@@ -171,7 +171,7 @@ export async function createH5Order({ orderId, amount, title, notifyUrl = TELEBI
     outTradeNo: orderId,
     subject: title || 'CRM Subscription',
     totalAmount: formattedAmount,
-    receiveName: 'NATSTONE CRM Platforms',
+    receiveName: process.env.TELEBIRR_RECEIVE_NAME || config.platformName || 'Real Estate CRM Platform',
     notifyUrl,
     returnUrl,
     timestamp,
@@ -303,29 +303,32 @@ export async function processPaymentSuccess({ telebirrOrderId, tradeNo = null, t
       return { ok: true, alreadyProcessed: true, transaction: tx };
     }
 
-    // Amount verification: webhook totalAmount MUST match stored transaction amount
-    if (totalAmount !== null && totalAmount !== undefined) {
-      const receivedAmount = Number(totalAmount).toFixed(2);
-      const storedAmount = Number(tx.amount).toFixed(2);
-      if (receivedAmount !== storedAmount) {
-        logger.error(`[Telebirr Webhook] 🚨 FRAUD SUSPECTED: Amount mismatch for order ${telebirrOrderId}. Stored: ${storedAmount}, Received: ${receivedAmount}`);
-        await client.query(
-          `UPDATE payment_transactions
-           SET status = 'fraud_suspected', raw_response = $1, verified_at = now()
-           WHERE id = $2`,
-          [JSON.stringify(rawData), tx.id]
-        );
-        return {
-          ok: false,
-          fraudSuspected: true,
-          error: `Amount mismatch: expected ${storedAmount} ETB, received ${receivedAmount} ETB`
-        };
-      }
+    // Amount verification: webhook totalAmount is mandatory and MUST match stored transaction amount (NEW-04)
+    if (totalAmount === null || totalAmount === undefined || isNaN(Number(totalAmount))) {
+      logger.error(`[Telebirr Webhook] Missing or invalid totalAmount in callback for order ${telebirrOrderId}`);
+      return { ok: false, error: 'Mandatory totalAmount missing or invalid in callback payload' };
+    }
+
+    const receivedAmount = Number(totalAmount).toFixed(2);
+    const storedAmount = Number(tx.amount).toFixed(2);
+    if (receivedAmount !== storedAmount) {
+      logger.error(`[Telebirr Webhook] 🚨 FRAUD SUSPECTED: Amount mismatch for order ${telebirrOrderId}. Stored: ${storedAmount}, Received: ${receivedAmount}`);
+      await client.query(
+        `UPDATE payment_transactions
+         SET status = 'fraud_suspected', raw_response = $1, verified_at = now()
+         WHERE id = $2`,
+        [JSON.stringify(rawData), tx.id]
+      );
+      return {
+        ok: false,
+        fraudSuspected: true,
+        error: `Amount mismatch: expected ${storedAmount} ETB, received ${receivedAmount} ETB`
+      };
     }
 
     // App ID verification: if appId provided in payload and configured, verify match
     const configuredAppId = process.env.TELEBIRR_APP_ID || TELEBIRR_APP_ID;
-    if (appId && configuredAppId && appId !== configuredAppId && process.env.NODE_ENV === 'production') {
+    if (appId && configuredAppId && appId !== configuredAppId) {
       logger.error(`[Telebirr Webhook] 🚨 FRAUD SUSPECTED: App ID mismatch for order ${telebirrOrderId}. Expected: ${configuredAppId}, Received: ${appId}`);
       await client.query(
         `UPDATE payment_transactions
@@ -362,8 +365,8 @@ export async function processPaymentSuccess({ telebirrOrderId, tradeNo = null, t
     );
 
     const now = new Date();
-    // Default 30 days subscription duration (or 365 for annual transactions)
-    const isAnnual = tx.amount >= (plan?.price_annual || (plan?.price_monthly ? plan.price_monthly * 9 : 999999));
+    // Deterministic duration from explicit transaction billing_cycle or explicit annual price, no magic multipliers (NEW-04)
+    const isAnnual = tx.billing_cycle === 'annual' || (plan?.price_annual && Number(tx.amount) >= Number(plan.price_annual));
     const durationDays = isAnnual ? 365 : 30;
 
     let newPeriodStart = now;

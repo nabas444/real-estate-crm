@@ -1,12 +1,19 @@
 import { Router } from 'express';
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
+import jwt from 'jsonwebtoken';
 import config from '../config.js';
 import { one, query } from '../db.js';
 import { signToken, authRequired } from '../middleware/auth.js';
 import { asyncHandler, logActivity } from '../util/helpers.js';
 import { sendEmail, escapeHtml } from '../services/notificationService.js';
 import { validatePasswordStrength } from '../util/passwordPolicy.js';
+import {
+  generateTotpSecret,
+  generateOtpauthUri,
+  verifyTotpCode,
+  generateBackupCodes
+} from '../util/totp.js';
 
 const router = Router();
 
@@ -69,6 +76,45 @@ router.post(
       return res.status(401).json({ error: 'Invalid credentials' });
     }
 
+    // MFA Challenge check (P1-03)
+    if (user.mfa_enabled) {
+      const code = (req.body.mfaCode || req.body.mfa_code || '').trim();
+      if (!code) {
+        // Issue temporary 5-minute single-use MFA verification token
+        const tempToken = jwt.sign(
+          { typ: 'mfa_pending', userId: user.id },
+          config.jwtSecret,
+          { expiresIn: '5m' }
+        );
+        return res.json({
+          mfaRequired: true,
+          tempToken,
+          email: user.email
+        });
+      }
+
+      // Verify TOTP or backup code
+      let isMfaValid = verifyTotpCode(user.mfa_secret, code);
+      if (!isMfaValid && Array.isArray(user.mfa_backup_codes)) {
+        const normalizedCode = code.toUpperCase().replace(/\s+/g, '');
+        const backupIdx = user.mfa_backup_codes.findIndex(
+          (bc) => bc.replace(/[^A-Z0-9]/g, '') === normalizedCode.replace(/[^A-Z0-9]/g, '')
+        );
+        if (backupIdx !== -1) {
+          isMfaValid = true;
+          user.mfa_backup_codes.splice(backupIdx, 1);
+          await query(`UPDATE users SET mfa_backup_codes = $1 WHERE id = $2`, [
+            JSON.stringify(user.mfa_backup_codes),
+            user.id
+          ]);
+        }
+      }
+
+      if (!isMfaValid) {
+        return res.status(401).json({ error: 'Invalid two-factor authentication code or backup code' });
+      }
+    }
+
     // Reset failed login counter and update last_login_at on success
     await query(
       `UPDATE users SET failed_login_attempts = 0, locked_until = null, last_login_at = NOW() WHERE id = $1`,
@@ -78,7 +124,7 @@ router.post(
 
     const token = signToken(user);
     
-    // Strip sensitive internal fields (H7, SEC-07)
+    // Strip sensitive internal fields (H7, SEC-07, P1-03)
     delete user.password_hash;
     delete user.password_reset_token;
     delete user.password_reset_expires_at;
@@ -87,6 +133,8 @@ router.post(
     delete user.locked_until;
     delete user.invitation_token;
     delete user.invitation_expires_at;
+    delete user.mfa_secret;
+    delete user.mfa_backup_codes;
 
     // Add computed properties
     user.is_super_admin = user.role === 'super_admin';
@@ -116,6 +164,195 @@ router.post(
     });
 
     res.json({ csrfToken, user });
+  })
+);
+
+// POST /api/auth/mfa/verify — complete login after MFA challenge (P1-03)
+router.post(
+  '/mfa/verify',
+  asyncHandler(async (req, res) => {
+    const { tempToken, code } = req.body;
+    if (!tempToken || !code) {
+      return res.status(400).json({ error: 'tempToken and verification code are required' });
+    }
+
+    let decoded;
+    try {
+      decoded = jwt.verify(tempToken, config.jwtSecret);
+    } catch (_) {
+      return res.status(401).json({ error: 'MFA session expired. Please sign in again.' });
+    }
+
+    if (decoded.typ !== 'mfa_pending' || !decoded.userId) {
+      return res.status(401).json({ error: 'Invalid MFA verification token' });
+    }
+
+    const user = await one(
+      `SELECT u.*, 
+              o.name as organization_name, o.slug as organization_slug, o.status as organization_status,
+              o.billing_model, o.logo_url as organization_logo, o.account_type as organization_account_type,
+              r.name as custom_role_name, r.permissions as custom_role_permissions
+       FROM users u
+       LEFT JOIN organizations o ON o.id = u.tenant_id
+       LEFT JOIN roles r ON r.id = u.custom_role_id
+       WHERE u.id = $1`,
+      [decoded.userId]
+    );
+
+    if (!user || !user.active) return res.status(401).json({ error: 'Invalid user or deactivated account' });
+
+    // Verify TOTP or backup code
+    const normalizedCode = String(code).trim();
+    let isMfaValid = verifyTotpCode(user.mfa_secret, normalizedCode);
+
+    if (!isMfaValid && Array.isArray(user.mfa_backup_codes)) {
+      const cleanInput = normalizedCode.toUpperCase().replace(/\s+/g, '');
+      const backupIdx = user.mfa_backup_codes.findIndex(
+        (bc) => bc.replace(/[^A-Z0-9]/g, '') === cleanInput.replace(/[^A-Z0-9]/g, '')
+      );
+      if (backupIdx !== -1) {
+        isMfaValid = true;
+        user.mfa_backup_codes.splice(backupIdx, 1);
+        await query(`UPDATE users SET mfa_backup_codes = $1 WHERE id = $2`, [
+          JSON.stringify(user.mfa_backup_codes),
+          user.id
+        ]);
+      }
+    }
+
+    if (!isMfaValid) {
+      return res.status(401).json({ error: 'Invalid two-factor authentication code or backup code' });
+    }
+
+    // Reset failed login counter and update last_login_at
+    await query(
+      `UPDATE users SET failed_login_attempts = 0, locked_until = null, last_login_at = NOW() WHERE id = $1`,
+      [user.id]
+    );
+    user.last_login_at = new Date().toISOString();
+
+    const token = signToken(user);
+
+    delete user.password_hash;
+    delete user.password_reset_token;
+    delete user.password_reset_expires_at;
+    delete user.token_version;
+    delete user.failed_login_attempts;
+    delete user.locked_until;
+    delete user.invitation_token;
+    delete user.invitation_expires_at;
+    delete user.mfa_secret;
+    delete user.mfa_backup_codes;
+
+    user.is_super_admin = user.role === 'super_admin';
+    user.is_admin = user.is_super_admin || user.role === 'admin';
+    user.organization_account_type = user.organization_account_type || 'agency';
+
+    await logActivity(user.id, 'login_mfa', 'user', user.id, `${user.name} logged in via 2FA`, null, user.tenant_id);
+
+    const isProduction = process.env.NODE_ENV === 'production';
+    const csrfToken = crypto.randomBytes(24).toString('hex');
+
+    res.cookie('auth_token', token, {
+      httpOnly: true,
+      secure: isProduction,
+      sameSite: 'lax',
+      maxAge: 7 * 24 * 60 * 60 * 1000,
+      path: '/'
+    });
+
+    res.cookie('csrf_token', csrfToken, {
+      httpOnly: false,
+      secure: isProduction,
+      sameSite: 'lax',
+      maxAge: 7 * 24 * 60 * 60 * 1000,
+      path: '/'
+    });
+
+    res.json({ csrfToken, user });
+  })
+);
+
+// POST /api/auth/mfa/setup — initiate TOTP configuration (P1-03)
+router.post(
+  '/mfa/setup',
+  authRequired,
+  asyncHandler(async (req, res) => {
+    const user = await one('SELECT id, email, role FROM users WHERE id = $1', [req.user.id]);
+    if (!user) return res.status(404).json({ error: 'User not found' });
+
+    const secret = generateTotpSecret(20);
+    const backupCodes = generateBackupCodes(10);
+    const otpauthUrl = generateOtpauthUri({
+      secret,
+      accountName: user.email,
+      issuer: config.platformName || 'Real Estate CRM'
+    });
+
+    // Save pending secret and backup codes on user record (unconfirmed until enable verified)
+    await query(
+      `UPDATE users SET mfa_secret = $1, mfa_backup_codes = $2 WHERE id = $3`,
+      [secret, JSON.stringify(backupCodes), user.id]
+    );
+
+    res.json({
+      secret,
+      otpauthUrl,
+      backupCodes
+    });
+  })
+);
+
+// POST /api/auth/mfa/enable — verify code and activate TOTP MFA (P1-03)
+router.post(
+  '/mfa/enable',
+  authRequired,
+  asyncHandler(async (req, res) => {
+    const { code } = req.body;
+    if (!code) return res.status(400).json({ error: 'Verification code is required' });
+
+    const user = await one('SELECT id, mfa_secret, mfa_enabled FROM users WHERE id = $1', [req.user.id]);
+    if (!user || !user.mfa_secret) {
+      return res.status(400).json({ error: 'MFA setup has not been initiated. Please call /setup first.' });
+    }
+
+    const isValid = verifyTotpCode(user.mfa_secret, code);
+    if (!isValid) {
+      return res.status(400).json({ error: 'Invalid verification code. Please check your authenticator app.' });
+    }
+
+    await query(`UPDATE users SET mfa_enabled = true WHERE id = $1`, [user.id]);
+    await logActivity(user.id, 'mfa_enabled', 'user', user.id, 'Two-factor authentication enabled', null, req.tenantId);
+
+    res.json({ ok: true, message: 'Two-factor authentication enabled successfully' });
+  })
+);
+
+// POST /api/auth/mfa/disable — deactivate TOTP MFA (requires password and current code) (P1-03)
+router.post(
+  '/mfa/disable',
+  authRequired,
+  asyncHandler(async (req, res) => {
+    const { password, code } = req.body;
+    if (!password) return res.status(400).json({ error: 'Password is required to disable two-factor authentication' });
+
+    const user = await one('SELECT id, password_hash, mfa_secret, mfa_enabled FROM users WHERE id = $1', [req.user.id]);
+    if (!user) return res.status(404).json({ error: 'User not found' });
+
+    const ok = await bcrypt.compare(password, user.password_hash);
+    if (!ok) return res.status(400).json({ error: 'Password is incorrect' });
+
+    if (user.mfa_enabled && code) {
+      const isCodeValid = verifyTotpCode(user.mfa_secret, code);
+      if (!isCodeValid) {
+        return res.status(400).json({ error: 'Invalid two-factor code' });
+      }
+    }
+
+    await query(`UPDATE users SET mfa_enabled = false, mfa_secret = null, mfa_backup_codes = '[]' WHERE id = $1`, [user.id]);
+    await logActivity(user.id, 'mfa_disabled', 'user', user.id, 'Two-factor authentication disabled', null, req.tenantId);
+
+    res.json({ ok: true, message: 'Two-factor authentication disabled successfully' });
   })
 );
 

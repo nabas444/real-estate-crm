@@ -75,10 +75,10 @@ router.post(
     const tx = await one(
       `INSERT INTO payment_transactions (
          subscription_id, agency_id, plan_code, amount, currency,
-         telebirr_order_id, status, payment_url, created_at
-       ) VALUES ($1, $2, $3, $4, 'ETB', $5, 'pending', $6, now())
-       RETURNING id, subscription_id, agency_id, plan_code, amount, telebirr_order_id, status, payment_url, created_at`,
-      [existingSub?.id || null, agencyId, planCode, amount, orderId, h5Order.paymentUrl]
+         telebirr_order_id, status, payment_url, billing_cycle, created_at
+       ) VALUES ($1, $2, $3, $4, 'ETB', $5, 'pending', $6, $7, now())
+       RETURNING id, subscription_id, agency_id, plan_code, amount, telebirr_order_id, status, payment_url, billing_cycle, created_at`,
+      [existingSub?.id || null, agencyId, planCode, amount, orderId, h5Order.paymentUrl, billingCycle || 'monthly']
     );
 
     res.status(201).json({

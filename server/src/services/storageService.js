@@ -17,7 +17,8 @@ import {
   isProcessableImage,
   isVideo,
   processImageVariants,
-  transcodeVideo
+  transcodeVideo,
+  validateMagicBytes
 } from './mediaService.js';
 
 // Initialize S3 Client if configured
@@ -144,6 +145,9 @@ export async function uploadFile({
   tenantId = null,
   isPrivate = false
 }) {
+  // 0. Server-side MIME & Magic-byte sniffing against executable & extension spoofing (P1-10)
+  validateMagicBytes(buffer, originalname);
+
   let fileBuffer = buffer;
   const isSvg = mimetype === 'image/svg+xml' || originalname.toLowerCase().endsWith('.svg');
 

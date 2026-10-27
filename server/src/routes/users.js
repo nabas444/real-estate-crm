@@ -33,7 +33,26 @@ router.get(
        ${where} ORDER BY u.name`,
       vals
     );
-    const isAdmin = req.isSuperAdmin || req.user.role === 'admin';
+
+    const isPrivilegedStaff = req.isSuperAdmin || ['admin', 'manager'].includes(req.user?.role);
+    const isAdmin = req.isSuperAdmin || req.user?.role === 'admin';
+
+    if (!isPrivilegedStaff) {
+      // Data minimisation for agents, receptionists and other non-manager roles (NEW-07)
+      // Exposes only essential identification fields required for assignment dropdowns
+      const minimized = rows.map((u) => ({
+        id: u.id,
+        name: u.name,
+        role: u.role,
+        title: u.title,
+        avatar_url: u.avatar_url,
+        active: u.active,
+        tenant_id: u.tenant_id,
+        organization_name: u.organization_name
+      }));
+      return res.json(minimized);
+    }
+
     if (!isAdmin) {
       for (const row of rows) {
         delete row.commission_rate;
