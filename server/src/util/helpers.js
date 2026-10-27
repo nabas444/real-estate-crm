@@ -124,15 +124,35 @@ export async function notify(optsOrUserId, type, title, body, link, tenantId) {
 }
 
 /**
+ * Reject unknown fields in update payloads (P1-09)
+ */
+export function assertAllowedFields(fields, allowed) {
+  if (!fields || typeof fields !== 'object' || !Array.isArray(allowed)) return;
+  const unknown = Object.keys(fields).filter((k) => !allowed.includes(k));
+  if (unknown.length > 0) {
+    const err = new Error(`Unknown or unpermitted field(s): ${unknown.join(', ')}`);
+    err.status = 400;
+    throw err;
+  }
+}
+
+/**
  * Build a dynamic UPDATE SET clause from an object of allowed fields.
  * Returns { clause, values, nextIndex }. Skips undefined values.
+ * Supports strict rejection of unpermitted fields via options.rejectUnknown (P1-09).
  */
-export function buildUpdate(fields, allowed, startIndex = 1) {
+export function buildUpdate(fields, allowed, startIndex = 1, options = {}) {
+  const allowList = Array.isArray(allowed) ? allowed : Object.keys(fields || {});
+  
+  if (options.strict || options.rejectUnknown) {
+    assertAllowedFields(fields, allowList);
+  }
+
   const sets = [];
   const values = [];
   let i = startIndex;
-  for (const key of allowed) {
-    if (fields[key] !== undefined) {
+  for (const key of allowList) {
+    if (fields && fields[key] !== undefined) {
       sets.push(`${key} = $${i}`);
       values.push(fields[key] === '' ? null : fields[key]);
       i += 1;

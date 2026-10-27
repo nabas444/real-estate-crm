@@ -14,7 +14,8 @@
     "db:backup": "node src/scripts/backup.js",
     "db:restore": "node src/scripts/restore.js",
     "test": "node src/scripts/test-security-regressions.js",
-    "test:stage1": "node src/scripts/test-stage1-fresh-db-smoke.js"
+    "test:stage1": "node src/scripts/test-stage1-fresh-db-smoke.js",
+    "test:concurrency": "node src/scripts/tests/test-concurrency.js"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1135.0",

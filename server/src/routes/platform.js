@@ -835,8 +835,9 @@ router.post(
       return res.status(400).json({ error: 'Tenant ID and amount are required' });
     }
 
-    const countRes = await one('SELECT COUNT(*)::int AS count FROM invoices');
-    const invoiceNumber = `INV-${new Date().getFullYear()}-${String((countRes?.count || 0) + 1001).padStart(5, '0')}`;
+    // Sequential gap-free atomic invoice numbering (LEGAL-04)
+    const seqRes = await one("SELECT nextval('invoice_number_seq') AS num");
+    const invoiceNumber = `INV-${new Date().getFullYear()}-${String(seqRes.num).padStart(5, '0')}`;
 
     const invoice = await one(`
       INSERT INTO invoices (

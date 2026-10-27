@@ -1,10 +1,8 @@
 import dotenv from 'dotenv';
+import { enforceEnvironmentValidation } from './util/envValidator.js';
 dotenv.config();
 
-if (!process.env.JWT_SECRET) {
-  console.error('FATAL: JWT_SECRET environment variable is not set. Exiting process.');
-  process.exit(1);
-}
+enforceEnvironmentValidation();
 
 const useDatabaseUrl = Boolean(
   process.env.DATABASE_URL &&

@@ -1238,7 +1238,7 @@ async function runAll() {
   });
 
   // ── NEW-01: Marketplace Columns Migration & Public Listings Verification ──
-  const { runMarketplaceColumnsMigration } = await import('./migrate-marketplace-columns.js');
+  const { runMarketplaceColumnsMigration } = await import('./migrations/migrate-marketplace-columns.js');
   await runMarketplaceColumnsMigration();
 
   await runTest('NEW-01-01', 'marketplace columns exist on properties with correct default values and types', async () => {
@@ -3723,6 +3723,114 @@ async function runAll() {
 
     const res2 = await fetch(`${BASE_URL}/uploads/private-test-file-999.pdf`);
     assert([403, 404].includes(res2.status), `Cached response should return 403 or 404, got ${res2.status}`);
+  });
+
+  // --------------------------------------------------------------------------
+  // LEGAL-02 Tests: GDPR Client Data Export & Anonymization
+  // --------------------------------------------------------------------------
+  await runTest('LEGAL-02-01', 'GET /api/clients/:id/export returns full structured GDPR data package with attachment header', async () => {
+    const admin = await one("SELECT id, role, tenant_id, token_version FROM users WHERE role = 'admin' AND tenant_id = 1 LIMIT 1");
+    const adminToken = jwt.sign(
+      { sub: admin.id, role: admin.role, tenant_id: admin.tenant_id, tv: admin.token_version, typ: 'staff' },
+      config.jwtSecret,
+      { expiresIn: '1h' }
+    );
+
+    // Create a test client with profile, message, and deal
+    const client = await one(
+      `INSERT INTO clients (tenant_id, name, email, phone, type, notes)
+       VALUES (1, 'GDPR Test Subject', 'gdpr.export@example.com', '+251911223344', 'buyer', 'Confidential client notes')
+       RETURNING id`
+    );
+
+    await query(
+      `INSERT INTO client_messages (client_id, agent_id, tenant_id, sender_type, sender_name, message)
+       VALUES ($1, $2, 1, 'agent', 'Agent Smith', 'Important contract discussion')`,
+      [client.id, admin.id]
+    );
+
+    const res = await fetch(`${BASE_URL}/api/clients/${client.id}/export`, {
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+
+    assert(res.status === 200, `Expected 200, got ${res.status}`);
+    const disposition = res.headers.get('content-disposition');
+    assert(disposition && disposition.includes('attachment'), 'Export must have attachment Content-Disposition');
+
+    const json = await res.json();
+    assert(json.export_version === '1.0', 'Expected export_version 1.0');
+    assert(json.client.profile.email === 'gdpr.export@example.com', 'Export must include profile data');
+    assert(json.client.messages.length >= 1, 'Export must include communications');
+  });
+
+  await runTest('LEGAL-02-02', 'POST /api/clients/:id/anonymize redacts client PII while retaining ledger integrity', async () => {
+    const admin = await one("SELECT id, role, tenant_id, token_version FROM users WHERE role = 'admin' AND tenant_id = 1 LIMIT 1");
+    const adminToken = jwt.sign(
+      { sub: admin.id, role: admin.role, tenant_id: admin.tenant_id, tv: admin.token_version, typ: 'staff' },
+      config.jwtSecret,
+      { expiresIn: '1h' }
+    );
+
+    const client = await one(
+      `INSERT INTO clients (tenant_id, name, email, phone, type, notes)
+       VALUES (1, 'Erasure Candidate', 'erasure.test@example.com', '+251944556677', 'buyer', 'PII to be deleted')
+       RETURNING id`
+    );
+
+    await query(
+      `INSERT INTO client_messages (client_id, agent_id, tenant_id, sender_type, sender_name, message)
+       VALUES ($1, $2, 1, 'client', 'Erasure Candidate', 'My personal message body')`,
+      [client.id, admin.id]
+    );
+
+    const res = await fetch(`${BASE_URL}/api/clients/${client.id}/anonymize`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}`, 'Content-Type': 'application/json' }
+    });
+
+    assert(res.status === 200, `Expected 200, got ${res.status}`);
+
+    // Verify DB state
+    const anonymized = await one('SELECT * FROM clients WHERE id = $1', [client.id]);
+    assert(anonymized.name.startsWith('Anonymized Client'), 'Name must be anonymized');
+    assert(anonymized.phone === null, 'Phone must be nulled');
+    assert(anonymized.email.includes('@privacy.redacted.local'), 'Email must be redacted');
+    assert(anonymized.notes.includes('ANONYMIZED'), 'Notes must be replaced with redaction notice');
+
+    const msg = await one('SELECT message FROM client_messages WHERE client_id = $1', [client.id]);
+    assert(msg.message.includes('REDACTED PURSUANT TO DATA ERASURE'), 'Message text must be purged');
+  });
+
+  await runTest('LEGAL-04-01', 'Sequential gap-free atomic invoice numbering under concurrency', async () => {
+    const superAdmin = await one("SELECT id, role, tenant_id, token_version FROM users WHERE role = 'super_admin' LIMIT 1");
+    const superToken = jwt.sign(
+      { sub: superAdmin.id, role: superAdmin.role, tenant_id: superAdmin.tenant_id, tv: superAdmin.token_version, typ: 'staff' },
+      config.jwtSecret,
+      { expiresIn: '1h' }
+    );
+
+    // Create 2 invoices concurrently
+    const [res1, res2] = await Promise.all([
+      fetch(`${BASE_URL}/api/platform/invoices`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${superToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tenant_id: 1, amount: 2500, currency: 'USD' })
+      }),
+      fetch(`${BASE_URL}/api/platform/invoices`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${superToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tenant_id: 1, amount: 3500, currency: 'USD' })
+      })
+    ]);
+
+    assert(res1.status === 201 && res2.status === 201, 'Both invoices must be created with 201');
+    const inv1 = await res1.json();
+    const inv2 = await res2.json();
+
+    assert(inv1.invoice_number !== inv2.invoice_number, 'Invoice numbers must be distinct');
+    const num1 = parseInt(inv1.invoice_number.split('-').pop(), 10);
+    const num2 = parseInt(inv2.invoice_number.split('-').pop(), 10);
+    assert(Math.abs(num1 - num2) === 1, `Invoice sequence numbers must be consecutive, got: ${num1} and ${num2}`);
   });
 
   console.log('\n========================================================');

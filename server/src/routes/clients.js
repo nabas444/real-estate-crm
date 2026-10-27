@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { one, many, query } from '../db.js';
+import { one, many, query, withTransaction } from '../db.js';
 import { authRequired, requirePermission, hasPermission } from '../middleware/auth.js';
 import { asyncHandler, logActivity, buildUpdate } from '../util/helpers.js';
 import { validateTenantForeignKeys, verifyTenantOwnership } from '../util/tenantGuard.js';
@@ -318,6 +318,140 @@ router.post(
     });
 
     res.status(201).json(created);
+  })
+);
+
+// ── GDPR & PRIVACY DATA-SUBJECT RIGHTS (LEGAL-02) ───────────────────────────
+
+// GET /api/clients/:id/export — Export all personal data relating to a client
+router.get(
+  '/:id/export',
+  requirePermission('clients:read'),
+  asyncHandler(async (req, res) => {
+    const clientId = req.params.id;
+    const conds = ['c.id = $1'];
+    const vals = [clientId];
+    if (req.tenantId) {
+      vals.push(req.tenantId);
+      conds.push(`c.tenant_id = $${vals.length}`);
+    }
+
+    const client = await one(
+      `SELECT c.*, u.name AS agent_name, u.email AS agent_email
+       FROM clients c
+       LEFT JOIN users u ON u.id = c.assigned_agent_id
+       WHERE ${conds.join(' AND ')}`,
+      vals
+    );
+    if (!client) return res.status(404).json({ error: 'Client not found or unauthorized' });
+
+    if (!isPrivilegedRole(req.user) && !hasPermission(req.user, 'clients:view_all') && req.user.role === 'agent') {
+      if (client.assigned_agent_id && Number(client.assigned_agent_id) !== Number(req.user.id)) {
+        return res.status(404).json({ error: 'Client not found or unauthorized' });
+      }
+    }
+
+    const [deals, appointments, messages, files] = await Promise.all([
+      many('SELECT id, title, stage, value, commission, currency, expected_close, created_at FROM deals WHERE client_id = $1', [clientId]),
+      many('SELECT id, title, type, starts_at, ends_at, location, status, notes, created_at FROM appointments WHERE client_id = $1', [clientId]),
+      many('SELECT id, sender_type, sender_name, message, created_at FROM client_messages WHERE client_id = $1 ORDER BY created_at ASC', [clientId]),
+      many('SELECT id, original_name, mime_type, size, created_at FROM files WHERE entity_type = \'client\' AND entity_id = $1', [clientId])
+    ]);
+
+    const exportPayload = {
+      export_version: '1.0',
+      exported_at: new Date().toISOString(),
+      requested_by: {
+        user_id: req.user.id,
+        name: req.user.name,
+        role: req.user.role
+      },
+      client: {
+        profile: client,
+        deals,
+        appointments,
+        messages,
+        documents: files
+      }
+    };
+
+    await logActivity({
+      userId: req.user.id,
+      action: 'export',
+      entityType: 'client',
+      entityId: clientId,
+      description: `${req.user.name} exported GDPR data package for client ${client.name}`,
+      tenantId: client.tenant_id
+    });
+
+    res.setHeader('Content-Type', 'application/json');
+    res.setHeader('Content-Disposition', `attachment; filename="client-export-${clientId}.json"`);
+    res.json(exportPayload);
+  })
+);
+
+// POST /api/clients/:id/anonymize — Right to Be Forgotten / Data Anonymization
+router.post(
+  '/:id/anonymize',
+  requirePermission('clients:delete'),
+  asyncHandler(async (req, res) => {
+    const clientId = req.params.id;
+    const conds = ['id = $1'];
+    const vals = [clientId];
+    if (req.tenantId) {
+      vals.push(req.tenantId);
+      conds.push(`tenant_id = $${vals.length}`);
+    }
+
+    const client = await one(`SELECT * FROM clients WHERE ${conds.join(' AND ')}`, vals);
+    if (!client) return res.status(404).json({ error: 'Client not found or unauthorized' });
+
+    await withTransaction(async (dbClient) => {
+      // 1. Redact core client PII while retaining foreign-key integrity for transactions & audit logs
+      await dbClient.query(
+        `UPDATE clients
+         SET name = $1,
+             email = $2,
+             phone = NULL,
+             address = NULL,
+             company = NULL,
+             notes = '[PERSONAL DATA ANONYMIZED IN ACCORDANCE WITH PRIVACY REGULATIONS]',
+             updated_at = NOW()
+         WHERE id = $3`,
+        [`Anonymized Client #${clientId}`, `anonymized_${clientId}@privacy.redacted.local`, clientId]
+      );
+
+      // 2. Redact communication history messages
+      await dbClient.query(
+        `UPDATE client_messages
+         SET message = '[MESSAGE REDACTED PURSUANT TO DATA ERASURE REQUEST]',
+             sender_name = CASE WHEN sender_type = 'client' THEN 'Anonymized Client' ELSE sender_name END
+         WHERE client_id = $1`,
+        [clientId]
+      );
+
+      // 3. Invalidate active portal access tokens if any exist for this client's original email
+      if (client.email) {
+        await dbClient.query(
+          `DELETE FROM client_portal_tokens WHERE lower(email) = lower($1)`,
+          [client.email]
+        );
+      }
+    });
+
+    await logActivity({
+      userId: req.user.id,
+      action: 'anonymize',
+      entityType: 'client',
+      entityId: clientId,
+      description: `${req.user.name} anonymized personal data for client #${clientId} (Right to be Forgotten)`,
+      tenantId: client.tenant_id
+    });
+
+    res.json({
+      ok: true,
+      message: `Personal data for client #${clientId} has been successfully anonymized in compliance with privacy regulations.`
+    });
   })
 );
 

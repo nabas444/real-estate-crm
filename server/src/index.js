@@ -61,6 +61,7 @@ import { initSubscriptionRemindersCron } from './jobs/subscriptionReminders.js';
 import { initAppointmentRemindersCron } from './jobs/appointmentReminders.js';
 import { initTelebirrReconciliationCron } from './jobs/telebirrReconciliation.js';
 import { initSubscriptionRenewalRemindersCron } from './jobs/subscriptionRenewalReminders.js';
+import { initDataRetentionCron } from './jobs/dataRetentionJob.js';
 import { verifyProductionCredentials } from './util/credentialGuard.js';
 import { verifyTelebirrProductionConfig } from './services/telebirrService.js';
 import { migratePaymentsHardening } from './scripts/migrate-payments-hardening.js';
@@ -379,12 +380,19 @@ app.use((err, req, res, next) => {
     stack: err.stack
   });
 
-  const status = err.status || err.statusCode || (err.message && (err.message.includes('Security validation failed') || err.message.includes('SVG')) ? 400 : 500);
+  const status = err.status || err.statusCode || (err.message && (err.message.includes('Security validation failed') || err.message.includes('SVG') || err.message.includes('unpermitted')) ? 400 : 500);
 
-  res.status(status).json({
+  const errorResponse = {
     error: err.message || 'Server error',
+    code: err.code || (status === 400 ? 'BAD_REQUEST' : (status === 401 ? 'UNAUTHORIZED' : (status === 403 ? 'FORBIDDEN' : (status === 404 ? 'NOT_FOUND' : 'INTERNAL_ERROR')))),
     requestId: reqId
-  });
+  };
+
+  if (err.details) {
+    errorResponse.details = err.details;
+  }
+
+  res.status(status).json(errorResponse);
 });
 
 app.listen(config.port, async () => {
@@ -415,6 +423,9 @@ app.listen(config.port, async () => {
 
     // Automated daily renewal notifications with idempotency log (runs at 07:00 AM)
     initSubscriptionRenewalRemindersCron();
+
+    // Automated daily data lifecycle retention cleanup (runs at 03:00 AM off-peak - OPS-08)
+    initDataRetentionCron();
   } catch (err) {
     logger.error('Startup initialization / migration error on startup:', { error: err.message, stack: err.stack });
     if (process.env.NODE_ENV === 'production') {
