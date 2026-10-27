@@ -2792,6 +2792,95 @@ async function runAll() {
   });
 
   // --------------------------------------------------------------------------
+  // NEW-02 Tests: Elimination of tokens from response bodies and storage
+  // --------------------------------------------------------------------------
+  await runTest('NEW-02-01', 'POST /api/auth/login response body does not return JWT token', async () => {
+    const rawRes = await fetch(`${BASE_URL}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: tokens.tenant1Admin.user.email,
+        password: 'admin123'
+      })
+    });
+    assert(rawRes.status === 200, `Expected 200, got ${rawRes.status}`);
+    const data = await rawRes.json();
+    assert(data.token === undefined, `NEW-02 violation: login response body returned JWT token "${data.token}"! Must be omitted.`);
+    assert(data.user && data.user.id, 'Response must return user object');
+  });
+
+  await runTest('NEW-02-02', 'POST /api/portal/auth/verify response body does not return JWT token and sets portal_token cookie', async () => {
+    // 1. Create a test portal magic token
+    const crypto = await import('crypto');
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+    const client = await one('SELECT id, email, tenant_id FROM clients LIMIT 1');
+    if (!client) return; // skip if no client seeded
+
+    await query(
+      `INSERT INTO client_portal_tokens (client_id, email, token_hash, tenant_id, expires_at)
+       VALUES ($1, $2, $3, $4, NOW() + INTERVAL '1 hour')`,
+      [client.id, client.email, tokenHash, client.tenant_id]
+    );
+
+    // 2. Verify token
+    const verifyRes = await fetch(`${BASE_URL}/api/portal/auth/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: rawToken })
+    });
+
+    assert(verifyRes.status === 200, `Expected 200 on portal verify, got ${verifyRes.status}`);
+    const setCookie = verifyRes.headers.get('set-cookie') || '';
+    assert(setCookie.includes('portal_token='), 'Must set portal_token cookie');
+    assert(setCookie.toLowerCase().includes('httponly'), 'portal_token cookie must be httpOnly');
+
+    const body = await verifyRes.json();
+    assert(body.token === undefined, `NEW-02 violation: portal verify response body returned token "${body.token}"! Must be omitted.`);
+    assert(body.client && body.client.id, 'Response body must return client profile');
+
+    // 3. Test portal logout clears portal_token cookie
+    const portalCookieMatch = setCookie.match(/portal_token=([^;]+)/);
+    const portalTokenCookie = portalCookieMatch ? portalCookieMatch[1] : '';
+    const logoutRes = await fetch(`${BASE_URL}/api/portal/auth/logout`, {
+      method: 'POST',
+      headers: {
+        Cookie: `portal_token=${portalTokenCookie}`
+      }
+    });
+    assert(logoutRes.status === 200, `Expected 200 on portal logout, got ${logoutRes.status}`);
+    const logoutSetCookie = logoutRes.headers.get('set-cookie') || '';
+    assert(
+      logoutSetCookie.includes('portal_token=;') || logoutSetCookie.includes('portal_token=deleted') || logoutSetCookie.includes('Max-Age=0') || logoutSetCookie.includes('Expires='),
+      'portal_token cookie must be cleared on logout'
+    );
+  });
+
+  await runTest('NEW-02-03', 'GET /api/auth/me response body does not expose token or secrets', async () => {
+    const rawRes = await fetch(`${BASE_URL}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: tokens.tenant1Admin.user.email,
+        password: 'admin123'
+      })
+    });
+    const setCookie = rawRes.headers.get('set-cookie') || '';
+    const authMatch = setCookie.match(/auth_token=([^;]+)/);
+    const csrfMatch = setCookie.match(/csrf_token=([^;]+)/);
+
+    const meRes = await fetch(`${BASE_URL}/api/auth/me`, {
+      headers: {
+        Cookie: `auth_token=${authMatch[1]}; csrf_token=${csrfMatch[1]}`
+      }
+    });
+    assert(meRes.status === 200, `Expected 200 from /me, got ${meRes.status}`);
+    const meBody = await meRes.json();
+    assert(meBody.token === undefined, '/me must not return token');
+    assert(meBody.password_hash === undefined, '/me must not return password_hash');
+  });
+
+  // --------------------------------------------------------------------------
   // P1-01 & P1-02 Tests: Rate Limit Keying & Advisory Locks on Background Crons
   // --------------------------------------------------------------------------
   await runTest('P1-01-01', 'Global rate limiter keys by user ID when Bearer token is provided', async () => {

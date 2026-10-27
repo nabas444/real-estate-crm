@@ -1,13 +1,20 @@
-// Thin fetch wrapper with auth-token handling and JSON/FormData support.
+// Thin fetch wrapper with httpOnly cookie auth and X-CSRF-Token support.
 // In dev, Vite proxies /api and /uploads to the backend, so API_BASE is empty.
 const API_BASE = import.meta.env.VITE_API_URL || '';
 
-let authToken = localStorage.getItem('token') || null;
+// Clean up any legacy tokens stored in localStorage to close NEW-02
+try {
+  if (typeof localStorage !== 'undefined') {
+    localStorage.removeItem('token');
+    localStorage.removeItem('client_portal_token');
+  }
+} catch (_) {}
+
+// In-memory token reference for non-cookie fallback only (never persisted to storage)
+let authToken = null;
 
 export function setToken(token) {
-  authToken = token;
-  if (token) localStorage.setItem('token', token);
-  else localStorage.removeItem('token');
+  authToken = token || null;
 }
 
 export function getToken() {
@@ -108,12 +115,11 @@ export const publicApi = {
   delete: (path, body) => request('DELETE', `/public${path}`, body),
 };
 
-let clientPortalToken = localStorage.getItem('client_portal_token') || null;
+// In-memory portal token for non-cookie fallback only (never persisted to storage)
+let clientPortalToken = null;
 
 export function setPortalToken(token) {
-  clientPortalToken = token;
-  if (token) localStorage.setItem('client_portal_token', token);
-  else localStorage.removeItem('client_portal_token');
+  clientPortalToken = token || null;
 }
 
 export function getPortalToken() {

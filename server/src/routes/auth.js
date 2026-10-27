@@ -115,7 +115,7 @@ router.post(
       path: '/'
     });
 
-    res.json({ token, csrfToken, user });
+    res.json({ csrfToken, user });
   })
 );
 

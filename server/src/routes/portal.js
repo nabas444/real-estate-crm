@@ -223,11 +223,30 @@ router.post(
       path: '/'
     });
 
+    const csrfToken = crypto.randomBytes(24).toString('hex');
+    res.cookie('csrf_token', csrfToken, {
+      httpOnly: false,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+      maxAge: 30 * 24 * 60 * 60 * 1000,
+      path: '/'
+    });
+
     res.json({
       ok: true,
-      token: sessionToken,
+      csrfToken,
       client
     });
+  })
+);
+
+// POST /api/portal/auth/logout — clear client portal session cookie
+router.post(
+  '/auth/logout',
+  asyncHandler(async (req, res) => {
+    res.clearCookie('portal_token', { path: '/' });
+    res.clearCookie('csrf_token', { path: '/' });
+    res.json({ ok: true, message: 'Logged out from client portal' });
   })
 );
 

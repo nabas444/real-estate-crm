@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
-import { portalApi, setPortalToken, getPortalToken } from '../api.js';
+import { portalApi } from '../api.js';
 import { money } from '../format.js';
 import Icon from '../components/Icon.jsx';
 import { useToast } from '../components/Toast.jsx';
@@ -10,8 +10,7 @@ export default function ClientPortal() {
   const navigate = useNavigate();
   const toast = useToast();
 
-  const [token, setTokenState] = useState(getPortalToken());
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [verifying, setVerifying] = useState(false);
   const [client, setClient] = useState(null);
 
@@ -36,15 +35,13 @@ export default function ClientPortal() {
   const [submittingReview, setSubmittingReview] = useState(false);
   const [hp, setHp] = useState('');
 
-  // Auto-verify token from URL parameter
+  // Auto-verify token from URL parameter or restore session from httpOnly cookie (NEW-02)
   useEffect(() => {
     const urlToken = searchParams.get('token');
     if (urlToken) {
       setVerifying(true);
       portalApi.post('/auth/verify', { token: urlToken })
         .then((res) => {
-          setPortalToken(res.token);
-          setTokenState(res.token);
           setClient(res.client);
           toast.success('Successfully authenticated! Welcome to your client portal.');
           // Remove token param from URL cleanly
@@ -53,33 +50,31 @@ export default function ClientPortal() {
         .catch((err) => {
           toast.error(err.message || 'Magic link is invalid or has expired.');
         })
-        .finally(() => setVerifying(false));
+        .finally(() => {
+          setVerifying(false);
+          setLoading(false);
+        });
+    } else {
+      // Check existing cookie session
+      portalApi.get('/me')
+        .then((data) => {
+          setClient(data);
+        })
+        .catch(() => {
+          setClient(null);
+        })
+        .finally(() => {
+          setLoading(false);
+        });
     }
   }, [searchParams]);
 
-  // Fetch client profile & initial tab data when authenticated
+  // Load specific tab data when client is authenticated
   useEffect(() => {
-    if (!token) return;
-
-    setLoading(true);
-    portalApi.get('/me')
-      .then((data) => {
-        setClient(data);
-        loadTabData(activeTab);
-      })
-      .catch((err) => {
-        toast.error(err.message);
-        handleLogout();
-      })
-      .finally(() => setLoading(false));
-  }, [token]);
-
-  // Load specific tab data on switch
-  useEffect(() => {
-    if (token) {
+    if (client) {
       loadTabData(activeTab);
     }
-  }, [activeTab]);
+  }, [client, activeTab]);
 
   const loadTabData = (tab) => {
     if (tab === 'pipeline') {
@@ -116,9 +111,10 @@ export default function ClientPortal() {
     }
   };
 
-  const handleLogout = () => {
-    setPortalToken(null);
-    setTokenState(null);
+  const handleLogout = async () => {
+    try {
+      await portalApi.post('/auth/logout');
+    } catch (_) {}
     setClient(null);
     toast.info('Signed out from client portal.');
   };
@@ -184,7 +180,7 @@ export default function ClientPortal() {
   };
 
   // ── 1. UN-AUTHENTICATED: MAGIC LINK LOGIN ──────────────────────────────────
-  if (!token) {
+  if (!client) {
     return (
       <div style={{ minHeight: '100vh', background: 'var(--bg, #f8fafc)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
         <div style={{ maxWidth: 460, width: '100%', background: '#ffffff', borderRadius: 12, border: '1px solid #e2e8f0', boxShadow: '0 4px 12px rgba(0,0,0,0.06)', padding: 36 }}>

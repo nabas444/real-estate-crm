@@ -9,27 +9,27 @@ export function AuthProvider({ children }) {
 
   useEffect(() => {
     (async () => {
-      if (getToken()) {
-        try {
-          const me = await api.get('/auth/me');
-          setUser(me);
-        } catch {
-          setToken(null);
-        }
+      try {
+        const me = await api.get('/auth/me');
+        setUser(me);
+      } catch {
+        setUser(null);
+      } finally {
+        setLoading(false);
       }
-      setLoading(false);
     })();
   }, []);
 
   const login = useCallback(async (email, password) => {
-    const { token, user } = await api.post('/auth/login', { email, password });
-    setToken(token);
-    setUser(user);
-    return user;
+    const res = await api.post('/auth/login', { email, password });
+    setUser(res.user);
+    return res.user;
   }, []);
 
-  const logout = useCallback(() => {
-    setToken(null);
+  const logout = useCallback(async () => {
+    try {
+      await api.post('/auth/logout');
+    } catch (_) {}
     setUser(null);
     location.href = '/login';
   }, []);
