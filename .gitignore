@@ -1,8 +1,7 @@
 # Dependencies
 node_modules/
-*/node_modules/
 
-# Environment variables
+# Environment files
 .env
 .env.*
 !.env.example
@@ -10,30 +9,28 @@ node_modules/
 # Build outputs
 dist/
 client/dist/
-build/
 
-# Uploaded files
-server/uploads/*
+# Uploaded files and media
+server/uploads/
 !server/uploads/.gitkeep
+server/private_uploads/
+!server/private_uploads/.gitkeep
+
+# Backups
+server/backups/
+backups/
 
 # Logs
 *.log
 npm-debug.log*
 yarn-debug.log*
 
-# OS and Editor files
+# System & IDE files
 .DS_Store
 Thumbs.db
 .vscode/
 .idea/
-# Secrets and Keys
-keys/
-server/keys/
+
+# Keys & Certificates
 *.pem
 *.key
-
-# Backups
-backups/
-server/backups/
-*.dump
-*.dump.json

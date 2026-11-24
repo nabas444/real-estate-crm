@@ -1,9 +1,7 @@
-# robots.txt for NATSTONE HOMES Real Estate CRM & Public Portal
+# robots.txt for propertee Real Estate CRM & Public Portal
 User-agent: *
 Allow: /
 Allow: /portal
-Allow: /agencies
-Allow: /agency/*
 
 # Exclude authenticated CRM administration routes
 Disallow: /admin

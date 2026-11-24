@@ -1,5 +1,13 @@
 {
   "watch": ["src"],
   "ext": "js,json",
-  "ignore": ["uploads/*", "node_modules/*", "*.log", "src/scripts/*"]
+  "ignore": [
+    "uploads/**",
+    "private_uploads/**",
+    "backups/**",
+    "node_modules/**",
+    "*.log",
+    "src/scripts/**",
+    "src/uploads/**"
+  ]
 }
