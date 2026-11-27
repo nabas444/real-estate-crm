@@ -1,0 +1,1307 @@
+/* ============================================================================
+   Royal Cars / propertee cars — Premium Automotive Theme
+   Exact visual implementation matching carModuleUI design specification
+   ========================================================================== */
+
+@import url('https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800;900&display=swap');
+
+.cars-theme {
+  /* Brand Colors from carModuleUI */
+  --cars-gold: #f5b301;
+  --cars-gold-hover: #e5a800;
+  --cars-gold-light: #fff8e7;
+  --cars-gold-dark: #d99a00;
+  --cars-bg: #faf8f2;
+  --cars-surface: #ffffff;
+  --cars-card-bg: #ffffff;
+  --cars-dark: #181818;
+  --cars-dark-surface: #222222;
+  --cars-text: #1a1a1a;
+  --cars-muted: #777777;
+  --cars-muted-light: #9e9e9e;
+  --cars-border: #ece7dc;
+  --cars-border-dark: #333333;
+  --cars-radius: 4px;
+  --cars-radius-md: 6px;
+  --cars-radius-lg: 8px;
+  --cars-shadow: 0 4px 20px rgba(0, 0, 0, 0.05);
+  --cars-shadow-hover: 0 10px 30px rgba(0, 0, 0, 0.1);
+
+  background-color: var(--cars-bg);
+  color: var(--cars-text);
+  font-family: 'Poppins', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Two-tone Heading Highlight from carModuleUI */
+.cars-theme .highlight,
+.cars-theme .text-gold {
+  color: var(--cars-gold) !important;
+}
+
+.cars-theme .section-title {
+  font-size: 2.1rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--cars-dark);
+  margin: 0 0 10px;
+  text-align: center;
+}
+
+.cars-theme .section-subtitle {
+  font-size: 0.85rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.15em;
+  color: var(--cars-muted-light);
+  margin-bottom: 6px;
+  text-align: center;
+}
+
+/* Buttons */
+.cars-btn-gold {
+  background: var(--cars-gold);
+  color: var(--cars-dark);
+  font-weight: 800;
+  font-size: 0.85rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 12px 24px;
+  border-radius: var(--cars-radius);
+  border: none;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-decoration: none;
+}
+
+.cars-btn-gold:hover {
+  background: var(--cars-gold-hover);
+  color: #000000;
+  box-shadow: 0 4px 14px rgba(245, 179, 1, 0.35);
+}
+
+.cars-btn-dark {
+  background: var(--cars-dark);
+  color: #ffffff;
+  font-weight: 800;
+  font-size: 0.85rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 12px 24px;
+  border-radius: var(--cars-radius);
+  border: none;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-decoration: none;
+}
+
+.cars-btn-dark:hover {
+  background: #000000;
+  color: #ffffff;
+}
+
+/* Header & Navigation (Exact match to carModuleUI solid gold bar) */
+.royal-header {
+  position: sticky;
+  top: 0;
+  z-index: 100;
+  background: var(--cars-gold);
+  border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
+}
+
+.royal-header-inner {
+  max-width: 1320px;
+  margin: 0 auto;
+  padding: 0 24px;
+  height: 72px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+}
+
+.royal-logo {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-decoration: none;
+  color: var(--cars-dark);
+  flex-shrink: 0;
+}
+
+.royal-logo-shield {
+  width: 38px;
+  height: 42px;
+  background: var(--cars-dark);
+  border-radius: 4px 4px 18px 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--cars-gold);
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.2);
+}
+
+.royal-logo-text {
+  display: flex;
+  flex-direction: column;
+}
+
+.royal-logo-title {
+  font-size: 1.18rem;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  color: var(--cars-dark);
+  line-height: 1.05;
+}
+
+.royal-logo-sub {
+  font-size: 0.55rem;
+  font-weight: 800;
+  letter-spacing: 0.2em;
+  color: var(--cars-dark);
+  opacity: 0.82;
+  text-transform: uppercase;
+  margin-top: 2px;
+}
+
+.royal-nav-links {
+  display: flex;
+  align-items: center;
+  gap: clamp(16px, 2.2vw, 32px);
+  margin: 0 auto;
+}
+
+.royal-nav-link {
+  font-size: 0.75rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+  color: var(--cars-dark);
+  text-decoration: none;
+  padding: 8px 0;
+  position: relative;
+  white-space: nowrap;
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+
+.royal-nav-link:hover {
+  opacity: 0.7;
+}
+
+.royal-nav-link.active {
+  color: #000000;
+  font-weight: 900;
+}
+
+.royal-nav-link.active::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  height: 2.5px;
+  background: var(--cars-dark);
+  border-radius: 2px;
+}
+
+.royal-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  flex-shrink: 0;
+}
+
+.royal-action-icon-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  color: var(--cars-dark);
+  text-decoration: none;
+  cursor: pointer;
+  padding: 4px 6px;
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+
+.royal-action-icon-btn:hover {
+  opacity: 0.75;
+  transform: translateY(-1px);
+}
+
+.royal-action-icon-label {
+  font-size: 0.58rem;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  margin-top: 3px;
+  color: var(--cars-dark);
+}
+
+.royal-portal-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  background: rgba(0, 0, 0, 0.08);
+  border-radius: 4px;
+  font-size: 0.7rem;
+  font-weight: 800;
+  color: var(--cars-dark);
+  text-decoration: none;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  transition: background 0.15s ease;
+}
+
+.royal-portal-switch:hover {
+  background: rgba(0, 0, 0, 0.16);
+}
+
+.royal-search-dropdown {
+  position: absolute;
+  top: 72px;
+  left: 0;
+  right: 0;
+  background: var(--cars-dark);
+  padding: 16px 24px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+  display: flex;
+  justify-content: center;
+  animation: slideDown 0.2s ease;
+  z-index: 99;
+}
+
+.royal-search-dropdown-inner {
+  max-width: 600px;
+  width: 100%;
+  display: flex;
+  gap: 10px;
+}
+
+@keyframes slideDown {
+  from { opacity: 0; transform: translateY(-8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (max-width: 900px) {
+  .royal-nav-links {
+    display: none;
+  }
+  #royal-mobile-menu-btn {
+    display: flex !important;
+  }
+}
+
+/* Subpage Dark Hero Banner */
+.royal-page-banner {
+  background: linear-gradient(rgba(15, 15, 15, 0.85), rgba(15, 15, 15, 0.9)),
+              url('/cars/subpage-hero.jpg') center/cover no-repeat;
+  padding: 60px 20px;
+  text-align: center;
+  color: #ffffff;
+}
+
+.royal-page-banner-title {
+  font-size: 2.5rem;
+  font-weight: 900;
+  margin: 0 0 10px;
+  letter-spacing: -0.02em;
+}
+
+.royal-page-breadcrumbs {
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: #a0a0a0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.royal-page-breadcrumbs a {
+  color: #ffffff;
+  text-decoration: none;
+}
+
+.royal-page-breadcrumbs a:hover {
+  color: var(--cars-gold);
+}
+
+/* Horizontal Quick Search Bar */
+.royal-search-bar {
+  max-width: 1140px;
+  margin: -32px auto 40px;
+  position: relative;
+  z-index: 20;
+  background: #ffffff;
+  border-radius: var(--cars-radius);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.12);
+  padding: 16px 20px;
+  border: 1px solid var(--cars-border);
+}
+
+.royal-search-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr auto;
+  gap: 16px;
+  align-items: end;
+}
+
+.royal-field-label {
+  display: block;
+  font-size: 0.75rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--cars-muted);
+  margin-bottom: 6px;
+}
+
+.royal-input,
+.royal-select {
+  width: 100%;
+  padding: 11px 14px;
+  background: #faf8f2;
+  border: 1px solid var(--cars-border);
+  border-radius: var(--cars-radius);
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--cars-dark);
+  font-family: inherit;
+}
+
+.royal-input:focus,
+.royal-select:focus {
+  outline: none;
+  border-color: var(--cars-gold);
+  background: #ffffff;
+}
+
+/* Signature Royal Car Card (carModuleUI) */
+.royal-car-card {
+  background: #ffffff;
+  border-radius: var(--cars-radius);
+  border: 1px solid var(--cars-border);
+  overflow: hidden;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.04);
+  transition: transform 0.25s ease, box-shadow 0.25s ease;
+  display: flex;
+  flex-direction: column;
+  text-align: center;
+  position: relative;
+}
+
+.royal-car-card:hover {
+  transform: translateY(-4px);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.09);
+  border-color: #dfd8c8;
+}
+
+.royal-car-photo-wrap {
+  position: relative;
+  width: 100%;
+  height: 200px;
+  background: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px 20px 10px;
+  overflow: hidden;
+}
+
+.royal-car-img {
+  max-width: 90%;
+  max-height: 160px;
+  object-fit: contain;
+  transition: transform 0.3s ease;
+}
+
+.royal-car-card:hover .royal-car-img {
+  transform: scale(1.05);
+}
+
+.royal-car-body {
+  padding: 16px 20px 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex: 1;
+}
+
+.royal-car-title {
+  font-size: 1.15rem;
+  font-weight: 800;
+  color: var(--cars-dark);
+  margin: 0 0 4px;
+  text-decoration: none;
+}
+
+.royal-car-title span {
+  color: var(--cars-gold);
+}
+
+.royal-car-price {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--cars-muted);
+  margin-bottom: 16px;
+}
+
+.royal-car-price strong {
+  color: var(--cars-dark);
+  font-size: 1.05rem;
+  font-weight: 800;
+}
+
+/* 4-Divider Spec Grid */
+.royal-spec-bar {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  border-top: 1px solid var(--cars-border);
+  background: #faf8f2;
+}
+
+.royal-spec-item {
+  padding: 10px 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  border-right: 1px solid var(--cars-border);
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: var(--cars-muted);
+}
+
+.royal-spec-item:last-child {
+  border-right: none;
+}
+
+.royal-card-cta {
+  width: 100%;
+  padding: 11px 0;
+  background: #ffffff;
+  color: var(--cars-dark);
+  border-top: 1px solid var(--cars-border);
+  font-size: 0.8rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  text-decoration: none;
+  transition: all 0.2s ease;
+  display: block;
+  text-align: center;
+}
+
+.royal-car-card:hover .royal-card-cta,
+.royal-card-cta.featured {
+  background: var(--cars-gold);
+  color: var(--cars-dark);
+}
+
+/* 3-Box Advantages Block */
+.royal-advantages-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 24px;
+  max-width: 1140px;
+  margin: 0 auto;
+}
+
+.royal-advantage-card {
+  background: #ffffff;
+  border: 1px solid var(--cars-border);
+  border-radius: var(--cars-radius);
+  padding: 32px 24px;
+  text-align: center;
+  box-shadow: var(--cars-shadow);
+  transition: all 0.2s ease;
+}
+
+.royal-advantage-card.active {
+  background: var(--cars-gold);
+  color: var(--cars-dark);
+  border-color: var(--cars-gold);
+  transform: translateY(-4px);
+}
+
+.royal-advantage-card.active .royal-adv-sub {
+  color: rgba(26, 26, 26, 0.8);
+}
+
+.royal-adv-icon {
+  width: 52px;
+  height: 52px;
+  margin: 0 auto 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--cars-gold);
+}
+
+.royal-advantage-card.active .royal-adv-icon {
+  color: var(--cars-dark);
+}
+
+.royal-adv-title {
+  font-size: 1.05rem;
+  font-weight: 800;
+  margin: 0 0 8px;
+}
+
+.royal-adv-sub {
+  font-size: 0.8rem;
+  color: var(--cars-muted);
+  line-height: 1.5;
+  margin: 0;
+}
+
+/* Yellow Stats Ribbon */
+.royal-stats-ribbon {
+  background: var(--cars-gold);
+  color: var(--cars-dark);
+  padding: 40px 20px;
+}
+
+.royal-stats-inner {
+  max-width: 1140px;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 24px;
+  text-align: center;
+}
+
+.royal-stat-num {
+  font-size: 2.2rem;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+  margin-bottom: 4px;
+}
+
+.royal-stat-label {
+  font-size: 0.8rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+/* FAQ 2-Column Accordion */
+.royal-faq-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+  max-width: 1140px;
+  margin: 0 auto;
+}
+
+.royal-faq-item {
+  background: #ffffff;
+  border: 1px solid var(--cars-border);
+  border-radius: var(--cars-radius);
+  overflow: hidden;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.03);
+}
+
+.royal-faq-header {
+  padding: 16px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+  background: #ffffff;
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--cars-dark);
+  transition: background 0.15s ease;
+}
+
+.royal-faq-header:hover {
+  background: #fbf9f4;
+}
+
+.royal-faq-header.open {
+  background: #fffcee;
+  color: var(--cars-dark);
+}
+
+.royal-faq-icon-box {
+  width: 26px;
+  height: 26px;
+  border-radius: 4px;
+  background: #faf8f2;
+  border: 1px solid var(--cars-border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.8rem;
+  color: var(--cars-muted);
+}
+
+.royal-faq-header.open .royal-faq-icon-box {
+  background: var(--cars-gold);
+  border-color: var(--cars-gold);
+  color: var(--cars-dark);
+}
+
+.royal-faq-body {
+  padding: 16px 20px;
+  font-size: 0.85rem;
+  color: var(--cars-muted);
+  line-height: 1.6;
+  border-top: 1px solid var(--cars-border);
+  background: #ffffff;
+}
+
+/* Keep In Touch Contact Banner */
+.royal-contact-banner {
+  background: linear-gradient(rgba(18, 18, 18, 0.85), rgba(18, 18, 18, 0.85)),
+              url('/cars/keep-in-touch-bg.jpg') center/cover no-repeat;
+  padding: 70px 20px;
+  color: #ffffff;
+  text-align: center;
+}
+
+.royal-contact-box {
+  max-width: 680px;
+  margin: 0 auto;
+}
+
+/* Footer (Matching carModuleUI) */
+.royal-footer {
+  background: #ffffff;
+  border-top: 1px solid var(--cars-border);
+  color: var(--cars-dark);
+  padding: 60px 20px 30px;
+}
+
+.royal-footer-inner {
+  max-width: 1280px;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: 1.3fr 1fr 1fr 1fr;
+  gap: 36px;
+}
+
+.royal-footer-heading {
+  font-size: 0.9rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--cars-dark);
+  margin-bottom: 18px;
+}
+
+.royal-footer-links {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.royal-footer-links a {
+  font-size: 0.85rem;
+  color: var(--cars-muted);
+  text-decoration: none;
+  transition: color 0.15s ease;
+}
+
+.royal-footer-links a:hover {
+  color: var(--cars-gold-dark);
+}
+
+.royal-call-block {
+  margin-bottom: 20px;
+}
+
+.royal-call-label {
+  font-size: 0.7rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  color: var(--cars-muted);
+}
+
+.royal-call-num {
+  font-size: 1.3rem;
+  font-weight: 900;
+  color: var(--cars-dark);
+  letter-spacing: 0.04em;
+}
+
+.royal-footer-bottom {
+  max-width: 1280px;
+  margin: 40px auto 0;
+  padding-top: 24px;
+  border-top: 1px solid var(--cars-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.78rem;
+  color: var(--cars-muted);
+}
+
+/* ==========================================================================
+   Royal Cars Category Sidebar & Map Split View (carModuleUI 6.1 & 6.2)
+   ========================================================================== */
+.royal-category-sidebar {
+  background: transparent;
+}
+
+.royal-category-title {
+  font-size: 1.25rem;
+  font-weight: 900;
+  color: var(--cars-dark);
+  margin-bottom: 20px;
+}
+
+.royal-category-special-stack {
+  background: var(--cars-dark);
+  border-radius: var(--cars-radius) var(--cars-radius) 0 0;
+  overflow: hidden;
+}
+
+.royal-special-btn {
+  width: 100%;
+  text-align: left;
+  padding: 14px 20px;
+  background: transparent;
+  color: #f3f4f6;
+  border: none;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 0.85rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  transition: all 0.15s ease;
+}
+
+.royal-special-btn:hover,
+.royal-special-btn.active {
+  color: var(--cars-gold);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.royal-special-btn .star {
+  color: var(--cars-gold);
+}
+
+.royal-category-brand-stack {
+  display: flex;
+  flex-direction: column;
+}
+
+.royal-brand-btn {
+  width: 100%;
+  text-align: left;
+  padding: 13px 20px;
+  background: var(--cars-gold);
+  color: var(--cars-dark);
+  border: none;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+  font-size: 0.86rem;
+  font-weight: 800;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  transition: all 0.15s ease;
+}
+
+.royal-brand-btn:hover {
+  background: var(--cars-gold-hover);
+}
+
+.royal-brand-btn.active {
+  background: #ffffff;
+  color: var(--cars-dark);
+  border-left: 5px solid var(--cars-gold);
+  padding-left: 15px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+}
+
+/* Quick Filter Horizontal Bar */
+.royal-quick-filters {
+  background: #faf8f2;
+  border-bottom: 1px solid var(--cars-border);
+  padding: 24px 20px;
+}
+
+.royal-quick-inner {
+  max-width: 1140px;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr auto;
+  gap: 16px;
+  align-items: flex-end;
+}
+
+.royal-quick-label {
+  display: block;
+  font-size: 0.72rem;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: var(--cars-dark);
+  margin-bottom: 8px;
+}
+
+.royal-quick-select {
+  width: 100%;
+  padding: 12px 16px;
+  border: 1px solid var(--cars-border);
+  border-radius: var(--cars-radius);
+  background: #ffffff;
+  font-size: 0.88rem;
+  color: var(--cars-dark);
+  outline: none;
+  cursor: pointer;
+}
+
+/* ==========================================================================
+   Royal Cars Car Detail Page Styles (carModuleUI 5.car detail.jpg)
+   ========================================================================== */
+.royal-detail-header-wrap {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  margin-bottom: 28px;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.royal-detail-title {
+  font-size: 2.2rem;
+  font-weight: 900;
+  color: var(--cars-dark);
+  margin: 6px 0 0;
+  letter-spacing: -0.02em;
+}
+
+.royal-detail-title span {
+  color: var(--cars-gold);
+}
+
+.royal-detail-price-badge {
+  background: var(--cars-gold);
+  color: var(--cars-dark);
+  padding: 14px 24px;
+  border-radius: 4px;
+  text-align: right;
+  box-shadow: 0 4px 14px rgba(245, 179, 1, 0.25);
+}
+
+.royal-price-badge-val {
+  font-size: 1.6rem;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+}
+
+.royal-price-badge-sub {
+  font-size: 0.7rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  opacity: 0.9;
+  margin-top: 2px;
+}
+
+/* 4-Photo Collage */
+.royal-detail-gallery {
+  display: grid;
+  grid-template-columns: 2.8fr 1fr;
+  gap: 12px;
+  margin-bottom: 24px;
+}
+
+.royal-gallery-main {
+  position: relative;
+  background: #ffffff;
+  border: 1px solid var(--cars-border);
+  border-radius: var(--cars-radius);
+  height: 380px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.royal-gallery-main img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 0.3s ease;
+}
+
+.royal-gallery-thumbs {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.royal-gallery-thumb {
+  position: relative;
+  height: 120px;
+  border: 1px solid var(--cars-border);
+  border-radius: var(--cars-radius);
+  overflow: hidden;
+  cursor: pointer;
+  background: #ffffff;
+}
+
+.royal-gallery-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.royal-gallery-thumb.active {
+  border: 2px solid var(--cars-gold);
+}
+
+.royal-gallery-thumb-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(245, 179, 1, 0.82);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--cars-dark);
+  font-size: 20px;
+  font-weight: 900;
+}
+
+/* 4 Spec Icon Pills Bar */
+.royal-specs-iconbar {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+  margin-bottom: 32px;
+}
+
+.royal-spec-pill {
+  background: #ffffff;
+  border: 1px solid var(--cars-border);
+  border-radius: 4px;
+  padding: 14px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--cars-dark);
+}
+
+.royal-spec-pill .pill-icon {
+  color: var(--cars-gold);
+  font-size: 1.1rem;
+}
+
+/* Car Ratings Block */
+.royal-ratings-block {
+  margin-bottom: 32px;
+}
+
+.royal-ratings-title {
+  font-size: 1.25rem;
+  font-weight: 900;
+  color: var(--cars-dark);
+  margin-bottom: 18px;
+}
+
+.royal-rating-circles {
+  display: flex;
+  gap: 32px;
+  margin-bottom: 18px;
+  flex-wrap: wrap;
+}
+
+.royal-rating-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.royal-rating-circle {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  border: 3px solid var(--cars-gold);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.1rem;
+  font-weight: 900;
+  color: var(--cars-dark);
+  background: #fffcee;
+}
+
+.royal-rating-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.royal-rating-label {
+  font-size: 0.72rem;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--cars-dark);
+}
+
+.royal-rating-stars {
+  color: var(--cars-gold);
+  font-size: 0.8rem;
+  letter-spacing: 2px;
+}
+
+/* Checklists: Included & Not Included */
+.royal-checklist-row {
+  display: grid;
+  grid-template-columns: 140px 1fr;
+  align-items: flex-start;
+  margin-bottom: 24px;
+  padding-bottom: 24px;
+  border-bottom: 1px solid var(--cars-border);
+}
+
+.royal-checklist-label {
+  font-size: 0.95rem;
+  font-weight: 900;
+  color: var(--cars-dark);
+}
+
+.royal-checklist-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 14px 20px;
+}
+
+.royal-check-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.85rem;
+  color: var(--cars-dark);
+  font-weight: 600;
+}
+
+.royal-check-item.included .icon {
+  color: #10b981;
+  font-weight: 900;
+}
+
+.royal-check-item.excluded .icon {
+  color: #ef4444;
+  font-weight: 900;
+}
+
+/* Right Sticky Booking Card (carModuleUI 5.car detail.jpg) */
+.royal-booking-card {
+  background: #ffffff;
+  border: 1px solid var(--cars-border);
+  border-radius: 4px;
+  padding: 28px 24px 0;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.05);
+  position: sticky;
+  top: 90px;
+}
+
+.royal-booking-heading {
+  font-size: 1.3rem;
+  font-weight: 900;
+  color: var(--cars-dark);
+  margin-bottom: 20px;
+}
+
+.royal-booking-input-group {
+  margin-bottom: 14px;
+}
+
+.royal-booking-label {
+  display: block;
+  font-size: 0.68rem;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--cars-muted);
+  margin-bottom: 6px;
+}
+
+.royal-booking-input {
+  width: 100%;
+  padding: 10px 14px;
+  border: 1px solid var(--cars-border);
+  border-radius: 4px;
+  background: #faf8f2;
+  font-size: 0.85rem;
+  outline: none;
+}
+
+.royal-booking-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.royal-view-ribbon {
+  background: var(--cars-gold);
+  color: var(--cars-dark);
+  margin: 20px -24px 0;
+  padding: 12px 18px;
+  font-size: 0.75rem;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Responsive adjustments */
+@media (max-width: 992px) {
+  .royal-detail-gallery {
+    grid-template-columns: 1fr;
+  }
+  .royal-gallery-thumbs {
+    flex-direction: row;
+  }
+  .royal-gallery-thumb {
+    width: 33.3%;
+    height: 80px;
+  }
+  .royal-specs-iconbar {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .royal-checklist-row {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+}
+
+.royal-map-split-wrap {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  min-height: calc(100vh - 200px);
+}
+
+.royal-map-split-left {
+  padding: 30px;
+  overflow-y: auto;
+  background: var(--cars-bg);
+}
+
+.royal-map-split-right {
+  position: sticky;
+  top: 70px;
+  height: calc(100vh - 70px);
+}
+
+.royal-map-dark-search {
+  background: var(--cars-dark);
+  padding: 24px;
+  border-radius: var(--cars-radius);
+  color: #ffffff;
+  margin-bottom: 24px;
+}
+
+.royal-map-dark-input {
+  width: 100%;
+  padding: 12px 16px;
+  background: #262626;
+  border: 1px solid #383838;
+  border-radius: var(--cars-radius);
+  color: #ffffff;
+  font-size: 0.88rem;
+  outline: none;
+  margin-bottom: 16px;
+}
+
+.royal-map-dark-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.royal-map-dark-select {
+  width: 100%;
+  padding: 10px 14px;
+  background: #262626;
+  border: 1px solid #383838;
+  border-radius: var(--cars-radius);
+  color: #ffffff;
+  font-size: 0.82rem;
+  outline: none;
+  cursor: pointer;
+}
+
+@media (max-width: 992px) {
+  .royal-quick-inner {
+    grid-template-columns: 1fr 1fr;
+  }
+  .royal-map-split-wrap {
+    grid-template-columns: 1fr;
+  }
+  .royal-map-split-right {
+    position: relative;
+    top: 0;
+    height: 450px;
+  }
+}
+
+@media (max-width: 640px) {
+  .royal-quick-inner {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 992px) {
+  .royal-search-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+  .royal-advantages-grid {
+    grid-template-columns: 1fr;
+  }
+  .royal-stats-inner {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .royal-faq-grid {
+    grid-template-columns: 1fr;
+  }
+  .royal-footer-inner {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (max-width: 768px) {
+  .royal-nav-links {
+    display: none;
+  }
+  .royal-search-grid {
+    grid-template-columns: 1fr;
+  }
+  .royal-footer-inner {
+    grid-template-columns: 1fr;
+  }
+}
