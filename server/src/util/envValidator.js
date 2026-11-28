@@ -3,6 +3,18 @@
  * Validates all required environment variables at boot and prints actionable diagnostics.
  */
 
+function extractEmailAddress(value) {
+  if (!value) return '';
+  const str = String(value).trim();
+  const match = str.match(/<([^>]+)>/);
+  return (match ? match[1] : str).trim().toLowerCase();
+}
+
+function isResendTestDomain(value) {
+  const email = extractEmailAddress(value);
+  return email.endsWith('@resend.dev') || email.includes('resend.dev');
+}
+
 export function validateEnvironmentConfig(env = process.env) {
   const isProduction = env.NODE_ENV === 'production';
   const errors = [];
@@ -35,7 +47,29 @@ export function validateEnvironmentConfig(env = process.env) {
     errors.push('Database configuration missing. Provide DATABASE_URL or PGHOST/PGUSER/PGDATABASE.');
   }
 
-  // 4. Production Hardening Requirements
+  // 4. Email Test Mode Flag Validation (safe explicit temporary override)
+  if (
+    env.EMAIL_TEST_MODE !== undefined &&
+    env.EMAIL_TEST_MODE !== '' &&
+    !['true', 'false'].includes(env.EMAIL_TEST_MODE)
+  ) {
+    errors.push('EMAIL_TEST_MODE must be "true" or "false" when set.');
+  }
+  const isEmailTestMode = env.EMAIL_TEST_MODE === 'true';
+
+  if (env.EMAIL_TEST_RECIPIENT && !String(env.EMAIL_TEST_RECIPIENT).includes('@')) {
+    errors.push('EMAIL_TEST_RECIPIENT must be a valid email address when set.');
+  }
+
+  if (isEmailTestMode) {
+    warnings.push(
+      'TEMPORARY EMAIL_TEST_MODE=true IS ACTIVE: Resend testing sender (onboarding@resend.dev) can only deliver to your Resend account owner email or *@resend.dev test addresses (unless EMAIL_TEST_RECIPIENT is set). Disable EMAIL_TEST_MODE and configure a verified domain EMAIL_FROM_ADDRESS before full production launch.'
+    );
+  } else if (env.EMAIL_TEST_RECIPIENT) {
+    warnings.push('EMAIL_TEST_RECIPIENT is set but EMAIL_TEST_MODE is not "true"; EMAIL_TEST_RECIPIENT will be ignored.');
+  }
+
+  // 5. Production Hardening Requirements
   if (isProduction) {
     // S3 Storage provider
     if (env.STORAGE_PROVIDER !== 's3') {
@@ -52,8 +86,28 @@ export function validateEnvironmentConfig(env = process.env) {
     }
 
     // Email configuration
-    if (!env.EMAIL_FROM_ADDRESS || env.EMAIL_FROM_ADDRESS.includes('resend.dev')) {
-      errors.push('EMAIL_FROM_ADDRESS must be configured with a production verified sender domain.');
+    if (isEmailTestMode) {
+      if (!env.RESEND_API_KEY) {
+        errors.push('EMAIL_TEST_MODE=true in production requires RESEND_API_KEY to be configured.');
+      }
+      if (!env.EMAIL_FROM_ADDRESS) {
+        errors.push('EMAIL_FROM_ADDRESS is required even when EMAIL_TEST_MODE=true (set to "onboarding@resend.dev").');
+      } else {
+        const senderEmail = extractEmailAddress(env.EMAIL_FROM_ADDRESS);
+        if (isResendTestDomain(senderEmail) && senderEmail !== 'onboarding@resend.dev') {
+          errors.push(
+            'When using resend.dev with EMAIL_TEST_MODE=true, EMAIL_FROM_ADDRESS must use "onboarding@resend.dev".'
+          );
+        } else if (!isResendTestDomain(senderEmail)) {
+          warnings.push(
+            'EMAIL_TEST_MODE=true is enabled while EMAIL_FROM_ADDRESS uses a custom domain. Set EMAIL_TEST_MODE=false (or remove it) to exit test mode.'
+          );
+        }
+      }
+    } else if (!env.EMAIL_FROM_ADDRESS || isResendTestDomain(env.EMAIL_FROM_ADDRESS)) {
+      errors.push(
+        'EMAIL_FROM_ADDRESS must be configured with a production verified sender domain (or set EMAIL_TEST_MODE=true temporarily to test with onboarding@resend.dev).'
+      );
     }
   }
 
@@ -69,6 +123,16 @@ export function validateEnvironmentConfig(env = process.env) {
  */
 export function enforceEnvironmentValidation() {
   const result = validateEnvironmentConfig(process.env);
+
+  if (process.env.EMAIL_TEST_MODE === 'true') {
+    console.warn('\n========================================================');
+    console.warn('⚠️  TEMPORARY EMAIL TEST MODE ACTIVE (EMAIL_TEST_MODE=true)');
+    console.warn('   Sender: onboarding@resend.dev (unverified sandbox mode)');
+    console.warn('   Resend restricts delivery to your Resend account email');
+    console.warn('   (or EMAIL_TEST_RECIPIENT if configured).');
+    console.warn('   Switch EMAIL_TEST_MODE=false once your domain is verified.');
+    console.warn('========================================================\n');
+  }
 
   for (const warn of result.warnings) {
     console.warn(`[CONFIG WARNING] ⚠️  ${warn}`);

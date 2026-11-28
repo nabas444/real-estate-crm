@@ -54,6 +54,8 @@ const config = {
   platformName: process.env.PLATFORM_NAME || 'propertee',
   resendApiKey: process.env.RESEND_API_KEY || null,
   emailFrom: process.env.EMAIL_FROM_ADDRESS || (process.env.NODE_ENV === 'production' ? null : 'CRM Notifications <notifications@crm.test>'),
+  emailTestMode: process.env.EMAIL_TEST_MODE === 'true',
+  emailTestRecipient: (process.env.EMAIL_TEST_RECIPIENT || '').trim() || null,
   smtp: {
     host: process.env.SMTP_HOST || null,
     port: parseInt(process.env.SMTP_PORT || '587', 10),

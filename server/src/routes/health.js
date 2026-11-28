@@ -73,6 +73,10 @@ function assessConfigReadiness() {
     warnings.push('No email provider credentials configured (Resend or SMTP)');
   }
 
+  if (config.emailTestMode) {
+    warnings.push('EMAIL_TEST_MODE is enabled (temporary Resend sandbox via onboarding@resend.dev; restricted recipients only)');
+  }
+
   return {
     status: issues.length > 0 ? 'not_ready' : (warnings.length > 0 ? 'ready_with_warnings' : 'production_ready'),
     isProduction: isProd,
@@ -83,6 +87,7 @@ function assessConfigReadiness() {
     jwtSecretValid: jwtSecretOk,
     turnstileConfigured: turnstileOk,
     emailConfigured: emailOk,
+    emailTestMode: Boolean(config.emailTestMode),
     issues,
     warnings
   };

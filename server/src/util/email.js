@@ -127,6 +127,98 @@ export function renderEmailTemplate({
 }
 
 /**
+ * Checks whether an email address belongs to Resend's testing/sandbox domain (e.g. onboarding@resend.dev, delivered@resend.dev).
+ */
+export function isResendTestAddress(address) {
+  if (!address) return false;
+  const str = String(address).trim().toLowerCase();
+  const match = str.match(/<([^>]+)>/);
+  const email = (match ? match[1] : str).trim();
+  return email.endsWith('@resend.dev');
+}
+
+/**
+ * Detects Resend API errors caused by unverified-domain recipient restrictions in testing mode.
+ */
+export function isResendRecipientRestrictionError(message) {
+  if (!message) return false;
+  const msg = String(message);
+  return /only send testing emails to your own email address|verify a domain at resend\.com|domain is not verified/i.test(msg);
+}
+
+/**
+ * Resolves recipients and subject when EMAIL_TEST_MODE is enabled.
+ * If EMAIL_TEST_RECIPIENT is configured, external recipients are safely rerouted to that address
+ * while preserving *@resend.dev test sink addresses (e.g. delivered@resend.dev).
+ */
+export function prepareEmailDispatch({
+  to,
+  subject,
+  emailTestMode = false,
+  emailTestRecipient = null
+}) {
+  const originalRecipients = (Array.isArray(to) ? to : [to])
+    .map((addr) => String(addr || '').trim())
+    .filter(Boolean);
+
+  if (!emailTestMode || !emailTestRecipient) {
+    return {
+      effectiveRecipients: originalRecipients,
+      originalRecipients,
+      effectiveSubject: subject,
+      redirectedFrom: []
+    };
+  }
+
+  const targetTestEmail = String(emailTestRecipient).trim();
+  const redirectedFrom = [];
+  const effectiveSet = new Set();
+
+  for (const recipient of originalRecipients) {
+    if (isResendTestAddress(recipient) || recipient.toLowerCase() === targetTestEmail.toLowerCase()) {
+      effectiveSet.add(recipient);
+    } else {
+      redirectedFrom.push(recipient);
+      effectiveSet.add(targetTestEmail);
+    }
+  }
+
+  const effectiveSubject =
+    redirectedFrom.length > 0 && !String(subject || '').startsWith('[TEST MODE')
+      ? `[TEST MODE - To: ${redirectedFrom.join(', ')}] ${subject}`
+      : subject;
+
+  return {
+    effectiveRecipients: Array.from(effectiveSet),
+    originalRecipients,
+    effectiveSubject,
+    redirectedFrom
+  };
+}
+
+/**
+ * Classifies Resend dispatch errors so Resend sandbox recipient blocks are surfaced explicitly
+ * instead of silently falling through to mock delivery.
+ */
+export function classifyResendError(errMessage, { emailTestMode = false, fromAddress = '', recipients = [] } = {}) {
+  const isRestricted = isResendRecipientRestrictionError(errMessage);
+  if (isRestricted && (emailTestMode || isResendTestAddress(fromAddress))) {
+    return {
+      testModeRestricted: true,
+      result: {
+        ok: false,
+        provider: 'resend',
+        testModeRestricted: true,
+        recipients,
+        error: `Resend testing mode restriction: ${errMessage}`
+      }
+    };
+  }
+
+  return { testModeRestricted: false, result: null };
+}
+
+/**
  * Dispatch an email using the configured infrastructure (Nodemailer SMTP -> Resend API -> Mock fallback).
  *
  * @param {Object} params
@@ -135,16 +227,37 @@ export function renderEmailTemplate({
  * @param {string} params.html
  * @param {string} [params.text]
  * @param {string} [params.from]
- * @returns {Promise<{ ok: boolean, messageId?: string, provider: string, mocked?: boolean, error?: string }>}
+ * @returns {Promise<{ ok: boolean, messageId?: string, provider: string, mocked?: boolean, testMode?: boolean, testModeRestricted?: boolean, error?: string }>}
  */
 export async function sendEmail({ to, subject, html, text, from }) {
   if (!to) {
     return { ok: false, error: 'Recipient email address (to) is required' };
   }
 
-  const recipientList = Array.isArray(to) ? to : [to];
+  const {
+    effectiveRecipients,
+    originalRecipients,
+    effectiveSubject,
+    redirectedFrom
+  } = prepareEmailDispatch({
+    to,
+    subject,
+    emailTestMode: config.emailTestMode,
+    emailTestRecipient: config.emailTestRecipient
+  });
+
+  if (effectiveRecipients.length === 0) {
+    return { ok: false, error: 'Recipient email address (to) is required' };
+  }
+
   const fromAddress = from || config.smtp?.from || config.emailFrom || 'propertee <notifications@propertee.com>';
-  const plainText = text || subject;
+  const plainText = text || effectiveSubject;
+
+  if (redirectedFrom.length > 0) {
+    logger.info(
+      `[Email TEST MODE] Redirecting email from [${redirectedFrom.join(', ')}] to EMAIL_TEST_RECIPIENT (${config.emailTestRecipient})`
+    );
+  }
 
   // 1. Try Nodemailer SMTP transport if configured
   const transporter = getSmtpTransporter();
@@ -152,12 +265,12 @@ export async function sendEmail({ to, subject, html, text, from }) {
     try {
       const info = await transporter.sendMail({
         from: fromAddress,
-        to: recipientList.join(', '),
-        subject,
+        to: effectiveRecipients.join(', '),
+        subject: effectiveSubject,
         html,
         text: plainText
       });
-      logger.info(`[Email] Dispatched via Nodemailer SMTP to ${recipientList.join(', ')}`, { messageId: info.messageId });
+      logger.info(`[Email] Dispatched via Nodemailer SMTP to ${effectiveRecipients.join(', ')}`, { messageId: info.messageId });
       return { ok: true, messageId: info.messageId, provider: 'nodemailer_smtp' };
     } catch (smtpErr) {
       logger.warn(`[Email] Nodemailer SMTP send failed: ${smtpErr.message}. Checking transactional fallback...`);
@@ -169,8 +282,8 @@ export async function sendEmail({ to, subject, html, text, from }) {
     try {
       const { data, error } = await resendClient.emails.send({
         from: fromAddress,
-        to: recipientList,
-        subject,
+        to: effectiveRecipients,
+        subject: effectiveSubject,
         html,
         text: plainText
       });
@@ -179,22 +292,48 @@ export async function sendEmail({ to, subject, html, text, from }) {
         throw new Error(error.message);
       }
 
-      logger.info(`[Email] Dispatched via Resend API to ${recipientList.join(', ')}`, { id: data?.id });
-      return { ok: true, messageId: data?.id, provider: 'resend' };
+      logger.info(`[Email] Dispatched via Resend API to ${effectiveRecipients.join(', ')}`, {
+        id: data?.id,
+        testMode: config.emailTestMode || undefined
+      });
+      return {
+        ok: true,
+        messageId: data?.id,
+        provider: 'resend',
+        ...(config.emailTestMode ? { testMode: true } : {}),
+        ...(redirectedFrom.length > 0 ? { redirectedFrom } : {})
+      };
     } catch (resendErr) {
+      const classified = classifyResendError(resendErr.message, {
+        emailTestMode: config.emailTestMode,
+        fromAddress,
+        recipients: effectiveRecipients
+      });
+
+      if (classified.testModeRestricted) {
+        logger.warn(
+          `[Email TEST MODE] Resend rejected recipient(s) [${effectiveRecipients.join(', ')}] because ` +
+          `onboarding@resend.dev can only deliver to your Resend account owner email or *@resend.dev test addresses. ` +
+          `Set EMAIL_TEST_RECIPIENT to route test emails to your inbox, or verify your custom domain and set EMAIL_TEST_MODE=false. ` +
+          `Resend error: ${resendErr.message}`,
+          { recipients: effectiveRecipients, originalRecipients }
+        );
+        return classified.result;
+      }
+
       logger.warn(`[Email] Resend API dispatch failed: ${resendErr.message}`);
     }
   }
 
   // 3. Fallback mock delivery for dev/test or when external mail servers are unconfigured/offline
   logger.info(`[Email MOCK] Mock email delivered`, {
-    to: recipientList,
-    subject,
+    to: effectiveRecipients,
+    subject: effectiveSubject,
     preview: plainText.slice(0, 120)
   });
   console.log(`\n📧 [EMAIL DISPATCHED (Mock)]`);
-  console.log(`   To:      ${recipientList.join(', ')}`);
-  console.log(`   Subject: ${subject}`);
+  console.log(`   To:      ${effectiveRecipients.join(', ')}`);
+  console.log(`   Subject: ${effectiveSubject}`);
   console.log(`   Preview: ${plainText.slice(0, 100)}...\n`);
 
   return { ok: true, provider: 'mock', mocked: true };
